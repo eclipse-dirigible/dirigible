@@ -12,8 +12,6 @@ package org.eclipse.dirigible.components.data.store.java.store;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -73,9 +71,7 @@ class JavaEntityStoreKeepCreateAuditTest {
                                     .registered();
         when(entityManager.findForClass(Audited.class)).thenReturn(Optional.of(meta));
 
-        EventOutbox outbox = mock(EventOutbox.class);
-        when(outbox.record(any(), anyList())).thenReturn(mock(EventOutbox.Batch.class));
-        store = new JavaEntityStore(entityManager, outbox);
+        store = new JavaEntityStore(entityManager, mock(EventOutbox.class));
     }
 
     @Test

@@ -23,10 +23,11 @@ document.addEventListener('alpine:init', () => {
     // The report's typed output columns (generation-time metadata) — the filterable surface. Each
     // entry is { key: <result-set alias>, kind: date|number|boolean|text }, driving the per-column
     // filter controls (date/number ranges, boolean select, text contains), plus the column's catalog
-    // id and default-language label (tId, label) that head it (#8671).
+    // id and default-language label (tId, label) that head it (#8671), and `whole` for a whole-number
+    // column, whose range inputs step by one so a fraction is refused before it is sent (#9542).
     reportColumns: [
 #foreach($column in $columns)
-      { key: '${column.aliasJs}', kind: #if($column.typeTypescript == "Date")'date'#elseif($column.typeTypescript == "number")'number'#elseif($column.typeTypescript == "boolean")'boolean'#{else}'text'#end, align: '${column.alignJs}', agg: '${column.aggregateJs}'#if($column.patternJs), pattern: '${column.patternJs}'#end, tId: '${column.tIdJs}', label: '${column.labelJs}' },
+      { key: '${column.aliasJs}', kind: #if($column.typeTypescript == "Date")'date'#elseif($column.typeTypescript == "number")'number'#elseif($column.typeTypescript == "boolean")'boolean'#{else}'text'#end, align: '${column.alignJs}', agg: '${column.aggregateJs}'#if($column.whole), whole: true#end#if($column.patternJs), pattern: '${column.patternJs}'#end, tId: '${column.tIdJs}', label: '${column.labelJs}' },
 #end
     ],
     // The report's declared runtime parameters (the .report `parameters` block - e.g. the balance
@@ -35,7 +36,7 @@ document.addEventListener('alpine:init', () => {
     reportParams: [
 #if($parameters)
 #foreach($parameter in $parameters)
-      { name: '${parameter.name}', tId: '${parameter.tId}', kind: #if($parameter.typeTypescript == "Date")'date'#elseif($parameter.typeTypescript == "number")'number'#{else}'text'#end },
+      { name: '${parameter.name}', tId: '${parameter.tId}', kind: #if($parameter.typeTypescript == "Date")'date'#elseif($parameter.typeTypescript == "number")'number'#{else}'text'#end#if($parameter.whole), whole: true#end },
 #end
 #end
     ],
@@ -77,6 +78,9 @@ document.addEventListener('alpine:init', () => {
     // Always an object: every open editor (the menu's and each chip's) binds its fields, and Alpine
     // re-reads those bindings while a closing editor is still on the page.
     filterDraft: {},
+    // Why Apply did nothing: a date its picker refused, in the edited filter or among the parameters.
+    filterPickError: '',
+    paramError: '',
     state: 'loading',   // loading | error | empty | no-results | default
     error: null,
     // An Export or Print that failed. Kept apart from `error`, which replaces the rows: those are
@@ -201,7 +205,8 @@ document.addEventListener('alpine:init', () => {
     // A preset's translated name - the select's options and the window named in the title.
     presetLabel(name) {
       const fallback = {
-        custom: 'Custom', last7Days: 'Last 7 days', last30Days: 'Last 30 days', currentMonth: 'Current month',
+        custom: 'Custom', last7Days: 'Last 7 days', last30Days: 'Last 30 days', next30Days: 'Next 30 days', next90Days: 'Next 90 days',
+        currentMonth: 'Current month',
         previousMonth: 'Previous month', currentQuarter: 'Current quarter', lastQuarter: 'Last quarter',
         yearToDate: 'Year to date', currentYear: 'Current year', previousYear: 'Previous year',
       };
@@ -251,6 +256,14 @@ document.addEventListener('alpine:init', () => {
     get activeFilterCount() { return this.conditions().length; },
 
     applyFilters() { this.page = 1; this.load(); },
+
+    // The parameters' own Apply. A date text its picker refused is not in `params`, which still hold
+    // the date before it, so the report is not run for a date the page does not show (#9645).
+    applyParameters() {
+      const [refused] = HarmoniaFormat.refusedPickers('params');
+      this.paramError = refused ? refused.message : '';
+      if (!refused) this.applyFilters();
+    },
 
     clearFilters() {
       for (const col of this.reportColumns) {
@@ -314,6 +327,7 @@ document.addEventListener('alpine:init', () => {
     // Open the editor for one column on a copy of its filter, so Cancel leaves the one in force untouched.
     openFilterEditor(key) {
       this.filterEditing = key;
+      this.filterPickError = '';
       this.filterDraft = { ...(this.filters[key] || this.blankFilter()) };
     },
     backToFilterMenu() { this.filterMenuEditing = false; this.filterEditing = null; this.filterDraft = {}; },
@@ -321,15 +335,22 @@ document.addEventListener('alpine:init', () => {
     get editedFilterColumn() { return this.reportColumns.find(c => c.key === this.filterEditing) || null; },
 
     // Apply writes the draft into `filters` and runs the one query it implies. A range entered back
-    // to front is meant the right way round.
+    // to front is meant the right way round. Answers whether the filter was applied, for a chip that
+    // closes itself: a date text its picker refused is not in the draft, so the editor stays open (#9645).
     applyFilterDraft() {
-      if (!this.filterEditing) return;
+      if (!this.filterEditing) return false;
+      const [refused] = HarmoniaFormat.refusedPickers('filter');
+      if (refused) {
+        this.filterPickError = refused.message;
+        return false;
+      }
       const draft = { ...this.filterDraft };
       if (draft.from && draft.to && draft.from > draft.to) [draft.from, draft.to] = [draft.to, draft.from];
       if (this.isBound(draft.min) && this.isBound(draft.max) && Number(draft.min) > Number(draft.max)) [draft.min, draft.max] = [draft.max, draft.min];
       this.filters[this.filterEditing] = draft;
       this.closeFilterMenu();
       this.applyFilters();
+      return true;
     },
 
     // Drop one filter (a chip's x). The rest stay in force.
@@ -359,6 +380,7 @@ document.addEventListener('alpine:init', () => {
         thisYear:  [new Date(y, 0, 1), new Date(y, 11, 31)],
       }[key];
       this.filterDraft = { ...this.filterDraft, from: this.toDay(range[0]), to: this.toDay(range[1]) };
+      this.filterPickError = '';
     },
     toDay(date) {
       return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');

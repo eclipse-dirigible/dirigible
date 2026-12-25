@@ -12,6 +12,12 @@ import org.eclipse.dirigible.sdk.net.WebsocketHandler;
  * on {@code /user/queue/reply/{{javaClassName}}}.
  *
  * <p>
+ * A message is handled for the user of the session that sent it, in the language the session was
+ * opened in - the user's Region &amp; Language when the client connected - so a catalog message and a
+ * multilingual row read in it. A user who changes the language gets the new one on the next
+ * connection.
+ *
+ * <p>
  * The bean name is qualified with the package so two projects can scaffold a WebSocket service of
  * the same name without colliding in the shared client container.
  */

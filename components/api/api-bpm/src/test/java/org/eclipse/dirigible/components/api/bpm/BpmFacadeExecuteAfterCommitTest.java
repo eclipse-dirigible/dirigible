@@ -26,6 +26,7 @@ import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantConfigurationScope;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.engine.bpm.flowable.config.BpmProviderFlowable;
+import org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService;
 import org.flowable.common.engine.impl.cfg.TransactionContext;
 import org.flowable.common.engine.impl.cfg.TransactionListener;
 import org.flowable.common.engine.impl.cfg.TransactionState;
@@ -63,7 +64,7 @@ class BpmFacadeExecuteAfterCommitTest {
     @BeforeEach
     void setUp() {
         tenantContext = recordingTenantContext();
-        new BpmFacade(mock(BpmProviderFlowable.class), tenantContext, overridesProvider()).afterPropertiesSet();
+        new BpmFacade(mock(BpmProviderFlowable.class), mock(BpmService.class), tenantContext, overridesProvider()).afterPropertiesSet();
         transactionContext = mock(TransactionContext.class);
         Context.setTransactionContext(transactionContext);
     }

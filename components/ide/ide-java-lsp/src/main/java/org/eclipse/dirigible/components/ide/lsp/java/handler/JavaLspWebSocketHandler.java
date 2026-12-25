@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.components.ide.lsp.java.handler;
 
+import org.eclipse.dirigible.components.base.websocket.WebSocketTransportErrors;
 import org.eclipse.dirigible.components.ide.lsp.java.process.EditorSessions;
 import org.eclipse.dirigible.components.ide.lsp.java.process.JdtLsInstance;
 import org.eclipse.dirigible.components.ide.lsp.java.process.JdtLsManager;
@@ -107,7 +108,11 @@ public class JavaLspWebSocketHandler extends TextWebSocketHandler {
 
     @Override
     public void handleTransportError(WebSocketSession session, Throwable error) {
-        logger.warn("[java-lsp] Transport error on session {}: {}", session.getId(), error.getMessage());
+        if (WebSocketTransportErrors.isClientGone(session, error)) {
+            logger.debug("[java-lsp] Session {} ended by the client: {}", session.getId(), error.toString(), error);
+            return;
+        }
+        logger.warn("[java-lsp] Transport error on session {}: {}", session.getId(), error.toString(), error);
     }
 
     @Override

@@ -256,13 +256,28 @@ document.addEventListener('alpine:init', () => {
           return this.t('shell.assistants.outcome.UNKNOWN_TOOL', 'Unknown tool');
         case 'RATE_LIMITED':
           return this.t('shell.assistants.outcome.RATE_LIMITED', 'Too many calls');
+        // A tool that changes data only proposes (#9353): the proposal, and what became of it.
+        case 'PROPOSED':
+          return this.t('shell.assistants.outcome.PROPOSED', 'Proposed');
+        case 'CONFIRMED':
+          return this.t('shell.assistants.outcome.CONFIRMED', 'Confirmed');
+        case 'DISMISSED':
+          return this.t('shell.assistants.outcome.DISMISSED', 'Dismissed');
+        case 'REFUSED':
+          return this.t('shell.assistants.outcome.REFUSED', 'Refused at confirmation');
+        case 'EXPIRED':
+          return this.t('shell.assistants.outcome.EXPIRED', 'Expired');
+        case 'INTERRUPTED':
+          return this.t('shell.assistants.outcome.INTERRUPTED', 'Outcome not known');
         default:
           return this.t('shell.assistants.outcome.TOO_LARGE', 'Result too large');
       }
     },
 
     outcomeVariant(call) {
-      if (call.outcome === 'OK') return 'positive';
+      if (call.outcome === 'OK' || call.outcome === 'CONFIRMED') return 'positive';
+      if (call.outcome === 'PROPOSED') return 'information';
+      if (call.outcome === 'DISMISSED' || call.outcome === 'EXPIRED') return 'outline';
       return call.outcome === 'ERROR' ? 'negative' : 'warning';
     },
 

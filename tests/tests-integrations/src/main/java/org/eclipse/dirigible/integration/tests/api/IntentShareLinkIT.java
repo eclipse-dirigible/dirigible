@@ -12,8 +12,10 @@ package org.eclipse.dirigible.integration.tests.api;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.lessThan;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
@@ -23,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
@@ -30,6 +33,7 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -55,7 +59,8 @@ import org.springframework.test.annotation.DirtiesContext;
  * document gets a link a user creates, a reader without a session opens the stored copy through it,
  * and every way the link must NOT answer - a draft, a caller without the role, the record's own
  * identifiers in place of the token, another tenant's host, a revoke, an expiry, a void - is asked
- * over HTTP, at the public route itself.
+ * over HTTP, at the public route itself. A document revised and re-published under the same record
+ * reaches its links only when its entity declares {@code serves: latest} (#9566).
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IntentShareLinkIT extends IntegrationTest {
@@ -67,6 +72,10 @@ class IntentShareLinkIT extends IntegrationTest {
     private static final String INVOICES = API + "/invoice/InvoiceController";
     private static final String COPIES = API + "/invoice/InvoiceCopyController";
     private static final String NOTES = API + "/note/NoteController";
+    private static final String ARTICLES = API + "/article/ArticleController";
+    private static final String ARTICLE_COPIES = API + "/article/ArticleCopyController";
+    private static final String PROCEDURES = API + "/procedure/ProcedureController";
+    private static final String PROCEDURE_COPIES = API + "/procedure/ProcedureCopyController";
     private static final String PUBLIC_SHARE = "/public/share/";
     private static final String HOST = "localhost";
     private static final long TIMEOUT_SECONDS = 120;
@@ -75,13 +84,20 @@ class IntentShareLinkIT extends IntegrationTest {
     private static final int ISSUED = 2;
     private static final int VOIDED = 3;
 
+    private static final int PUBLISHED = 1;
+    private static final int REVISING = 2;
+    private static final int WITHDRAWN = 3;
+
     private static final String OUTSIDER = "share-it-outsider";
     private static final String SHARER = "share-it-sharer";
     private static final String PASSWORD = "share-it-password";
 
     /**
      * An invoice whose issued copy may be shared while it is ISSUED, by the Sharer role; its copy is
-     * minted by the process its creation starts. Note declares no share: - it must get no route.
+     * minted by the process its creation starts. Note declares no share: - it must get no route. An
+     * article and a procedure are published documents, minted once when created and once more when
+     * re-published after a revision; the article's links serve its newest copy (serves: latest), the
+     * procedure's the copy they were created with.
      */
     private static final String INTENT_YAML = """
             name: sharing
@@ -125,6 +141,63 @@ class IntentShareLinkIT extends IntegrationTest {
                   - { name: id,   type: integer, primaryKey: true, generated: true }
                   - { name: text, type: string, length: 60 }
 
+              - name: PublicationStatus
+                kind: setting
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, length: 40 }
+
+              - name: Article
+                function: Document
+                share:
+                  when: "status != WITHDRAWN"
+                  copy: ArticleCopy
+                  serves: latest
+                  roles: [Sharer]
+                fields:
+                  - { name: id,    type: integer, primaryKey: true, generated: true }
+                  - { name: title, type: string, length: 60, required: true, function: DocumentTitle }
+                relations:
+                  - { name: status, kind: manyToOne, to: PublicationStatus, function: EntityStatus }
+
+              - name: ArticleSection
+                function: DocumentItem
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: note, type: string, length: 60 }
+                relations:
+                  - { name: Article, kind: manyToOne, to: Article, composition: true, required: true }
+
+              - name: ArticleCopy
+                function: Snapshot
+                relations:
+                  - { name: Article, kind: manyToOne, to: Article, composition: true, required: true }
+
+              - name: Procedure
+                function: Document
+                share:
+                  when: "status != WITHDRAWN"
+                  copy: ProcedureCopy
+                  roles: [Sharer]
+                fields:
+                  - { name: id,    type: integer, primaryKey: true, generated: true }
+                  - { name: title, type: string, length: 60, required: true, function: DocumentTitle }
+                relations:
+                  - { name: status, kind: manyToOne, to: PublicationStatus, function: EntityStatus }
+
+              - name: ProcedureStep
+                function: DocumentItem
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: note, type: string, length: 60 }
+                relations:
+                  - { name: Procedure, kind: manyToOne, to: Procedure, composition: true, required: true }
+
+              - name: ProcedureCopy
+                function: Snapshot
+                relations:
+                  - { name: Procedure, kind: manyToOne, to: Procedure, composition: true, required: true }
+
             permissions:
               - { role: Sharer, description: May hand an issued invoice to its customer }
 
@@ -135,6 +208,12 @@ class IntentShareLinkIT extends IntegrationTest {
                   - { id: 1, name: DRAFT }
                   - { id: 2, name: ISSUED }
                   - { id: 3, name: VOIDED }
+              - name: publication-statuses
+                entity: PublicationStatus
+                rows:
+                  - { id: 1, name: PUBLISHED }
+                  - { id: 2, name: REVISING }
+                  - { id: 3, name: WITHDRAWN }
 
             processes:
               - name: InvoiceMint
@@ -142,6 +221,20 @@ class IntentShareLinkIT extends IntegrationTest {
                 steps:
                   - { name: mint,   kind: serviceTask, args: { delegate: gen.events.InvoiceSnapshotGenerator, next: minted } }
                   - { name: minted, kind: end }
+              - name: ArticlePublish
+                trigger: { onCreate: Article }
+                steps:
+                  - { name: mint,      kind: serviceTask, args: { delegate: gen.events.ArticleSnapshotGenerator, next: republish } }
+                  - { name: republish, kind: wait, args: { onUpdate: Article, when: "status == PUBLISHED", next: remint } }
+                  - { name: remint,    kind: serviceTask, args: { delegate: gen.events.ArticleSnapshotGenerator, next: minted } }
+                  - { name: minted,    kind: end }
+              - name: ProcedurePublish
+                trigger: { onCreate: Procedure }
+                steps:
+                  - { name: mint,      kind: serviceTask, args: { delegate: gen.events.ProcedureSnapshotGenerator, next: republish } }
+                  - { name: republish, kind: wait, args: { onUpdate: Procedure, when: "status == PUBLISHED", next: remint } }
+                  - { name: remint,    kind: serviceTask, args: { delegate: gen.events.ProcedureSnapshotGenerator, next: minted } }
+                  - { name: minted,    kind: end }
             """;
 
     @Autowired
@@ -171,9 +264,9 @@ class IntentShareLinkIT extends IntegrationTest {
         securityUtil.ensureUserInDefaultTenant(OUTSIDER, PASSWORD);
         securityUtil.ensureUserInDefaultTenant(SHARER, PASSWORD, "Sharer");
 
-        int invoice = createInvoice("First invoice");
+        int invoice = create(INVOICES, "First invoice", DRAFT);
         Map<String, Object> copy = awaitCopy(invoice);
-        byte[] issuedCopy = download((Integer) copy.get("Id"));
+        byte[] issuedCopy = download(COPIES, (Integer) copy.get("Id"));
         assertTrue(new String(issuedCopy, 0, 5, StandardCharsets.ISO_8859_1).startsWith("%PDF"), "the minted copy is a PDF");
 
         // (1) A DRAFT has a copy and still cannot be shared: the declared state decides, not the file.
@@ -182,7 +275,7 @@ class IntentShareLinkIT extends IntegrationTest {
                                                  .then()
                                                  .statusCode(409)
                                                  .body(containsString("cannot be shared in its current state")));
-        moveTo(invoice, ISSUED);
+        moveTo(INVOICES, invoice, ISSUED);
 
         // (2) Creating a link takes one of the declared roles - a signed-in user without it is refused
         // on all three endpoints, and so is nobody at all.
@@ -288,16 +381,16 @@ class IntentShareLinkIT extends IntegrationTest {
         assertMiss(token, HOST);
 
         // (9) An expired link answers the same 404.
-        String expiring = createLink(invoice);
+        String expiring = createLink(INVOICES, invoice);
         assertOpens(expiring);
         expire(expiring);
         assertMiss(expiring, HOST);
 
         // (10) A voided document takes its links with it: the link stops answering, is revoked for good,
         // and no new one can be created.
-        String voided = createLink(invoice);
+        String voided = createLink(INVOICES, invoice);
         assertOpens(voided);
-        moveTo(invoice, VOIDED);
+        moveTo(INVOICES, invoice, VOIDED);
         assertMiss(voided, HOST);
         restAssuredExecutor.execute(() -> {
             given().when()
@@ -312,14 +405,56 @@ class IntentShareLinkIT extends IntegrationTest {
                    .statusCode(409);
         });
 
+        // (11) A document revised and re-published under the same record (#9566): the re-publish mints
+        // the next copy. The article's link (serves: latest) follows it; the procedure's (the default)
+        // keeps the copy it was created with; and neither serves a revision that is not published yet.
+        int article = create(ARTICLES, "Article as first published", PUBLISHED);
+        int procedure = create(PROCEDURES, "Procedure as first published", PUBLISHED);
+        byte[] articleFirst = download(ARTICLE_COPIES, newestCopy(ARTICLE_COPIES, "Article", article, 1));
+        byte[] procedureFirst = download(PROCEDURE_COPIES, newestCopy(PROCEDURE_COPIES, "Procedure", procedure, 1));
+        String articleLink = createLink(ARTICLES, article);
+        String procedureLink = createLink(PROCEDURES, procedure);
+        assertServes(articleLink, articleFirst);
+        assertServes(procedureLink, procedureFirst);
+
+        edit(ARTICLES, article, Map.of("Title", "Article revised, not published yet", "Status", REVISING));
+        edit(PROCEDURES, procedure, Map.of("Title", "Procedure revised, not published yet", "Status", REVISING));
+        assertServes(articleLink, articleFirst);
+        assertServes(procedureLink, procedureFirst);
+
+        moveTo(ARTICLES, article, PUBLISHED);
+        moveTo(PROCEDURES, procedure, PUBLISHED);
+        byte[] articleRevised = download(ARTICLE_COPIES, newestCopy(ARTICLE_COPIES, "Article", article, 2));
+        newestCopy(PROCEDURE_COPIES, "Procedure", procedure, 2);
+        assertFalse(Arrays.equals(articleFirst, articleRevised), "the re-publish stores a copy of its own");
+        assertServes(articleLink, articleRevised);
+        assertServes(procedureLink, procedureFirst);
+
+        // (12) Withdrawn, the article takes its link with it for good, newest copy or not; deleted, the
+        // procedure takes its own.
+        moveTo(ARTICLES, article, WITHDRAWN);
+        assertMiss(articleLink, HOST);
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(ARTICLES + "/" + article + "/share-links")
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("[0].status", equalTo("REVOKED"))
+                                                 .body("[0].revokedBy", equalTo("system")));
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .delete(PROCEDURES + "/" + procedure)
+                                                 .then()
+                                                 .statusCode(greaterThanOrEqualTo(200))
+                                                 .statusCode(lessThan(300)));
+        assertMiss(procedureLink, HOST);
+
         // A link of another issued document, which has to keep answering through the throttle below.
-        int kept = createInvoice("Kept invoice");
+        int kept = create(INVOICES, "Kept invoice", DRAFT);
         awaitCopy(kept);
-        moveTo(kept, ISSUED);
-        String keptToken = createLink(kept);
+        moveTo(INVOICES, kept, ISSUED);
+        String keptToken = createLink(INVOICES, kept);
         assertOpens(keptToken);
 
-        // (11) An address that keeps asking for links that do not answer is throttled - 429 with a
+        // (13) An address that keeps asking for links that do not answer is throttled - 429 with a
         // Retry-After - well before it could try a meaningful number of tokens.
         boolean throttled = false;
         for (int attempt = 0; attempt < 12 && !throttled; attempt++) {
@@ -341,7 +476,7 @@ class IntentShareLinkIT extends IntegrationTest {
         }
         assertTrue(throttled, "repeated misses from one address must be throttled");
 
-        // (12) The throttle is for the misses only: every reader behind one proxy shares its address, so
+        // (14) The throttle is for the misses only: every reader behind one proxy shares its address, so
         // a link that answers still opens from the throttled address, while the next guess is refused.
         assertOpens(keptToken);
         restAssuredExecutor.execute(() -> given().when()
@@ -375,10 +510,21 @@ class IntentShareLinkIT extends IntegrationTest {
         }, host);
     }
 
-    private String createLink(int invoice) {
+    /** The one stored copy a link answers with, byte for byte. */
+    private void assertServes(String token, byte[] copy) {
+        restAssuredExecutor.execute(() -> assertArrayEquals(copy, given().when()
+                                                                         .get(PUBLIC_SHARE + token)
+                                                                         .then()
+                                                                         .statusCode(200)
+                                                                         .extract()
+                                                                         .asByteArray()),
+                HOST);
+    }
+
+    private String createLink(String api, int document) {
         AtomicReference<String> url = new AtomicReference<>();
         restAssuredExecutor.execute(() -> url.set(given().when()
-                                                         .post(INVOICES + "/" + invoice + "/share-links")
+                                                         .post(api + "/" + document + "/share-links")
                                                          .then()
                                                          .statusCode(201)
                                                          .extract()
@@ -403,12 +549,12 @@ class IntentShareLinkIT extends IntegrationTest {
         }
     }
 
-    private int createInvoice(String title) {
+    private int create(String api, String title, int status) {
         AtomicInteger id = new AtomicInteger();
         restAssuredExecutor.execute(() -> id.set(given().contentType("application/json")
-                                                        .body("{\"Title\":\"" + title + "\",\"Status\":" + DRAFT + "}")
+                                                        .body("{\"Title\":\"" + title + "\",\"Status\":" + status + "}")
                                                         .when()
-                                                        .post(INVOICES)
+                                                        .post(api)
                                                         .then()
                                                         .statusCode(200)
                                                         .extract()
@@ -417,23 +563,28 @@ class IntentShareLinkIT extends IntegrationTest {
         return id.get();
     }
 
-    private void moveTo(int invoice, int status) {
+    private void moveTo(String api, int document, int status) {
+        edit(api, document, Map.of("Status", status));
+    }
+
+    private void edit(String api, int document, Map<String, Object> changes) {
         restAssuredExecutor.execute(() -> {
             Map<String, Object> stored = given().when()
-                                                .get(INVOICES + "/" + invoice)
+                                                .get(api + "/" + document)
                                                 .then()
                                                 .statusCode(200)
                                                 .extract()
                                                 .jsonPath()
                                                 .getMap("");
-            stored.put("Status", status);
-            given().contentType("application/json")
-                   .body(stored)
-                   .when()
-                   .put(INVOICES + "/" + invoice)
-                   .then()
-                   .statusCode(200)
-                   .body("Status", equalTo(status));
+            stored.putAll(changes);
+            Response updated = given().contentType("application/json")
+                                      .body(stored)
+                                      .when()
+                                      .put(api + "/" + document);
+            updated.then()
+                   .statusCode(200);
+            changes.forEach((property, value) -> updated.then()
+                                                        .body(property, equalTo(value)));
         });
     }
 
@@ -465,10 +616,35 @@ class IntentShareLinkIT extends IntegrationTest {
         return copy.get();
     }
 
-    private byte[] download(int copy) {
+    /**
+     * The id of a document's newest stored copy, once it has {@code count} of them - minted by its
+     * process, so polled.
+     */
+    private int newestCopy(String copies, String master, int document, int count) {
+        AtomicInteger id = new AtomicInteger();
+        restAssuredExecutor.execute(() -> {
+            List<Map<String, Object>> stored = given().when()
+                                                      .get(copies + "?" + master + "=" + document)
+                                                      .then()
+                                                      .statusCode(200)
+                                                      .body("", hasSize(count))
+                                                      .body("StoragePath", everyItem(startsWith("/Attachments/")))
+                                                      .extract()
+                                                      .jsonPath()
+                                                      .getList("");
+            stored.stream()
+                  .filter(copy -> Integer.valueOf(count)
+                                         .equals(copy.get("Version")))
+                  .findFirst()
+                  .ifPresentOrElse(copy -> id.set((Integer) copy.get("Id")), () -> fail("no copy of version " + count + ": " + stored));
+        }, TIMEOUT_SECONDS);
+        return id.get();
+    }
+
+    private byte[] download(String copies, int copy) {
         AtomicReference<byte[]> bytes = new AtomicReference<>();
         restAssuredExecutor.execute(() -> bytes.set(given().when()
-                                                           .get(COPIES + "/" + copy + "/download")
+                                                           .get(copies + "/" + copy + "/download")
                                                            .then()
                                                            .statusCode(200)
                                                            .extract()

@@ -86,6 +86,7 @@ class McpCallsEndpoint {
                                  .name());
         shown.put("resultBytes", call.getResultBytes());
         shown.put("durationMillis", call.getDurationMillis());
+        shown.put("proposalId", call.getProposalId());
         return shown;
     }
 

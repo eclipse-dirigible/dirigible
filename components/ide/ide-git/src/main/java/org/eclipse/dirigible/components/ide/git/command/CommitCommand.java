@@ -70,6 +70,7 @@ public class CommitCommand {
                  .size() == 0) {
             logger.warn("No repository is selected for the Commit action");
         }
+        GitFileUtils.checkRepositoryNames(model.getProjects());
         for (String repositoryName : model.getProjects()) {
             if (projectPropertiesVerifier.verify(workspace.getName(), repositoryName)) {
                 if (logger.isDebugEnabled()) {

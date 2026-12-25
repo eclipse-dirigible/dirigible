@@ -26,14 +26,23 @@ import java.util.List;
  *     text: [name]
  *   - { name: customer, description: Reads one customer by its id., read: Customer }
  *   - { name: revenue_by_month, description: The revenue of each month., report: RevenueByMonth }
- *   - { name: open_tickets, description: The tickets still open., endpoint: custom.tools.OpenTickets }
+ *   - { name: open_tickets, description: The tickets still open., endpoint: custom.tools.OpenTickets, roles: [Support] }
+ *   - name: sales_analysis
+ *     description: Counts invoices and sums their totals by month, customer or city.
+ *     aggregate: Invoice
+ *     dimensions: [issuedOn, customer, city]
+ *     measures: ["sum(total)", "avg(total)"]
+ *     date: issuedOn
  * }</pre>
  *
  * <p>
  * {@code read} answers one record of an entity by its key and {@code search} a page of them;
- * {@code report} answers the rows of a report; {@code endpoint} names a hand-written controller
- * class under {@code custom.}. {@code action} is known to the parser and refused: every action
- * changes data, and a tool that does is not generated.
+ * {@code aggregate} answers the entity's records counted, summed and averaged by the dimensions the
+ * call chooses among the declared ones (dirigible #9352), never a record; {@code report} answers
+ * the rows of a report; {@code endpoint} names a hand-written controller class under
+ * {@code custom.}, and is the one kind that names its own {@code roles} (dirigible #9805): the
+ * others take theirs from what they read or write. {@code action} is known to the parser and
+ * refused: every action changes data, and a tool that does is not generated.
  */
 public class ToolIntent {
 
@@ -41,8 +50,20 @@ public class ToolIntent {
     private String description;
     private String read;
     private String search;
+    /** The entity whose records an aggregate counts, sums and averages by group. */
+    private String aggregate;
     private String report;
     private String endpoint;
+    /**
+     * The roles that may call an endpoint tool, one of which is enough; {@code null} when the key is
+     * not declared, and the class's own annotation alone then decides.
+     */
+    private List<String> roles;
+    /** The entity a record of which the tool proposes to create. */
+    private String create;
+    /** The entity a record of which the tool proposes to change. */
+    private String update;
+    /** The transition the tool proposes to run on a record. */
     private String action;
     /**
      * The fields and to-one relations a search is narrowed by, each an argument compared for equality.
@@ -50,8 +71,27 @@ public class ToolIntent {
     private List<String> by = new ArrayList<>();
     /** The text fields a search looks for its one {@code query} argument in. */
     private List<String> text = new ArrayList<>();
-    /** The members of the entity the tool answers; every one it may offer when empty. */
+    /**
+     * The members of the entity a read or a search answers - every one it may offer when empty - or the
+     * members a create or an update may write, which are always named.
+     */
     private List<String> fields = new ArrayList<>();
+    /**
+     * What an aggregate may group by: a date or timestamp field (by its period), a to-one relation (by
+     * its target), or a field whose values name a kind of record (a city, a type, a flag).
+     */
+    private List<String> dimensions = new ArrayList<>();
+    /** What an aggregate computes besides the count: {@code sum(field)} or {@code avg(field)}. */
+    private List<String> measures = new ArrayList<>();
+    /** The date or timestamp field an aggregate's {@code from} / {@code to} window is over. */
+    private String date;
+    /** The fewest records a group of an aggregate has to be answered; the deployment's when absent. */
+    private Integer minGroup;
+    /**
+     * The lifecycle stage of the records an aggregate counts ({@code live} when absent), or
+     * {@code all}.
+     */
+    private String scope;
 
     public String getName() {
         return name;
@@ -101,6 +141,30 @@ public class ToolIntent {
         this.endpoint = endpoint;
     }
 
+    public List<String> getRoles() {
+        return roles;
+    }
+
+    public void setRoles(List<String> roles) {
+        this.roles = roles;
+    }
+
+    public String getCreate() {
+        return create;
+    }
+
+    public void setCreate(String create) {
+        this.create = create;
+    }
+
+    public String getUpdate() {
+        return update;
+    }
+
+    public void setUpdate(String update) {
+        this.update = update;
+    }
+
     public String getAction() {
         return action;
     }
@@ -131,5 +195,53 @@ public class ToolIntent {
 
     public void setFields(List<String> fields) {
         this.fields = fields == null ? new ArrayList<>() : fields;
+    }
+
+    public String getAggregate() {
+        return aggregate;
+    }
+
+    public void setAggregate(String aggregate) {
+        this.aggregate = aggregate;
+    }
+
+    public List<String> getDimensions() {
+        return dimensions == null ? List.of() : dimensions;
+    }
+
+    public void setDimensions(List<String> dimensions) {
+        this.dimensions = dimensions == null ? new ArrayList<>() : dimensions;
+    }
+
+    public List<String> getMeasures() {
+        return measures == null ? List.of() : measures;
+    }
+
+    public void setMeasures(List<String> measures) {
+        this.measures = measures == null ? new ArrayList<>() : measures;
+    }
+
+    public String getDate() {
+        return date;
+    }
+
+    public void setDate(String date) {
+        this.date = date;
+    }
+
+    public Integer getMinGroup() {
+        return minGroup;
+    }
+
+    public void setMinGroup(Integer minGroup) {
+        this.minGroup = minGroup;
+    }
+
+    public String getScope() {
+        return scope;
+    }
+
+    public void setScope(String scope) {
+        this.scope = scope;
     }
 }

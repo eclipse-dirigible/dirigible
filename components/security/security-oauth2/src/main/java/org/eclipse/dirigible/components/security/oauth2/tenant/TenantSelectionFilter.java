@@ -70,9 +70,10 @@ import jakarta.servlet.http.HttpServletResponse;
  *
  * <p>
  * The access token of a registered integration client is confined to its own tenant: every request
- * it makes must name that tenant, on every path, and runs there with the roles the registry gives
- * the client. Naming no tenant or another one is refused - such a client never runs in the default
- * tenant.
+ * it makes, on every path, runs in the one tenant the registry registers the client for, with the
+ * roles the registry gives it there. The client need not name that tenant - the registry knows it;
+ * a request that does name a tenant in the header means that tenant, and naming another one is
+ * refused. Such a client never runs in the default tenant.
  *
  * <p>
  * It runs <em>before</em> authorization on purpose: until a tenant is entered the user has no
@@ -99,9 +100,6 @@ public class TenantSelectionFilter extends OncePerRequestFilter {
 
     /** Why a user without a tenant is refused. */
     private static final String NO_TENANT_ASSIGNED_MESSAGE = "User is not assigned to any tenant of this application";
-
-    /** Answered to an integration client whose request names no tenant. */
-    static final String TENANT_REQUIRED = "TENANT_REQUIRED";
 
     /**
      * What a request may need before a tenant is known: the picker itself and what it loads, the
@@ -296,7 +294,14 @@ public class TenantSelectionFilter extends OncePerRequestFilter {
     }
 
     /**
-     * Serves a request of an integration client in its own tenant, which the request must name.
+     * Serves a request of an integration client in its own tenant.
+     *
+     * <p>
+     * The tenant is the registry's: the row the provisioning system wrote for exactly this client id,
+     * which is also what decides whether a tenant the request names is accepted. So a request that
+     * names no tenant enters the client's own, and a client reaches nothing by leaving the header out
+     * that it could not reach by sending it. The header stays a check a careful caller can keep - "I
+     * mean this tenant, refuse me if I am wrong".
      *
      * @param client the authenticated integration client
      * @param request the request
@@ -307,17 +312,10 @@ public class TenantSelectionFilter extends OncePerRequestFilter {
      */
     private void serveIntegrationClient(IntegrationClientAuthenticationToken client, HttpServletRequest request,
             HttpServletResponse response, FilterChain chain) throws ServletException, IOException {
-        String tenantId = requestedTenant(request);
-        if (tenantId == null) {
-            LOGGER.info("Refused a request of the integration client [{}] that names no tenant in [{}].", client.getName(),
-                    TenantSelectionConstants.TENANT_HEADER);
-            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-            response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-            response.getWriter()
-                    .write(gson.toJson(new TenantSelectionRefusal(TENANT_REQUIRED, "An integration client names its tenant in the ["
-                            + TenantSelectionConstants.TENANT_HEADER + "] header of every request")));
-            return;
-        }
+        String named = requestedTenant(request);
+        String tenantId = named != null ? named
+                : client.getClient()
+                        .tenantId();
         BearerTenantSelection selection;
         try {
             selection = tenantSelectionManager.enterTenantAsClient(client, tenantId);

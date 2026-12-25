@@ -289,12 +289,14 @@ public class FieldIntent {
     /**
      * Optional normalization of a {@code string} / {@code text} value before it is validated and stored
      * (#7726): {@code trim}, {@code strip: <chars>}, {@code upper}, {@code lower}, {@code emptyToNull}
-     * (#8492, a blank result is stored as NULL, so an optional unique key holds any number). A pasted
-     * phone {@code +359 898 123 456} under {@code normalize: [strip: " -()"]} is stored as
-     * {@code +359898123456}, so a {@code pattern:} can demand the canonical form without refusing the
-     * way people actually type it. The generated repository applies it on every create and update, the
-     * controllers before their checks, and the generated form on blur. The transforms run in one fixed
-     * order (trim, strip, case, emptyToNull) whatever order they are listed in.
+     * (#8492, a blank result is stored as NULL, so an optional unique key holds any number),
+     * {@code phone: {default: "+359"}} (#8920, a national {@code 0...} or {@code 00...} number gets its
+     * international {@code +...} form). A pasted phone {@code +359 898 123 456} under
+     * {@code normalize: [strip: " -()"]} is stored as {@code +359898123456}, so a {@code pattern:} can
+     * demand the canonical form without refusing the way people actually type it. The generated
+     * repository applies it on every create and update, the controllers before their checks, and the
+     * generated form on blur. The transforms run in one fixed order (trim, strip, phone, case,
+     * emptyToNull) whatever order they are listed in.
      *
      * <p>
      * Each entry is a transform name or a single-key mapping ({@code strip: " -"}); a scalar
@@ -316,8 +318,10 @@ public class FieldIntent {
      * ({@code follows: addDays(Date, Customer.DueDays)}, dirigible #9210): the first operand is a date
      * field of the same entity, the second the days - an integer field of the entity, or of the record
      * one of its to-one relations points at. The generated form recomputes the field when an input
-     * changes, while it is empty or still holds the value the form computed; the generated repository
-     * fills it only when it arrives empty, and a missing input leaves it as it is.
+     * changes, while it is empty or still holds the value the form computed. The generated repository
+     * fills it only when it arrives empty; on an update it then keeps the stored date as long as the
+     * inputs are the same or the date is not what they give, and otherwise computes it again - or
+     * empties it when an input is missing (dirigible #9709).
      */
     private String follows;
 
@@ -633,6 +637,14 @@ public class FieldIntent {
     }
 
     /**
+     * The dial prefix {@code normalize: [phone: {default: "+359"}]} gives a national number (#8920), or
+     * null when it lists none.
+     */
+    public String normalizePhone() {
+        return normalizeEntry("phone") instanceof Map<?, ?> phone && phone.get("default") instanceof String prefix ? prefix : null;
+    }
+
+    /**
      * The value a {@code normalize:} entry carries: the argument of a mapping entry, the name itself
      * for a bare one, null when the transform is not listed.
      */
@@ -682,7 +694,8 @@ public class FieldIntent {
      * the language column, the report generator that overlays it, the CSVIM generator that seeds it,
      * and the parser that refuses a translation seeding what has no column. A character-typed field
      * that is neither the primary key (the language row's own reference to the base row) nor calculated
-     * (assigned by the repository on every write) nor marked {@code translatable: false}.
+     * (assigned by the repository on every write) nor issued by the platform
+     * ({@link #isPlatformIssued}, #9614) nor marked {@code translatable: false}.
      *
      * <p>
      * Says nothing about the owning entity: a field of a non-multilingual entity has no language table
@@ -691,11 +704,21 @@ public class FieldIntent {
      * @return true when the field's value can carry a per-language translation
      */
     public boolean hasLanguageColumn() {
-        if (primaryKey || isCalculated() || !isTranslatable()) {
+        if (primaryKey || isCalculated() || isPlatformIssued() || !isTranslatable()) {
             return false;
         }
         String logical = type == null ? "string" : type.toLowerCase(java.util.Locale.ROOT);
         return "string".equals(logical) || "text".equals(logical);
+    }
+
+    /**
+     * Whether the platform issues the field's value - a {@code uuid}, or a document number
+     * ({@code number:}, its placeholder included) - rather than a person writing a label (#9614).
+     *
+     * @return true for a uuid or a numbered field
+     */
+    public boolean isPlatformIssued() {
+        return "uuid".equalsIgnoreCase(type) || number != null;
     }
 
     public String getDefaultValue() {

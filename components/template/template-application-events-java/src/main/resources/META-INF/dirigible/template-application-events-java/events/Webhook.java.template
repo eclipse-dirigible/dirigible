@@ -297,8 +297,9 @@ public class ${className}Webhook {
         }
 #end
 #if($hasCollections)
-        // The record and its child rows are one unit: see the class comment.
-        ${entity}Entity saved = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.call(() -> {
+        // The record and its child rows are one unit: see the class comment. The unit owns the transaction,
+        // so it runs a deadlock victim again (#9618).
+        ${entity}Entity saved = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
             ${entity}Entity parent = new ${entity}Repository().save(entity);
 #foreach($collection in $collections)
             for (gen.${javaGenFolderName}.data.${collection.javaChildPerspective}.${collection.childEntity}Entity child : ${collection.local}) {

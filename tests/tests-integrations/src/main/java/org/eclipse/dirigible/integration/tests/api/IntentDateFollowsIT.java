@@ -40,8 +40,9 @@ import io.restassured.path.json.JsonPath;
  * {@code follows: addDays(issuedOn, Customer.dueDays)} on an invoice's due date: a create that
  * leaves the due date out gets the issue date plus the customer's days, a create that sends one
  * keeps it, and a create without a customer (or a customer without days) leaves the field empty. An
- * update that leaves the due date out keeps the date the row holds - a user's own included - and
- * computes one only for a row that holds none. The days may also be a field of the record itself.
+ * update that leaves the due date out computes one for a row that holds none; what it does with a
+ * stored one is {@link IntentDateFollowsUpdateIT}'s. The days may also be a field of the record
+ * itself.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IntentDateFollowsIT extends IntegrationTest {
@@ -108,12 +109,6 @@ class IntentDateFollowsIT extends IntegrationTest {
         int undated = create(INVOICES, "{\"Customer\":" + net30 + "}");
         assertDate(INVOICES + "/" + undated, "Due", null);
 
-        // An update that leaves the date out keeps what the row holds: the followed date does not move
-        // behind the caller's back, and a user's own date is not replaced.
-        update(INVOICES + "/" + followed, "{\"Id\":" + followed + ",\"Customer\":" + net30 + ",\"IssuedOn\":\"2026-05-01\"}");
-        assertDate(INVOICES + "/" + followed, "Due", "2026-04-09");
-        update(INVOICES + "/" + own, "{\"Id\":" + own + ",\"Customer\":" + net30 + ",\"IssuedOn\":\"2026-05-01\"}");
-        assertDate(INVOICES + "/" + own, "Due", "2026-03-15");
         // A row that holds none gets one as soon as its inputs are known.
         update(INVOICES + "/" + undated, "{\"Id\":" + undated + ",\"Customer\":" + net30 + ",\"IssuedOn\":\"2026-12-20\"}");
         assertDate(INVOICES + "/" + undated, "Due", "2027-01-19");

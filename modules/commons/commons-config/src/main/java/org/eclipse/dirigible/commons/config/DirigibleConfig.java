@@ -193,7 +193,10 @@ public enum DirigibleConfig {
      */
     TENANT_DATASOURCE_MIN_IDLE("DIRIGIBLE_TENANT_DATASOURCE_MIN_IDLE", "1"),
 
-    LEAKED_CONNECTIONS_MAX_IN_USE_SECONDS("DIRIGIBLE_LEAKED_CONNECTIONS_MAX_IN_USE_SECONDS", "180"), // 3 min by default
+    /**
+     * How long a borrowed connection may execute nothing and read no row before it is closed as leaked.
+     */
+    LEAKED_CONNECTIONS_MAX_IN_USE_SECONDS("DIRIGIBLE_LEAKED_CONNECTIONS_MAX_IN_USE_SECONDS", "180"),
 
     LEAKED_CONNECTIONS_CHECK_INTERVAL_SECONDS("DIRIGIBLE_LEAKED_CONNECTIONS_CHECK_INTERVAL_SECONDS", "30"),
 
@@ -238,6 +241,18 @@ public enum DirigibleConfig {
      * passed.
      */
     DOCUMENTS_PUBLIC_FILES_MAX_AGE_SECONDS("DIRIGIBLE_DOCUMENTS_PUBLIC_FILES_MAX_AGE_SECONDS", "3600", meta().type(ConfigType.INT)),
+
+    /**
+     * How many public files of sites ({@code /public/files/<project>/<path>}) may be on their way to
+     * visitors at one time, over all tenants: a file being sent holds a connection of the document
+     * store for as long as its visitor takes to read it, and with S3 that connection is one of the pool
+     * every tenant's documents share. A request beyond the cap is answered {@code 503} with
+     * {@code Retry-After} at once and never waits for a place; an answer that carries no content (a
+     * {@code HEAD}, a {@code 304}, a {@code 404}) takes no place. {@code 0} or less is no cap. The
+     * default leaves room in the S3 client's default pool of 50 connections. Read once, at start.
+     */
+    DOCUMENTS_PUBLIC_FILES_MAX_CONCURRENT_STREAMS("DIRIGIBLE_DOCUMENTS_PUBLIC_FILES_MAX_CONCURRENT_STREAMS", "32",
+            meta().type(ConfigType.INT)),
 
     /**
      * How many unknown, expired or revoked links one remote address may ask the public share route for
@@ -376,6 +391,14 @@ public enum DirigibleConfig {
      * {@link #TENANT_EXPORT_ENABLED} is on.
      */
     TENANT_EXPORT_MAX_ARCHIVES("DIRIGIBLE_TENANT_EXPORT_MAX_ARCHIVES", "3"),
+
+    /**
+     * How many minutes a link to a tenant export's archive answers. The provisioning system asks for
+     * one ({@code POST /services/tenant-provisioning/tenants/{id}/exports/{exportId}/link}) and hands
+     * it to the instance that imports the archive; it answers once. Used when
+     * {@link #TENANT_EXPORT_ENABLED} is on.
+     */
+    TENANT_EXPORT_LINK_MINUTES("DIRIGIBLE_TENANT_EXPORT_LINK_MINUTES", "15"),
 
     SNOWFLAKE_ADMIN_USERNAME("DIRIGIBLE_SNOWFLAKE_ADMIN_USERNAME", null),
 
@@ -599,7 +622,8 @@ public enum DirigibleConfig {
      * each of its events - a broker that stalls, stalls every write. {@code background}: on a thread of
      * the outbox, so the write returns after its commit and a slow broker delays the event, not the
      * caller; a listener then sees the event after the write has returned, not before. Either way what
-     * is not delivered stays in the outbox and the relay publishes it.
+     * is not delivered stays in the outbox and the relay publishes it. The events of a scheduled job
+     * always go in the background: the job is done once its rows are saved.
      */
     EVENT_OUTBOX_DISPATCH("DIRIGIBLE_EVENT_OUTBOX_DISPATCH", "caller", meta().type(ConfigType.ENUM)),
 
@@ -697,6 +721,36 @@ public enum DirigibleConfig {
      * call asked or answered, only who, which assistant, which tool, when and how much.
      */
     MCP_CALL_RECORD_RETENTION_DAYS("DIRIGIBLE_MCP_CALL_RECORD_RETENTION_DAYS", "90"),
+
+    /**
+     * How many hours a change an assistant proposed waits for its author to confirm it in the
+     * application. After that it is refused and removed. At least one hour.
+     */
+    MCP_PROPOSAL_EXPIRY_HOURS("DIRIGIBLE_MCP_PROPOSAL_EXPIRY_HOURS", "72"),
+
+    /**
+     * How many proposals of assistants one person may have waiting in one tenant. A tool call beyond it
+     * is refused until the person has confirmed or dismissed some. At least one.
+     */
+    MCP_PROPOSALS_MAX_PENDING_PER_PERSON("DIRIGIBLE_MCP_PROPOSALS_MAX_PENDING_PER_PERSON", "20"),
+
+    /**
+     * The largest proposal, in bytes of UTF-8 of its arguments, a tool call may leave waiting. At least
+     * one kibibyte.
+     */
+    MCP_PROPOSAL_MAX_BYTES("DIRIGIBLE_MCP_PROPOSAL_MAX_BYTES", "65536"),
+
+    /**
+     * The fewest records a group has for an aggregate tool to answer it, where the tool declares no
+     * minimum of its own: a smaller group is left out, so that a count, a sum or an average cannot be
+     * read as the value of one record. One or less: every group is answered.
+     */
+    MCP_AGGREGATE_MIN_GROUP_SIZE("DIRIGIBLE_MCP_AGGREGATE_MIN_GROUP_SIZE", "5"),
+
+    /**
+     * The most groups one call of an aggregate tool answers, whatever the call asks for.
+     */
+    MCP_AGGREGATE_MAX_GROUPS("DIRIGIBLE_MCP_AGGREGATE_MAX_GROUPS", "500"),
 
     /**
      * Interval (seconds) between ticks of the watchdog that re-attempts client-Java runtime state a
@@ -1098,6 +1152,7 @@ public enum DirigibleConfig {
     SCHEDULER_EMAIL_TEMPLATE_ENABLE("DIRIGIBLE_SCHEDULER_EMAIL_TEMPLATE_ENABLE", "/job/templates/template-enable.txt"), //
     SCHEDULER_LOGS_RETENTION_PERIOD("DIRIGIBLE_SCHEDULER_LOGS_RETENTION_PERIOD", "168", meta().type(ConfigType.DURATION)), //
     SERVER_PORT("DIRIGIBLE_SERVER_PORT", "8080"), //
+    SERVER_COMPRESSION("DIRIGIBLE_SERVER_COMPRESSION", Boolean.TRUE.toString()), //
     SESSION_COOKIE_SAMESITE("DIRIGIBLE_SESSION_COOKIE_SAMESITE", "lax", meta().type(ConfigType.ENUM)), //
     SESSION_COOKIE_SECURE("DIRIGIBLE_SESSION_COOKIE_SECURE", Boolean.FALSE.toString()), //
     SPRING_ADMIN_CLIENT_PASSWORD("DIRIGIBLE_SPRING_ADMIN_CLIENT_PASSWORD", "admin", meta().secret()), //

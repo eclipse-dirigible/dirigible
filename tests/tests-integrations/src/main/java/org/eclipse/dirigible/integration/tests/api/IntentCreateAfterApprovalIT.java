@@ -21,6 +21,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
+import java.util.function.IntFunction;
 import java.util.stream.Collectors;
 
 import org.eclipse.dirigible.components.data.store.java.store.JavaEntityStore;
@@ -70,6 +72,9 @@ class IntentCreateAfterApprovalIT extends IntegrationTest {
     private static final String CURRENCIES = API + "/currency/CurrencyController";
     private static final String BILLS = API + "/bill/BillController";
     private static final String ITEMS = API + "/bill/BillItemController";
+    private static final String CREDIT_NOTES = API + "/creditnote/CreditNoteController";
+    private static final String CLAIMS = API + "/claim/ClaimController";
+    private static final String CLAIM_LINES = API + "/claim/ClaimLineController";
     private static final String TRANSITIONS = "/services/java/" + PROJECT + "/gen/events/" + PROJECT + "/";
     private static final long TIMEOUT_SECONDS = 90;
     private static final long DERIVED_WRITES_TIMEOUT_SECONDS = 120;
@@ -124,9 +129,39 @@ class IntentCreateAfterApprovalIT extends IntegrationTest {
                   - { name: amount, type: decimal, precision: 18, scale: 2 }
                 relations:
                   - { name: Bill, kind: manyToOne, to: Bill, composition: true, required: true }
+              # Two creates that open a unit of their own around the reference check (#9618): an entity
+              # with a gated duplicate check, and a document line, which moves its header's total.
+              - name: CreditNote
+                checks:
+                  - { kind: duplicate, fields: [Supplier, reference], status: Approved, among: [Approved], severity: error,
+                      message: "This credit note is already approved: {match}" }
+                fields:
+                  - { name: id,        type: integer, primaryKey: true, generated: true }
+                  - { name: reference, type: string, length: 50 }
+                relations:
+                  - { name: Company,  kind: manyToOne, to: Company, required: true }
+                  - { name: Supplier, kind: manyToOne, to: Supplier, required: true }
+                  - { name: Currency, kind: manyToOne, to: Currency, required: true }
+                  - { name: Status,   kind: manyToOne, to: BillStatus, function: EntityStatus, init: 1 }
+              - name: Claim
+                function: Document
+                fields:
+                  - { name: id,     type: integer, primaryKey: true, generated: true }
+                  - { name: amount, type: decimal, precision: 18, scale: 2, aggregate: true }
+              - name: ClaimLine
+                function: DocumentItem
+                fields:
+                  - { name: id,     type: integer, primaryKey: true, generated: true }
+                  - { name: amount, type: decimal, precision: 18, scale: 2 }
+                relations:
+                  - { name: Claim,    kind: manyToOne, to: Claim, composition: true, required: true }
+                  - { name: Company,  kind: manyToOne, to: Company, required: true }
+                  - { name: Supplier, kind: manyToOne, to: Supplier, required: true }
+                  - { name: Currency, kind: manyToOne, to: Currency, required: true }
             %s
             transitions:
               - { name: ApproveBill, forEntity: Bill, from: [1], setStatus: 2, label: Approve }
+              - { name: ApproveCreditNote, forEntity: CreditNote, from: [1], setStatus: 2, label: Approve }
 
             rollups:
               - { name: billTotal,       entity: BillItem, via: Bill,     field: total,   op: sum, of: amount }
@@ -293,6 +328,69 @@ class IntentCreateAfterApprovalIT extends IntegrationTest {
         }
         assertEquals(List.of(), refused, "an update naming the parents of the previous, approved bill was refused");
         awaitPostings(supplier, before);
+    }
+
+    /**
+     * The create of an entity with a status-gated duplicate check (#9618): its save opens a unit around
+     * the reference check, so that one is what has to repeat.
+     */
+    @Test
+    void a_record_with_a_gated_duplicate_check_saves_while_the_previous_approval_is_posted() {
+        createWhilePosting(round -> CREDIT_NOTES, (round, parents) -> "{\"Reference\":\"CN-" + round + "\"," + parents + "}");
+        assertEquals(ROUNDS, count("CreditNote") - countedBefore, "every credit note is stored once");
+    }
+
+    /** The create of a document line (#9618), one unit with the header total it moves. */
+    @Test
+    void a_document_line_saves_while_the_previous_approval_is_posted() {
+        AtomicInteger claim = new AtomicInteger();
+        createWhilePosting(round -> {
+            if (round == 1) {
+                claim.set(create(CLAIMS, "{}"));
+            }
+            return CLAIM_LINES;
+        }, (round, parents) -> "{\"Amount\":1,\"Claim\":" + claim.get() + "," + parents + "}");
+        awaitBody(CLAIMS + "/" + claim.get(), "Amount", (float) ROUNDS);
+    }
+
+    /** The credit notes an earlier test method left behind - the tables outlive the project. */
+    private int countedBefore;
+
+    private void createWhilePosting(IntFunction<String> controller, BiFunction<Integer, String, String> body) {
+        deploy();
+        int company = create(COMPANIES, "{\"Name\":\"Home\"}");
+        int supplier = create(SUPPLIERS, "{\"Name\":\"ACME\"}");
+        int currency = create(CURRENCIES, "{\"Code\":\"EUR\"}");
+        countedBefore = count("CreditNote");
+        Map<String, Integer> before = postedCounts();
+        String parents = "\"Company\":" + company + ",\"Supplier\":" + supplier + ",\"Currency\":" + currency;
+
+        List<String> refused = new ArrayList<>();
+        for (int round = 1; round <= ROUNDS; round++) {
+            String target = controller.apply(round);
+            String record = body.apply(round, parents);
+            approve(create(BILLS, bill(company, supplier, currency)));
+            Response created = restAssuredExecutor.executeWithResult(() -> given().contentType("application/json")
+                                                                                  .body(record)
+                                                                                  .post(target));
+            if (created.statusCode() != 200) {
+                refused.add("round " + round + ": POST " + target + " answered " + created.statusCode() + " " + created.body()
+                                                                                                                       .asString());
+            }
+        }
+        assertEquals(List.of(), refused, "a create naming the parents of the previous, approved bill was refused");
+        awaitPostings(supplier, before);
+    }
+
+    private int count(String entity) {
+        AtomicInteger count = new AtomicInteger();
+        restAssuredExecutor.execute(() -> count.set(given().get(countOf(entity))
+                                                           .then()
+                                                           .statusCode(200)
+                                                           .extract()
+                                                           .path("count")),
+                TIMEOUT_SECONDS);
+        return count.get();
     }
 
     private Map<String, Integer> postedCounts() {

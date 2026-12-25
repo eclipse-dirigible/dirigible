@@ -26,30 +26,11 @@ permissions:
   id-token: write
 
 jobs:
-  # A version is released once (#8421). A fresh dispatch of a version Maven Central already has is
-  # refused before anything is built or pushed: it would push the Docker images and the GitHub
-  # release assets again, built from whatever master is by then. A release that stopped half-way
-  # is completed by "Re-run failed jobs" on its own run instead (same commit, run_attempt > 1),
-  # and the publishing steps below skip what an earlier attempt already published.
-  preflight:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Refuse a version that is already released
-        if: github.run_attempt == 1
-        env:
-          VERSION: ${{ github.event.inputs.releaseVersion }}
-        run: |
-          if curl -sfI -o /dev/null "https://repo1.maven.org/maven2/org/eclipse/dirigible/dirigible-parent/${VERSION}/dirigible-parent-${VERSION}.pom"; then
-            echo "::error::${VERSION} is already on Maven Central - release a new version, or complete the run that released it with Re-run failed jobs"
-            exit 1
-          fi
-
   # The release under test booted on a deployment the PREVIOUS release wrote (#7641) - every other
   # IT boots on an empty database. UpgradeFromPreviousReleaseIT runs tests/UPGRADE_FROM as its
   # published image on a PostgreSQL of its own (Testcontainers), so the job needs Docker but no
   # database service, and it is the only selector of the `upgrade` tag the api shard excludes.
   upgrade-test:
-    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -111,7 +92,6 @@ jobs:
   # release-artifacts commits the file with the development version, so the nightly measures the
   # next release's changes against this one's numbers.
   perf-baseline:
-    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

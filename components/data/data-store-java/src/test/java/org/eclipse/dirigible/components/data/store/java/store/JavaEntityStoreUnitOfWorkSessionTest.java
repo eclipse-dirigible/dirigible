@@ -12,16 +12,17 @@ package org.eclipse.dirigible.components.data.store.java.store;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.AdditionalAnswers.delegatesTo;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
@@ -46,9 +47,12 @@ import org.hibernate.engine.spi.SessionFactoryImplementor;
 import org.hibernate.event.service.spi.EventListenerRegistry;
 import org.hibernate.event.spi.EventType;
 import org.hibernate.event.spi.FlushEntityEventListener;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import jakarta.persistence.PessimisticLockException;
 
 /**
  * A unit of work on a real H2 database: its session holds no row between two store calls (dirigible
@@ -93,9 +97,7 @@ class JavaEntityStoreUnitOfWorkSessionTest {
                      .requireService(EventListenerRegistry.class)
                      .appendListeners(EventType.FLUSH_ENTITY, counter);
 
-        EventOutbox outbox = mock(EventOutbox.class);
-        when(outbox.record(any(), any())).thenReturn(mock(EventOutbox.Batch.class));
-        store = new JavaEntityStore(entityManager, outbox);
+        store = new JavaEntityStore(entityManager, mock(EventOutbox.class));
     }
 
     @AfterEach
@@ -215,6 +217,130 @@ class JavaEntityStoreUnitOfWorkSessionTest {
 
         assertEquals(1, store.count(Sheet.class));
         assertEquals(2, store.count(Line.class));
+    }
+
+    /**
+     * A row lock lasts until the unit ends, so the unit that writes many children of one parent asks
+     * the database for the parent's lock once (#9525); the weaker lock of the reference check is part
+     * of it, the stronger one is not part of the weaker.
+     */
+    @Test
+    void aRowTheUnitHoldsIsNotLockedAgain() {
+        Integer id = store.save(sheet("1")).Id;
+
+        store.inUnitOfWork(() -> {
+            assertEquals(1, statementsOf(() -> assertTrue(store.lockForShare(Sheet.class.getName(), id))));
+            assertEquals(0, statementsOf(() -> assertTrue(store.lockForShare(Sheet.class.getName(), id))));
+            assertEquals(1, statementsOf(() -> assertTrue(store.lockForUpdate(Sheet.class, id))));
+            assertEquals(0, statementsOf(() -> assertTrue(store.lockForUpdate(Sheet.class, Long.valueOf(id)))));
+            assertEquals(0, statementsOf(() -> assertTrue(store.lockForShare(Sheet.class.getName(), id))));
+            return null;
+        });
+
+        store.inUnitOfWork(() -> {
+            assertEquals(1, statementsOf(() -> assertTrue(store.lockForUpdate(Sheet.class, id))), "the lock ended with its unit");
+            return null;
+        });
+    }
+
+    /** The lock of a row the unit deletes vouches for nothing: a later reference to it is refused. */
+    @Test
+    void aRowTheUnitDeletedIsNotFoundByItsLock() {
+        Integer id = store.save(sheet("1")).Id;
+
+        store.inUnitOfWork(() -> {
+            assertTrue(store.lockForUpdate(Sheet.class, id));
+            assertThrows(IllegalStateException.class, () -> store.inNestedUnitOfWork(() -> {
+                store.deleteById(Sheet.class, id);
+                assertFalse(store.lockForShare(Sheet.class.getName(), id));
+                throw new IllegalStateException("refused");
+            }));
+            assertTrue(store.lockForShare(Sheet.class.getName(), id), "the refused block's delete was taken back");
+            store.deleteById(Sheet.class, id);
+            assertFalse(store.lockForShare(Sheet.class.getName(), id));
+            assertFalse(store.lockForUpdate(Sheet.class, id));
+            return null;
+        });
+    }
+
+    /**
+     * PostgreSQL gives back what was locked after a savepoint it rolls back to, so it is asked again.
+     */
+    @Test
+    void aLockTakenByAFailedNestedBlockIsTakenAgain() {
+        Integer before = store.save(sheet("1")).Id;
+        Integer inside = store.save(sheet("2")).Id;
+
+        store.inUnitOfWork(() -> {
+            store.lockForUpdate(Sheet.class, before);
+            assertThrows(IllegalStateException.class, () -> store.inNestedUnitOfWork(() -> {
+                store.lockForUpdate(Sheet.class, inside);
+                throw new IllegalStateException("refused");
+            }));
+
+            assertEquals(0, statementsOf(() -> store.lockForUpdate(Sheet.class, before)));
+            assertEquals(1, statementsOf(() -> store.lockForUpdate(Sheet.class, inside)));
+            return null;
+        });
+    }
+
+    /** How many statements the calls prepare. */
+    private long statementsOf(Runnable calls) {
+        Statistics statistics = entityManager.getSessionFactory()
+                                             .getStatistics();
+        statistics.setStatisticsEnabled(true);
+        long before = statistics.getPrepareStatementCount();
+        calls.run();
+        return statistics.getPrepareStatementCount() - before;
+    }
+
+    /**
+     * A deadlock victim that is run again starts from the entities its caller handed over (#9618): the
+     * rolled-back insert had already given the sheet its key and the block had filled its hours in, and
+     * a second insert of a sheet that carries a key is refused as a detached one.
+     */
+    @Test
+    void aRepeatedBlockStartsFromTheEntitiesAsTheyWereHandedOver() {
+        Sheet sheet = new Sheet();
+        Line line = line(null, "8");
+        List<String> handedOver = new ArrayList<>();
+
+        store.inUnitOfWorkRetryingDeadlock(sheet, () -> {
+            handedOver.add(sheet.Id + " " + sheet.Hours + " " + line.Id);
+            sheet.Hours = new BigDecimal(handedOver.size());
+            line.Sheet = store.save(sheet).Id;
+            store.save(line);
+            if (handedOver.size() == 1) {
+                throw new PessimisticLockException("deadlock", new SQLException("Deadlock detected", "40001"));
+            }
+            return null;
+        });
+
+        assertEquals(List.of("null null null", "null null null"), handedOver);
+        assertEquals(1, store.count(Sheet.class));
+        assertEquals(1, store.count(Line.class));
+        assertEquals(0, new BigDecimal(2).compareTo(store.findById(Sheet.class, sheet.Id).Hours));
+        assertEquals(sheet.Id, store.findById(Line.class, line.Id).Sheet);
+    }
+
+    /** The same when the repeating unit is the caller's and the entity's own only joins it. */
+    @Test
+    void anEntityHandedToAJoiningBlockIsPutBackToo() {
+        Sheet sheet = new Sheet();
+        List<String> handedOver = new ArrayList<>();
+
+        store.inUnitOfWorkRetryingDeadlock(() -> store.inUnitOfWorkRetryingDeadlock(sheet, () -> {
+            handedOver.add(sheet.Id + " " + sheet.Hours);
+            sheet.Hours = new BigDecimal(handedOver.size());
+            store.save(sheet);
+            if (handedOver.size() == 1) {
+                throw new PessimisticLockException("deadlock", new SQLException("Deadlock detected", "40001"));
+            }
+            return null;
+        }));
+
+        assertEquals(List.of("null null", "null null"), handedOver);
+        assertEquals(1, store.count(Sheet.class));
     }
 
     private static Sheet sheet(String hours) {

@@ -55,8 +55,11 @@ public class CmisS3Document extends CmisS3Object implements CmisDocument {
 
         String contentType = getContentType(getId());
 
-        return new CmisS3ContentStream(getName(), contentLength, contentType, responseInputStream, responseInputStream.response()
-                                                                                                                      .lastModified());
+        return new CmisS3ContentStream(getName(), contentLength, contentType, new UnreadContentAbortingStream(responseInputStream),
+                responseInputStream.response()
+                                   .lastModified(),
+                responseInputStream.response()
+                                   .eTag());
     }
 
     /**

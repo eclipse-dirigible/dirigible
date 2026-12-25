@@ -143,6 +143,31 @@ public final class FieldRefusals {
     public static final String WORKFLOW_OWNED_TEXT = "'{label}' changes through the workflow, not a direct edit";
 
     /**
+     * The key, under a catalog's {@code checks}, of the sentence refusing an edit of a translated
+     * value.
+     */
+    public static final String TRANSLATED_KEY = "fieldTranslated";
+
+    /**
+     * The default-language sentence refusing an edit of a translated value in the language it is
+     * translated into: the application stores translations only through its seeds (dirigible #9597).
+     */
+    public static final String TRANSLATED_TEXT = "'{label}' is translated and cannot be changed in this language";
+
+    /**
+     * The key, under a catalog's {@code checks}, of the sentence refusing a proposal that sets a value
+     * its person may not write.
+     */
+    public static final String PROPOSAL_NOT_ALLOWED_KEY = "fieldProposalNotAllowed";
+
+    /**
+     * The default-language sentence refusing a proposal that sets a value the person confirming it may
+     * not write: the proposal is refused as a whole, never written without that value.
+     */
+    public static final String PROPOSAL_NOT_ALLOWED_TEXT =
+            "This proposal sets '{label}', which you are not allowed to change, so nothing of it was written";
+
+    /**
      * The key, under a catalog's {@code checks}, of the sentence refusing a reference to a record that
      * does not exist.
      */
@@ -551,6 +576,39 @@ public final class FieldRefusals {
                 labelKey);
     }
 
+    /**
+     * The refusal of an edit of a translated value of a multilingual record, made in the language the
+     * value is translated into (dirigible #9597): the write would store the base value and lose the
+     * edit.
+     *
+     * @param catalog the entity's model catalog, or {@code null}
+     * @param field the translated property
+     * @param label the property's default-language label
+     * @param labelKey the fully qualified catalog key of that label, or {@code null}
+     * @return the refusal, carrying the key, the parameters and the field; a repository wraps it in a
+     *         {@link ConflictException}
+     */
+    public static ValidationException translated(String catalog, String field, String label, String labelKey) {
+        return refusal(CheckMessages.language(), CheckMessages::readCatalog, catalog, TRANSLATED_KEY, TRANSLATED_TEXT, field, label,
+                labelKey);
+    }
+
+    /**
+     * The refusal of a proposal of an assistant that sets a value the person confirming it holds no
+     * role to write: a proposal is written as its person reviewed it, or not at all.
+     *
+     * @param catalog the entity's model catalog, or {@code null}
+     * @param field the property the person may not write
+     * @param label the property's default-language label
+     * @param labelKey the fully qualified catalog key of that label, or {@code null}
+     * @return the refusal, carrying the key, the parameters and the field; wrapped in a 409 by the
+     *         generated controllers
+     */
+    public static ValidationException proposalNotAllowed(String catalog, String field, String label, String labelKey) {
+        return refusal(CheckMessages.language(), CheckMessages::readCatalog, catalog, PROPOSAL_NOT_ALLOWED_KEY, PROPOSAL_NOT_ALLOWED_TEXT,
+                field, label, labelKey);
+    }
+
     static ValidationException refusal(String language, CheckMessages.CatalogReader catalogs, String catalog, String key, String text,
             String field, String label, String labelKey, Object... params) {
         Object[] all = new Object[params.length + 2];
@@ -558,7 +616,7 @@ public final class FieldRefusals {
         all[1] = CheckMessages.resolve(language, catalogs, labelKey, label, Map.of());
         System.arraycopy(params, 0, all, 2, params.length);
         Map<String, Object> values = CheckMessages.params(all);
-        String messageKey = catalog == null || catalog.isBlank() ? null : catalog + ".checks." + key;
+        String messageKey = CheckMessages.checkKey(catalog, key);
         return new ValidationException(CheckMessages.resolve(language, catalogs, messageKey, text, values), messageKey, values, field);
     }
 }

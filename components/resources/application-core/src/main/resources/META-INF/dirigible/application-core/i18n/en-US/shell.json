@@ -22,7 +22,9 @@
       "navigation": "Navigation",
       "loadingPage": "Loading page",
       "breadcrumb": "Breadcrumb",
-      "openTasks": "Open tasks: {{count}}"
+      "openTasks": "Open tasks: {{count}}",
+      "proposals": "Proposals",
+      "waitingProposals": "Proposals waiting: {{count}}"
     },
     "user": {
       "user": "User",
@@ -185,6 +187,8 @@
         "custom": "Custom",
         "last7Days": "Last 7 days",
         "last30Days": "Last 30 days",
+        "next30Days": "Next 30 days",
+        "next90Days": "Next 90 days",
         "currentMonth": "Current month",
         "previousMonth": "Previous month",
         "currentQuarter": "Current quarter",
@@ -503,6 +507,7 @@
       "savedOne": "{{saved}} was saved; this record was not. It stays selected - correct this record and save again instead of creating it anew.",
       "savedMany": "{{saved}} were saved; this record was not. They stay selected - correct this record and save again instead of creating them anew.",
       "unreadable": "Your role cannot list these records, so the stored one is kept.",
+      "unreadableFollowed": "Your role cannot list these records. This one is updated on save when the field it depends on changes.",
       "error": {
         "load": "Could not load {{name}}.",
         "upload": "Could not upload the files.",
@@ -559,6 +564,11 @@
       "done": "Done",
       "createdRef": "Created {{ref}}",
       "completedNamed": "{{name}} completed"
+    },
+    "picker": {
+      "firstRows": "First {{count}} shown - type to search all",
+      "firstMatches": "First {{count}} matches shown - type more to narrow them",
+      "pickValue": "No filter was applied: pick a value for \"{{text}}\" from the list."
     },
     "list": {
       "resizeColumn": "Resize column",
@@ -729,7 +739,8 @@
       "rejectedFlagsTitle": "What was read needs your attention"
     },
     "format": {
-      "dateHint": "Enter the date as {{pattern}}."
+      "dateHint": "Enter the date as {{pattern}}.",
+      "refused": "{{field}}: {{hint}}"
     },
     "print": {
       "failed": "Print failed",
@@ -901,7 +912,13 @@
         "ERROR": "Failed",
         "UNKNOWN_TOOL": "Unknown tool",
         "RATE_LIMITED": "Too many calls",
-        "TOO_LARGE": "Result too large"
+        "TOO_LARGE": "Result too large",
+        "PROPOSED": "Proposed",
+        "CONFIRMED": "Confirmed",
+        "DISMISSED": "Dismissed",
+        "REFUSED": "Refused at confirmation",
+        "EXPIRED": "Expired",
+        "INTERRUPTED": "Outcome not known"
       },
       "milliseconds": "{{value}} ms",
       "noLimit": "No limit",
@@ -917,6 +934,49 @@
         "gone": "This connection has already ended.",
         "failed": "The server could not do this. Try again."
       }
+    },
+    "proposals": {
+      "refresh": "Refresh",
+      "none": "No proposals",
+      "noneHint": "When an assistant proposes a change on your behalf, it waits here until you confirm or dismiss it.",
+      "proposedAt": "Proposed {{time}}",
+      "noneSelected": "No proposal selected",
+      "selectHint": "Select a proposal to read what it would change.",
+      "dismiss": "Dismiss",
+      "confirm": "Confirm",
+      "noticeTitle": "An assistant proposed this change. Nothing has been changed.",
+      "notice": "Read every value below: an assistant may have been misled by what it read. Confirm makes the change as you, with your roles, by the rules of the application. Dismiss discards the proposal.",
+      "notMade": "Not changed",
+      "toolGone": "The application no longer offers the tool this proposal was made with, so it cannot be confirmed.",
+      "reviewFailed": "The application could not show what the record holds now",
+      "application": "Application",
+      "tool": "Tool",
+      "assistant": "Assistant",
+      "assistantUnnamed": "Not named",
+      "proposed": "Proposed",
+      "expires": "Waits until",
+      "noFields": "This proposal carries no values of its own.",
+      "field": "Field",
+      "current": "Now",
+      "proposedValue": "Proposed",
+      "changed": "Changes",
+      "empty": "(empty)",
+      "yes": "Yes",
+      "no": "No",
+      "confirmed": "The change was made.",
+      "dismissed": "The proposal was dismissed. Nothing was changed.",
+      "dismissedStarted": "The proposal was dismissed. Its change may already have been made.",
+      "started": "Outcome not known",
+      "startedTitle": "This change may already have been made",
+      "startedHint": "You confirmed this proposal on {{time}} and the application has not reported how it ended. Check in the application whether the change was made, then dismiss the proposal. It cannot be confirmed again.",
+      "refused": "The application refused the change: {{reason}}",
+      "forbidden": "You may no longer make this change, so it was not made.",
+      "notFound": "This proposal no longer waits, or is not yours.",
+      "offline": "The server could not be reached. Try again in a moment.",
+      "failed": "The change was not made. Try again in a moment.",
+      "dismissFailed": "The proposal could not be dismissed. Try again in a moment.",
+      "ended": "This proposal has ended in the meantime. Its change may already have been made.",
+      "unread": "The proposals could not be read. Try again in a moment."
     }
   }
 }

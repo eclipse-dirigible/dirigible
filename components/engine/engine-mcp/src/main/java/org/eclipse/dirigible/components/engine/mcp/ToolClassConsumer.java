@@ -19,6 +19,7 @@ import org.eclipse.dirigible.engine.java.controller.schema.OperationSchemas;
 import org.eclipse.dirigible.engine.java.spi.JavaClassConsumer;
 import org.eclipse.dirigible.engine.java.spi.LoadedClass;
 import org.eclipse.dirigible.sdk.http.Controller;
+import org.eclipse.dirigible.sdk.http.Get;
 import org.eclipse.dirigible.sdk.mcp.Tool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -86,7 +87,8 @@ class ToolClassConsumer implements JavaClassConsumer {
                 warn(info.fqn(), "The tool declared on " + method.getName() + " is not offered to assistants: " + refusal.get() + ".");
                 continue;
             }
-            Optional<String> untyped = OperationSchemas.untypedResult(method);
+            // a tool that proposes answers that a proposal waits, whatever its operation returns
+            Optional<String> untyped = method.isAnnotationPresent(Get.class) ? OperationSchemas.untypedResult(method) : Optional.empty();
             if (untyped.isPresent()) {
                 LOGGER.warn("The tool declared on [{}#{}] of project [{}] has no output schema: {}. Return a record or an entity.",
                         info.fqn(), method.getName(), info.project(), untyped.get());

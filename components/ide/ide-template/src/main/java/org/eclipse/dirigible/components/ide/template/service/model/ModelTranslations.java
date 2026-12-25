@@ -287,6 +287,20 @@ final class ModelTranslations {
     static final Map.Entry<String, String> WORKFLOW_OWNED_MESSAGE =
             Map.entry("fieldWorkflowOwned", "'{label}' changes through the workflow, not a direct edit");
 
+    /**
+     * The refusal of an edit of a translated value in the language it is translated into (dirigible
+     * #9597), for a model with a multilingual entity.
+     */
+    static final Map.Entry<String, String> TRANSLATED_MESSAGE =
+            Map.entry("fieldTranslated", "'{label}' is translated and cannot be changed in this language");
+
+    /**
+     * The refusal of a proposal of an assistant that sets a value its person may not write, for a model
+     * with a proposing tool over a role-scoped property.
+     */
+    static final Map.Entry<String, String> PROPOSAL_NOT_ALLOWED_MESSAGE = Map.entry("fieldProposalNotAllowed",
+            "This proposal sets '{label}', which you are not allowed to change, so nothing of it was written");
+
     /** The refusal of the delete of a record whose process is still running. */
     static final Map.Entry<String, String> IN_FLOW_MESSAGE =
             Map.entry("recordInFlow", "This {entity} is still in its {process} flow - complete or cancel it before deleting");
@@ -657,6 +671,13 @@ final class ModelTranslations {
         if (mailTexts != null) {
             catalog.put(MAIL_CATALOG, new LinkedHashMap<>(mailTexts));
         }
+        // The texts the postings and create-froms write into records (#9697), under the sections the
+        // generated code resolves them by (postings, generates), so a record's text is written in the
+        // application's language.
+        Map<String, Object> writtenTexts = asMap(model.get("writtenTexts"));
+        if (writtenTexts != null) {
+            writtenTexts.forEach(catalog::put);
+        }
     }
 
     /**
@@ -775,7 +796,10 @@ final class ModelTranslations {
         boolean slotsBooked = false;
         boolean slotsBookedFor = false;
         boolean follows = false;
+        boolean translated = false;
+        boolean proposalNotAllowed = false;
         for (Map<String, Object> entity : entities) {
+            proposalNotAllowed |= proposesRoleScopedProperty(entity);
             if (hasSlotRules(entity)) {
                 slots = true;
                 if (ModelValues.truthy(entity, "slotResourceProperty")) {
@@ -796,6 +820,7 @@ final class ModelTranslations {
             restart |= asMaps(entity.get("properties")).stream()
                                                        .anyMatch(property -> "ProcessIds".equals(str(property, "name")));
             share |= entity.get("share") != null;
+            translated |= ModelValues.isTrue(entity, "multilingual");
             for (Map<String, Object> property : asMaps(entity.get("properties"))) {
                 status |= "DOCUMENT_STATUS".equals(str(property, "widgetType"));
                 leafOnly |= ModelValues.isTrue(property, "widgetLeafOnly");
@@ -820,6 +845,24 @@ final class ModelTranslations {
         putAll(messages, slotsBooked, List.of(SLOT_BOOKED_MESSAGE));
         putAll(messages, slotsBookedFor, List.of(SLOT_BOOKED_FOR_MESSAGE));
         putAll(messages, follows, FOLLOWS_MESSAGES);
+        putAll(messages, translated, List.of(TRANSLATED_MESSAGE));
+        putAll(messages, proposalNotAllowed, List.of(PROPOSAL_NOT_ALLOWED_MESSAGE));
+    }
+
+    /** Whether a create or update tool of the entity may carry a value only some roles may write. */
+    private static boolean proposesRoleScopedProperty(Map<String, Object> entity) {
+        for (Map<String, Object> tool : asMaps(entity.get("tools"))) {
+            String kind = str(tool, "kind");
+            if (!"create".equals(kind) && !"update".equals(kind) || !(tool.get("fields") instanceof List<?> fields)) {
+                continue;
+            }
+            for (Map<String, Object> property : asMaps(entity.get("properties"))) {
+                if (ModelValues.truthy(property, "roleWrite") && fields.contains(property.get("name"))) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static void putAll(Map<String, Object> messages, boolean declared, List<Map.Entry<String, String>> entries) {
@@ -1014,11 +1057,11 @@ final class ModelTranslations {
     static void labelReportParameters(Map<String, Object> report) {
         for (Map<String, Object> parameter : asMaps(report.get("parameters"))) {
             String name = strOr(parameter, "name", "");
-            if (!parameter.containsKey("tId")) {
+            if (!ModelValues.truthy(parameter, "tId")) {
                 String id = translationId(name);
                 parameter.put("tId", "param" + (id.isEmpty() ? id : Character.toUpperCase(id.charAt(0)) + id.substring(1)));
             }
-            if (!parameter.containsKey("label")) {
+            if (!ModelValues.truthy(parameter, "label")) {
                 parameter.put("label", spelledOut(name));
             }
         }

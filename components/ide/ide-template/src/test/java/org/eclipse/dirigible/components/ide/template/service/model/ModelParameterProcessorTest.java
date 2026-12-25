@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.ide.template.service.model;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +19,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -61,6 +63,90 @@ class ModelParameterProcessorTest {
         Map<String, Object> catalog = ModelTranslations.checkMessages(model);
         assertEquals("The \"discount\" is at most 50%", catalog.get("Customer_discountCap"));
         assertEquals("Exactly one", catalog.get("Customer_exactlyOne_1"));
+    }
+
+    /**
+     * #9634: a relation read through another that follows a path itself is read after it, however the
+     * two are declared, and relations following each other in a circle are still each read once.
+     */
+    @Test
+    void theRecordsOfFollowedPathsAreLoadedInTheOrderTheyReadEachOther() {
+        assertEquals(List.of("Account", "Class", "Country"),
+                followsOrder(followsPath("Team", "Class"), followsPath("Class", "Account"), followsPath("Region", "Country")));
+        assertEquals(List.of("A", "B"), followsOrder(followsPath("A", "B"), followsPath("B", "A")));
+    }
+
+    /** #9709: a date that follows another following date is computed after it, however declared. */
+    @Test
+    void theFollowingDatesAreComputedInTheOrderTheyFollowEachOther() {
+        Map<String, Object> invoice = entity("Invoice", "Invoices", followsDate("Dunning", "Due", null),
+                followsDate("Due", "Date", "Customer"), followsDate("Reminder", "Date", null));
+
+        ModelParameterProcessor.process(model(invoice), parameters());
+
+        assertEquals(List.of("Due", "Dunning", "Reminder"), invoice.get("followsDates"));
+    }
+
+    /** #9708, #9709: the forms are told which values follow which properties. */
+    @Test
+    void theValuesThatFollowOtherPropertiesAreListedForTheForms() {
+        Map<String, Object> account = property("Account", "INTEGER");
+        account.put("followsKind", "lookup");
+        account.put("followsInput", "Code");
+        Map<String, Object> derived = followsPath("Class", "Account");
+        derived.put("followsDerived", "true");
+        Map<String, Object> receipt = entity("Receipt", "Receipts", property("Code", "VARCHAR"), account, derived,
+                followsDate("Due", "Date", "Customer"), followsDate("Dunning", "Due", null));
+        Map<String, Object> plain = entity("Bill", "Bills", property("Date", "DATE"));
+
+        ModelParameterProcessor.process(model(receipt, plain), parameters());
+
+        assertEquals(
+                "[{ name: 'Account', by: ['Code'] }, { name: 'Class', by: ['Account'], derived: true }, "
+                        + "{ name: 'Due', by: ['Date', 'Customer'], date: true }, { name: 'Dunning', by: ['Due', 'Days'], date: true }]",
+                receipt.get("followedPropertiesJs"));
+        assertNull(plain.get("followedPropertiesJs"));
+    }
+
+    /** A date that adds its days, held by the record itself or by the given relation's target. */
+    private static Map<String, Object> followsDate(String name, String date, String daysRelation) {
+        Map<String, Object> property = property(name, "DATE");
+        property.put("followsKind", "addDays");
+        property.put("followsDate", date);
+        property.put("followsDaysProperty", "Days");
+        if (daysRelation != null) {
+            property.put("followsDaysRelation", daysRelation);
+        }
+        return property;
+    }
+
+    private static Map<String, Object> followsPath(String name, String through) {
+        Map<String, Object> property = property(name, "INTEGER");
+        property.put("followsKind", "path");
+        property.put("followsPathRelation", through);
+        return property;
+    }
+
+    /** The relations read through, in load order, of an entity whose loads are declared as given. */
+    @SuppressWarnings("unchecked")
+    private static List<Object> followsOrder(Map<String, Object>... followers) {
+        Map<String, Object> receipt = entity("Receipt", "Receipts", followers);
+        List<Map<String, Object>> loads = new ArrayList<>();
+        for (Map<String, Object> follower : followers) {
+            Map<String, Object> load = new LinkedHashMap<>();
+            load.put("local", "hop" + loads.size());
+            load.put("sourceExpression", "entity." + follower.get("followsPathRelation"));
+            load.put("entity", "Target");
+            load.put("perspective", "Target");
+            load.put("crossModel", false);
+            load.put("targetModel", "");
+            loads.add(load);
+        }
+        receipt.put("followsLoads", loads);
+        ModelParameterProcessor.process(model(receipt), parameters());
+        return ((List<Map<String, Object>>) receipt.get("followsLoads")).stream()
+                                                                        .map(load -> load.get("source"))
+                                                                        .toList();
     }
 
     /**
@@ -645,6 +731,45 @@ class ModelParameterProcessorTest {
                         Map.of("className", data + "settings.SkillRepository", "field", "skillRepository")),
                 member.get("collectionRepositories"));
         assertEquals(Boolean.TRUE, child.get("rendersCollectionColumns"), "a master page renders its child's panel");
+    }
+
+    /**
+     * A City picker narrowed by the Country and, when one is picked, by the Region (#9619): the pages
+     * read every trigger's record from that trigger's own lookup, so each one is listed with its URL,
+     * the first one too. A picker with one trigger gets no list.
+     */
+    @Test
+    void aPickerNarrowedBySeveralTriggersListsEachWithTheUrlItsRecordIsReadFrom() {
+        Map<String, Object> country = dropdown("Country");
+        Map<String, Object> region = dropdown("Region");
+        region.put("widgetDependsOnProperty", "Country");
+        region.put("widgetDependsOnValueFrom", "Id");
+        region.put("widgetDependsOnFilterBy", "Country");
+        Map<String, Object> city = dropdown("City");
+        city.put("widgetDependsOnProperty", "Country");
+        city.put("widgetDependsOnValueFrom", "Id");
+        city.put("widgetDependsOnFilterBy", "Country");
+        city.put("widgetDependsOnMore", List.of(Map.of("property", "Region", "valueFrom", "Id", "filterBy", "Region")));
+        Map<String, Object> address = entity("Address", "Places", property("Id", "INTEGER"), country, region, city);
+
+        ModelParameterProcessor.process(model(address), javaParameters());
+
+        String api = "/services/java/bookstore/gen/sales_order/api/places/";
+        assertEquals(
+                "[{ property: 'Country', url: '" + api + "CountryController', valueFrom: 'Id', filterBy: 'Country' }, "
+                        + "{ property: 'Region', url: '" + api + "RegionController', valueFrom: 'Id', filterBy: 'Region' }]",
+                city.get("widgetDependsOnTriggers"));
+        assertNull(region.get("widgetDependsOnTriggers"), "one trigger keeps the attributes it always had");
+    }
+
+    private static Map<String, Object> dropdown(String name) {
+        Map<String, Object> property = property(name, "INTEGER");
+        property.put("widgetType", "DROPDOWN");
+        property.put("relationshipEntityName", name);
+        property.put("relationshipEntityPerspectiveName", "Places");
+        property.put("widgetDropDownKey", "Id");
+        property.put("widgetDropDownValue", "Name");
+        return property;
     }
 
     /**
@@ -1798,6 +1923,25 @@ class ModelParameterProcessorTest {
     }
 
     /**
+     * {@code normalize: [phone: {default: "+359"}]} (#8920): the dial prefix as a Java string body, and
+     * the form's function rewrites {@code 00} to {@code +} before a national {@code 0}, after the
+     * strip.
+     */
+    @Test
+    void preRendersAPhoneDialPrefixForJavaAndTheForm() {
+        Map<String, Object> mobile = property("Mobile", "VARCHAR");
+        mobile.put("normalizeStrip", " -");
+        mobile.put("normalizePhone", "+359");
+        Map<String, Object> entity = entity("Contact", "Contacts", mobile);
+        ModelParameterProcessor.process(model(entity), parameters());
+
+        assertEquals("+359", mobile.get("normalizePhoneJava"));
+        assertEquals("((v) => typeof v === 'string' ? v.split('').filter((c) => !' -'.includes(c)).join('')"
+                + ".replace(/^00/, '+').replace(/^0/, '+359') : v)", mobile.get("normalizeJs"));
+        assertTrue(Boolean.TRUE.equals(entity.get("hasNormalize")));
+    }
+
+    /**
      * {@code normalize: emptyToNull} alone (#8492) is a server step: the entity's normalize is
      * generated, the form gets no function (it already sends an emptied field as null).
      */
@@ -2880,6 +3024,42 @@ class ModelParameterProcessorTest {
     }
 
     /**
+     * A proposing tool's property only some roles may write (the intent's {@code visibleTo:}) reaches
+     * the controller with those roles, so a proposal carrying a value for it is refused for a person
+     * holding none; the sentence of that refusal reaches the catalog only for such a model.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aProposingToolsRoleScopedPropertyCarriesItsWriteRoles() {
+        Map<String, Object> rating = property("Rating", "VARCHAR");
+        rating.put("roleRead", "Finance,Risk \"A\"");
+        rating.put("roleWrite", "Finance,Risk \"A\"");
+        Map<String, Object> customer = entity("Customer", "Customers", property("Id", "INTEGER"), property("Name", "VARCHAR"), rating);
+        Map<String, Object> tool = new LinkedHashMap<>();
+        tool.put("name", "change_customer");
+        tool.put("description", "Changes a customer.");
+        tool.put("kind", "update");
+        tool.put("fields", List.of("Name"));
+        customer.put("tools", List.of(tool));
+        assertFalse(ModelTranslations.checkMessages(model(customer))
+                                     .containsKey("fieldProposalNotAllowed"));
+
+        tool.put("fields", List.of("Name", "Rating"));
+        Map<String, Object> parameters = parameters();
+        parameters.put("javaRuntime", "true");
+        ModelParameterProcessor.process(model(customer), parameters);
+
+        List<Map<String, Object>> fields = (List<Map<String, Object>>) tool.get("fieldProperties");
+        assertFalse(fields.get(0)
+                          .containsKey("roleWriteJava"));
+        assertEquals("Finance,Risk \\\"A\\\"", fields.get(1)
+                                                     .get("roleWriteJava"));
+        assertEquals("This proposal sets '{label}', which you are not allowed to change, so nothing of it was written",
+                ModelTranslations.checkMessages(model(customer))
+                                 .get("fieldProposalNotAllowed"));
+    }
+
+    /**
      * #9351: a tool an entity offers to assistants reaches the controller with its Java names, its
      * description as a string literal, the roles of the entity's read (a writer may read) and each
      * property it answers or is narrowed by with the type the entity declares for it - an argument a
@@ -2924,6 +3104,210 @@ class ModelParameterProcessorTest {
         assertEquals(List.of("Name"), ((List<Map<String, Object>>) tool.get("textProperties")).stream()
                                                                                               .map(text -> text.get("name"))
                                                                                               .toList());
+    }
+
+    /**
+     * #9352: an aggregate reaches the controller with what its template cannot work out itself - a
+     * result name per measure that no dimension already has, whether a call may choose a period,
+     * whether the window's date carries a time of day, the minimum group size and the lifecycle scope
+     * as literals - and a measure over something that is not a number is refused rather than rendered.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void anAggregateReachesTheControllerWithItsMeasureNamesItsWindowAndItsScope() {
+        Map<String, Object> sale = entity("Sale", "Sales", property("Id", "INTEGER"), property("SoldOn", "DATE"),
+                property("PaidAt", "TIMESTAMP"), property("City", "VARCHAR"), property("Total", "DECIMAL"), property("Status", "INTEGER"),
+                property("Count", "INTEGER"));
+        Map<String, Object> tool = new LinkedHashMap<>();
+        tool.put("name", "sales_analysis");
+        tool.put("description", "Counts sales.");
+        tool.put("kind", "aggregate");
+        tool.put("dimensions", List.of(dimension("SoldOn", "period"), dimension("City", "value"), dimension("Count", "value")));
+        tool.put("measures", List.of(measure("SumTotal", "sum", "Total"), measure("AvgTotal", "avg", "Total")));
+        tool.put("date", "PaidAt");
+        tool.put("minGroup", 3);
+        tool.put("scopeProperty", "Status");
+        tool.put("scopeValues", List.of(2, 3));
+        sale.put("tools", List.of(tool));
+        Map<String, Object> parameters = parameters();
+        parameters.put("javaRuntime", "true");
+
+        ModelParameterProcessor.process(model(sale), parameters);
+
+        assertEquals("SalesAnalysis", tool.get("javaName"));
+        assertEquals(Boolean.TRUE, tool.get("hasPeriods"));
+        assertEquals(Boolean.FALSE, tool.get("hasLabels"));
+        // a dimension is called Count, so the number of records takes another name
+        assertNotEquals("Count", tool.get("countName"));
+        List<Map<String, Object>> measures = (List<Map<String, Object>>) tool.get("measures");
+        assertEquals(List.of("SumTotal", "AvgTotal"), measures.stream()
+                                                              .map(measure -> measure.get("name"))
+                                                              .toList());
+        assertEquals(List.of(false, true), measures.stream()
+                                                   .map(measure -> measure.get("average"))
+                                                   .toList());
+        assertEquals(Boolean.TRUE, tool.get("dateTimestamp"));
+        assertEquals("Integer.valueOf(3)", tool.get("minGroupJava"));
+        assertEquals("2, 3", tool.get("scopeValuesJava"));
+        assertEquals(Boolean.FALSE, tool.get("scopeIsDimension"));
+
+        tool.put("date", "SoldOn");
+        tool.remove("minGroup");
+        tool.put("scopeValues", List.of());
+        Map<String, Object> again = parameters();
+        again.put("javaRuntime", "true");
+        ModelParameterProcessor.process(model(sale), again);
+        assertEquals(Boolean.FALSE, tool.get("dateTimestamp"));
+        assertEquals("null", tool.get("minGroupJava"));
+        assertFalse(tool.containsKey("scopeProperty"));
+
+        tool.put("measures", List.of(measure("SumCity", "sum", "City")));
+        Map<String, Object> refused = parameters();
+        refused.put("javaRuntime", "true");
+        IllegalStateException refusal =
+                assertThrows(IllegalStateException.class, () -> ModelParameterProcessor.process(model(sale), refused));
+        assertTrue(refusal.getMessage()
+                          .contains("[City]"),
+                refusal.getMessage());
+    }
+
+    /**
+     * #9558: a relation a tool answers brings the repository its label is read through and the roles
+     * that may read it - those of its target here, or those the entry carries for a target of another
+     * model - under a result name the entity has no property of.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aToolNamesItsRelationsThroughTheirTargetsRepositoryAndReadGate() {
+        Map<String, Object> country = property("Country", "INTEGER");
+        country.put("widgetType", "DROPDOWN");
+        country.put("relationshipEntityName", "Country");
+        country.put("relationshipEntityPerspectiveName", "Settings");
+        country.put("widgetDropDownKey", "Id");
+        country.put("widgetDropDownValue", "Name");
+        Map<String, Object> region = property("Region", "INTEGER");
+        region.put("widgetType", "DROPDOWN");
+        region.put("relationshipEntityName", "Region");
+        region.put("relationshipEntityPerspectiveName", "Settings");
+        region.put("widgetDropDownKey", "Id");
+        region.put("widgetDropDownValue", "Id");
+        Map<String, Object> customer =
+                entity("Customer", "Customers", property("Id", "INTEGER"), country, region, property("CountryLabel", "VARCHAR"));
+        Map<String, Object> read =
+                readTool("customer", List.of("Id", "Country", "Region"), Map.of("name", "Country"), Map.of("name", "Region"));
+        Map<String, Object> search = readTool("find_customers", List.of("Country"), Map.of("name", "Country"));
+        Map<String, Object> bare = readTool("customer_ids", List.of("Id"));
+        customer.put("tools", List.of(read, search, bare));
+        Map<String, Object> target = entity("Country", "Settings", property("Id", "INTEGER"), property("Name", "VARCHAR"));
+        target.put("roleRead", "crm.Country.ReadOnly");
+        target.put("roleWrite", "crm.Country.FullAccess");
+        target.put("perspectiveRole", "Geography");
+        Map<String, Object> parameters = javaParameters();
+
+        ModelParameterProcessor.process(model(customer, target, entity("Region", "Settings", property("Id", "INTEGER"))), parameters);
+
+        String data = "gen." + parameters.get("javaGenFolderName") + ".data.settings.";
+        // one method for the two tools, and none for the relation its dropdown can only show by its key
+        List<Map<String, Object>> labels = (List<Map<String, Object>>) customer.get("toolLabels");
+        assertEquals(List.of(Map.of("name", "Country", "targetRepository", "countryRepository", "targetKey", "Id", "targetText", "Name",
+                "readRolesJava", "crm.Country.ReadOnly,crm.Country.FullAccess", "perspectiveRoleJava", "Geography")), labels);
+        assertEquals(List.of(Map.of("className", data + "CountryRepository", "field", "countryRepository")),
+                customer.get("collectionRepositories"));
+        String labelName = (String) ((List<Map<String, Object>>) read.get("fieldProperties")).get(1)
+                                                                                             .get("labelName");
+        assertTrue(labelName.startsWith("CountryLabel") && !"CountryLabel".equals(labelName), "the entity has that property: " + labelName);
+        assertFalse(((List<Map<String, Object>>) read.get("fieldProperties")).get(2)
+                                                                             .containsKey("labelName"));
+        assertEquals(Boolean.TRUE, search.get("hasLabels"));
+        assertEquals(Boolean.FALSE, bare.get("hasLabels"));
+
+        Map<String, Object> elsewhere = new LinkedHashMap<>(Map.of("name", "Country", "roleRead", "geo.ReadOnly"));
+        elsewhere.put("roleWrite", "");
+        elsewhere.put("perspectiveRole", "");
+        customer.put("tools", List.of(readTool("customer", List.of("Id", "Country"), elsewhere)));
+        ModelParameterProcessor.process(model(customer, target), javaParameters());
+        labels = (List<Map<String, Object>>) customer.get("toolLabels");
+        assertEquals("geo.ReadOnly", labels.get(0)
+                                           .get("readRolesJava"));
+        assertEquals("", labels.get(0)
+                               .get("perspectiveRoleJava"));
+    }
+
+    /**
+     * #9794: an aggregate grouped by a relation names its groups through the same label method, so with
+     * the target's read gate, as a read or a search of the entity does - and a relation its dropdown
+     * can only show by its key has no label to ask for.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void anAggregateNamesItsGroupsThroughTheTargetsReadGate() {
+        Map<String, Object> country = toOne("Country", "Name");
+        Map<String, Object> region = toOne("Region", "Id");
+        Map<String, Object> customer =
+                entity("Customer", "Customers", property("Id", "INTEGER"), property("City", "VARCHAR"), country, region);
+        Map<String, Object> tool = new LinkedHashMap<>();
+        tool.put("name", "customers_by");
+        tool.put("description", "Counts customers.");
+        tool.put("kind", "aggregate");
+        tool.put("dimensions", List.of(dimension("City", "value"), dimension("Country", "relation"), dimension("Region", "relation")));
+        customer.put("tools", List.of(tool));
+        Map<String, Object> target = entity("Country", "Settings", property("Id", "INTEGER"), property("Name", "VARCHAR"));
+        target.put("roleRead", "crm.Country.ReadOnly");
+        target.put("roleWrite", "crm.Country.FullAccess");
+        target.put("perspectiveRole", "Geography");
+
+        ModelParameterProcessor.process(model(customer, target, entity("Region", "Settings", property("Id", "INTEGER"))), javaParameters());
+
+        assertEquals(
+                List.of(Map.of("name", "Country", "targetRepository", "countryRepository", "targetKey", "Id", "targetText", "Name",
+                        "readRolesJava", "crm.Country.ReadOnly,crm.Country.FullAccess", "perspectiveRoleJava", "Geography")),
+                customer.get("toolLabels"));
+        List<Map<String, Object>> dimensions = (List<Map<String, Object>>) tool.get("dimensions");
+        assertEquals(Boolean.TRUE, tool.get("hasLabels"));
+        assertFalse(dimensions.get(0)
+                              .containsKey("labelled"));
+        assertEquals(Boolean.TRUE, dimensions.get(1)
+                                             .get("labelled"));
+        assertEquals(Boolean.FALSE, dimensions.get(2)
+                                              .get("labelled"));
+    }
+
+    private static Map<String, Object> toOne(String target, String shown) {
+        Map<String, Object> relation = property(target, "INTEGER");
+        relation.put("widgetType", "DROPDOWN");
+        relation.put("relationshipEntityName", target);
+        relation.put("relationshipEntityPerspectiveName", "Settings");
+        relation.put("widgetDropDownKey", "Id");
+        relation.put("widgetDropDownValue", shown);
+        return relation;
+    }
+
+    @SafeVarargs
+    private static Map<String, Object> readTool(String name, List<String> fields, Map<String, Object>... labels) {
+        Map<String, Object> tool = new LinkedHashMap<>();
+        tool.put("name", name);
+        tool.put("description", "Answers customers.");
+        tool.put("kind", "read");
+        tool.put("fields", fields);
+        if (labels.length > 0) {
+            tool.put("labels", List.of(labels));
+        }
+        return tool;
+    }
+
+    private static Map<String, Object> dimension(String name, String grouping) {
+        Map<String, Object> dimension = new LinkedHashMap<>();
+        dimension.put("name", name);
+        dimension.put("grouping", grouping);
+        return dimension;
+    }
+
+    private static Map<String, Object> measure(String name, String function, String property) {
+        Map<String, Object> measure = new LinkedHashMap<>();
+        measure.put("name", name);
+        measure.put("function", function);
+        measure.put("property", property);
+        return measure;
     }
 
     /**
@@ -3092,6 +3476,26 @@ class ModelParameterProcessorTest {
         Map<String, Object> plain = new LinkedHashMap<>();
         ModelTranslations.fillEntityCatalog(model(entity("Invoice", "Invoices", property("Id", "INTEGER"))), plain);
         assertFalse(plain.containsKey("mail"));
+    }
+
+    /**
+     * The texts the postings and create-froms write into records land in the catalog's {@code postings}
+     * and {@code generates} sections as they are nested (#9697), so a language catalog translates a
+     * written text under the key its generated code resolves.
+     */
+    @Test
+    void theWrittenTextsSeedTheCatalogsPostingsAndGeneratesSections() {
+        Map<String, Object> postings = Map.of("salesInvoicePosting", Map.of("note", "Sales invoice {number}"));
+        Map<String, Object> generates =
+                Map.of("invoiceFromTimesheet", Map.of("lines", Map.of("1", Map.of("name", "Services for {period}"))));
+        Map<String, Object> model = model(entity("Invoice", "Invoices", property("Id", "INTEGER")));
+        model.put("writtenTexts", Map.of("postings", postings, "generates", generates));
+        Map<String, Object> catalog = new LinkedHashMap<>();
+
+        ModelTranslations.fillEntityCatalog(model, catalog);
+
+        assertEquals(postings, catalog.get("postings"));
+        assertEquals(generates, catalog.get("generates"));
     }
 
     /**

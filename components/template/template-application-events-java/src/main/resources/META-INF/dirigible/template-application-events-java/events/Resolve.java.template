@@ -30,6 +30,12 @@ import gen.${javaGenFolderName}.data.${javaRegisterPerspective}.${registerEntity
  * form asks it before showing the value. This handler links the covering row and records the outcome.
  *
 #end
+#if($asOf != "")
+ * As of the date (#7916): the row in force is the NEWEST whose ${startProperty} is on or before it - a
+ * dated series such as exchange rates, where a row stands until a newer one replaces it. One query,
+ * newest first, cut at two rows: a second row on that same ${startProperty} is the ambiguous case.
+ *
+#end
  * Generated from the intent resolves block - do not edit; it is re-generated with the application.
  *
  * All three outcomes are first-class. Exactly one covering row fills the relation; NO covering row and
@@ -93,6 +99,20 @@ public class ${className}Resolve implements MessageHandler {
         Long at = millis(on);
         java.util.List<${registerEntity}Entity> covering = new java.util.ArrayList<>();
         if (at != null#foreach($match in $matches) && ${match.local} != null#end) {
+#if($asOf != "")
+            // The record's date as the ${startProperty} column's type, on the axis millis() puts both on (UTC).
+#if($asOf == "date")
+            Object bound = java.time.LocalDate.ofInstant(java.time.Instant.ofEpochMilli(at), java.time.ZoneOffset.UTC);
+#else
+            Object bound = java.time.Instant.ofEpochMilli(at);
+#end
+            // The newest two rows on or before it: the first is the one in force, and a second on the same
+            // ${startProperty} is a tie - left for a human, never picked by whichever row the database returned first.
+            covering.addAll(new ${registerEntity}Repository().findAll(Criteria.create()#foreach($match in $matches).eq("${match.registerProperty}", ${match.local})#end#foreach($filter in $filters).eq("${filter.property}", ${filter.literal})#end.le("${startProperty}", bound).orderByDesc("${startProperty}"), 2, 0));
+            if (covering.size() == 2 && !java.util.Objects.equals(covering.get(0).${startProperty}, covering.get(1).${startProperty})) {
+                covering.remove(1);
+            }
+#else
             // The match keys bind register columns to the record's; the `where:` filters are constants
             // ANDed on top, which is how a register's cancelled and superseded rows stay out of the
             // period comparison instead of covering it forever as a false ambiguous.
@@ -101,6 +121,7 @@ public class ${className}Resolve implements MessageHandler {
                     covering.add(row);
                 }
             }
+#end
         }
         if (covering.size() == 1) {
             ${registerEntity}Entity covered = covering.get(0);
@@ -123,6 +144,7 @@ public class ${className}Resolve implements MessageHandler {
         LOG.error("${name}: the listener on [{}] failed - [{}]", destination(), error);
     }
 
+#if($asOf == "")
     /**
      * Whether a register row's validity period covers the record's date. An absent bound is open-ended
      * (a row with no end is still valid), and the end is inclusive - a date-only end covers its whole day.
@@ -143,6 +165,7 @@ public class ${className}Resolve implements MessageHandler {
         return true;
     }
 
+#end
     /**
      * Persists what this attempt decided, in two writes rather than one, and in that order deliberately.
      *

@@ -89,6 +89,25 @@ class RecordAttachmentIT extends IntegrationTest {
                    .statusCode(200)
                    .body(equalTo(content));
 
+            // The same file through a parent segment -> refused, neither read nor deleted.
+            String outside = "/Attachments/.." + path;
+            given().queryParam("path", outside)
+                   .when()
+                   .get(BASE + "/download")
+                   .then()
+                   .statusCode(400);
+            given().queryParam("path", outside)
+                   .when()
+                   .delete(BASE + "/remove")
+                   .then()
+                   .statusCode(400);
+            given().queryParam("path", path)
+                   .when()
+                   .get(BASE + "/download")
+                   .then()
+                   .statusCode(200)
+                   .body(equalTo(content));
+
             // Delete -> the CMS file is removed, so a subsequent open no longer succeeds.
             given().queryParam("path", path)
                    .when()

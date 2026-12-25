@@ -158,8 +158,7 @@ class EventOutboxDispatchModeTest {
         outbox = outbox();
         outbox.prepare();
 
-        outbox.record(session, List.of(new DomainEvent(TOPIC, "one")))
-              .dispatch();
+        record(List.of(new DomainEvent(TOPIC, "one"))).dispatch();
 
         // Nothing to wait for: the broker had answered when the dispatch returned.
         assertThat(published).containsExactly("one");
@@ -174,7 +173,7 @@ class EventOutboxDispatchModeTest {
 
         EventOutbox.Batch batch;
         try (OriginatingUser.Binding binding = OriginatingUser.bind("alice", "bg")) {
-            batch = outbox.record(session, List.of(new DomainEvent(TOPIC, "one"), new DomainEvent(TOPIC, "two")));
+            batch = record(List.of(new DomainEvent(TOPIC, "one"), new DomainEvent(TOPIC, "two")));
         }
         batch.dispatch();
 
@@ -216,15 +215,15 @@ class EventOutboxDispatchModeTest {
         outbox = outbox("background");
         outbox.prepare();
 
-        outbox.record(session, List.of(new DomainEvent(TOPIC, "one")))
-              .dispatch();
+        record(List.of(new DomainEvent(TOPIC, "one"))).dispatch();
         outbox.stop();
 
         assertThat(count()).isEqualTo(1);
+        outbox = outbox();
         outbox.relay();
 
+        awaitOutboxEmpty();
         assertThat(published).containsExactly("one");
-        assertThat(count()).isZero();
     }
 
     @Test
@@ -259,8 +258,7 @@ class EventOutboxDispatchModeTest {
         outbox.prepare();
         brokerTakesMillis = EventOutbox.SLOW_SEND_MILLIS + 100;
 
-        outbox.record(session, List.of(new DomainEvent(TOPIC, "slow")))
-              .dispatch();
+        record(List.of(new DomainEvent(TOPIC, "slow"))).dispatch();
 
         assertThat(published).containsExactly("slow");
         assertThat(warnings()).anySatisfy(message -> assertThat(message).contains("The broker took")
@@ -272,8 +270,7 @@ class EventOutboxDispatchModeTest {
         outbox = outbox();
         outbox.prepare();
 
-        outbox.record(session, List.of(new DomainEvent(TOPIC, "fast")))
-              .dispatch();
+        record(List.of(new DomainEvent(TOPIC, "fast"))).dispatch();
 
         assertThat(published).containsExactly("fast");
         assertThat(warnings()).isEmpty();
@@ -332,5 +329,12 @@ class EventOutboxDispatchModeTest {
                         throw e.getCause();
                     }
                 });
+    }
+
+    /** Records the events as a transaction that raised them does. */
+    private EventOutbox.Batch record(List<DomainEvent> events) {
+        EventOutbox.Collector collector = new EventOutbox.Collector(outbox);
+        collector.add(events);
+        return collector.record(session);
     }
 }

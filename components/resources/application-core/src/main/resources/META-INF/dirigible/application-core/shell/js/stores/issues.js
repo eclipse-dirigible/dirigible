@@ -350,10 +350,14 @@ document.addEventListener('alpine:init', () => {
       }
     },
 
-    /** The words for a refusal: the server's own text only for a 400/409/413, short and without markup. */
+    /**
+     * The words for a refusal: the server's own text only for a 400/409/413, short and without markup
+     * unless the body carries the catalog key it was built from (#9546).
+     */
     messageFor(status, refusal) {
       const reason = refusal && typeof refusal.message === 'string' ? refusal.message : '';
-      if ((status === 400 || status === 409 || status === 413) && reason && reason.length <= 300 && reason.indexOf('<') < 0) return reason;
+      const quotable = reason && (refusal.messageKey || (reason.length <= 300 && reason.indexOf('<') < 0));
+      if ((status === 400 || status === 409 || status === 413) && quotable) return reason;
       if (status === 404) return this.t('shell.issues.notFound', 'This issue does not exist, or is not yours.');
       if (status === 0) return this.t('shell.issues.offline', 'The server could not be reached. Try again in a moment.');
       return this.t('shell.issues.failed', 'That did not work. Try again in a moment.');

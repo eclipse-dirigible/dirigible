@@ -346,7 +346,8 @@ class IntentPersonalTransitionIT extends IntegrationTest {
                                                  .post(endpoint)
                                                  .then()
                                                  .statusCode(expectedStatus)
-                                                 .body("error", containsString(reason)),
+                                                 // A 409 is the platform's refusal body (#9547); a 403 / 404 names no refusal.
+                                                 .body(expectedStatus == 409 ? "message" : "error", containsString(reason)),
                 user, PASSWORD, TIMEOUT_SECONDS);
     }
 

@@ -23,6 +23,8 @@ import org.eclipse.dirigible.components.intent.generator.ToolSupport.Kind;
 import org.eclipse.dirigible.components.intent.generator.ToolSupport.Member;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
+import org.eclipse.dirigible.components.intent.model.LifecycleStages;
+import org.eclipse.dirigible.components.intent.model.RelationIntent;
 import org.eclipse.dirigible.components.intent.model.ReportIntent;
 import org.eclipse.dirigible.components.intent.model.ToolIntent;
 
@@ -41,6 +43,10 @@ final class ToolValidator {
     /** A fully qualified Java class name - what an {@code endpoint:} names. */
     private static final Pattern QUALIFIED_CLASS_NAME = Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)+");
 
+    private static final String TRANSITION = "a transition";
+
+    private static final String EMPTY_ROLES = " declares an empty `roles` - list the roles that may call the tool, or remove the key";
+
     private ToolValidator() {}
 
     /**
@@ -57,7 +63,7 @@ final class ToolValidator {
              .filter(report -> report.getName() != null)
              .forEach(report -> reports.put(report.getName(), report));
         rejectKeptOutKeys(model, issues);
-        Set<String> actions = actionNames(model);
+        Map<String, String> actions = actionNames(model);
         Set<String> names = new HashSet<>();
         Map<String, String> endpoints = new HashMap<>();
         for (ToolIntent tool : model.getTools()) {
@@ -86,7 +92,7 @@ final class ToolValidator {
                         : " declares " + kinds.stream()
                                               .map(Kind::key)
                                               .collect(Collectors.joining(", ")))
-                        + " - a tool offers exactly one of read, search, report, endpoint or action");
+                        + " - a tool offers exactly one of read, search, aggregate, report, endpoint, create, update or action");
                 continue;
             }
             Kind kind = kinds.get(0);
@@ -94,25 +100,28 @@ final class ToolValidator {
             switch (kind) {
                 case READ -> validateEntityTool(tool, kind, subject, entities, model, issues);
                 case SEARCH -> validateEntityTool(tool, kind, subject, entities, model, issues);
+                case AGGREGATE -> validateAggregateTool(tool, subject, entities, model, issues);
                 case REPORT -> validateReportTool(tool, subject, reports, model, issues);
-                case ENDPOINT -> validateEndpointTool(tool, subject, endpoints, issues);
+                case ENDPOINT -> validateEndpointTool(tool, subject, endpoints, IntentParser.declaredRoles(model), issues);
+                case CREATE -> validateWriteTool(tool, kind, subject, entities, model, issues);
+                case UPDATE -> validateWriteTool(tool, kind, subject, entities, model, issues);
                 case ACTION -> validateActionTool(tool, subject, actions, issues);
             }
         }
     }
 
     /**
-     * The names an {@code action:} may mean: the on-demand actions, the transitions and the
-     * create-froms.
+     * The names an {@code action:} may mean, each with what it is: a transition, which a tool may
+     * propose, or an on-demand action or a create-from, which it may not.
      */
-    private static Set<String> actionNames(IntentModel model) {
-        Set<String> names = new HashSet<>();
+    private static Map<String, String> actionNames(IntentModel model) {
+        Map<String, String> names = new HashMap<>();
         model.getActions()
-             .forEach(action -> names.add(action.getName()));
-        model.getTransitions()
-             .forEach(transition -> names.add(transition.getName()));
+             .forEach(action -> names.put(action.getName(), "an on-demand action"));
         model.getGenerates()
-             .forEach(generates -> names.add(generates.getName()));
+             .forEach(generates -> names.put(generates.getName(), "a create-from"));
+        model.getTransitions()
+             .forEach(transition -> names.put(transition.getName(), TRANSITION));
         names.remove(null);
         return names;
     }
@@ -127,8 +136,27 @@ final class ToolValidator {
                                               + "] is the primary key so it cannot be kept out of tools (a tool reads a record by it)")));
     }
 
-    /** {@code by} and {@code text} are a search's, {@code fields} a read's or a search's. */
+    /**
+     * {@code by} and {@code text} are a search's, {@code fields} a read's or a search's, and
+     * {@code dimensions}, {@code measures}, {@code date}, {@code minGroup} and {@code scope} an
+     * aggregate's.
+     */
     private static void rejectKeysOfOtherKinds(ToolIntent tool, Kind kind, String subject, List<String> issues) {
+        if (kind != Kind.AGGREGATE) {
+            Map<String, Boolean> declared = new java.util.LinkedHashMap<>();
+            declared.put("dimensions", !tool.getDimensions()
+                                            .isEmpty());
+            declared.put("measures", !tool.getMeasures()
+                                          .isEmpty());
+            declared.put("date", tool.getDate() != null);
+            declared.put("minGroup", tool.getMinGroup() != null);
+            declared.put("scope", tool.getScope() != null);
+            declared.forEach((key, present) -> {
+                if (present) {
+                    issues.add(subject + " declares " + key + ", but only an aggregate groups and counts records");
+                }
+            });
+        }
         if (kind != Kind.SEARCH && !tool.getBy()
                                         .isEmpty()) {
             issues.add(subject + " declares by, but only a search is narrowed by arguments");
@@ -137,14 +165,23 @@ final class ToolValidator {
                                         .isEmpty()) {
             issues.add(subject + " declares text, but only a search looks for text");
         }
-        if (kind != Kind.SEARCH && kind != Kind.READ && !tool.getFields()
-                                                             .isEmpty()) {
-            issues.add(subject + " declares fields, but only a read or a search of an entity chooses what it answers");
+        if (kind != Kind.ENDPOINT && tool.getRoles() != null) {
+            issues.add(subject + " declares roles, but only an endpoint names its own - a tool over an entity, a report or a"
+                    + " transition is offered to the roles its `permissions` grant");
+        }
+        boolean entityTool = kind == Kind.SEARCH || kind == Kind.READ || kind == Kind.CREATE || kind == Kind.UPDATE;
+        if (!entityTool && !tool.getFields()
+                                .isEmpty()) {
+            issues.add(subject + " declares fields, but only a read or a search of an entity chooses what it answers, and only a"
+                    + " create or an update what it writes");
         }
     }
 
-    private static void validateEntityTool(ToolIntent tool, Kind kind, String subject, Map<String, EntityIntent> entities,
-            IntentModel model, List<String> issues) {
+    /**
+     * The entity an entity tool is over, or null with the reason reported: unknown, or an extension.
+     */
+    private static EntityIntent entityOf(ToolIntent tool, Kind kind, String subject, Map<String, EntityIntent> entities, IntentModel model,
+            List<String> issues) {
         String entityName = ToolSupport.entityOf(tool);
         EntityIntent entity = entities.get(entityName);
         if (entity == null) {
@@ -153,11 +190,20 @@ final class ToolValidator {
                     + (ownedByAnotherModel(entityName, model)
                             ? " - it is another model's entity, and a tool is declared in the model that" + " owns what it reads"
                             : ""));
-            return;
+            return null;
         }
         if (entity.getExtend() != null) {
             issues.add(subject + " " + kind.key() + "s [" + entityName + "], an extension of another model's entity - it has no"
                     + " records of its own to offer");
+            return null;
+        }
+        return entity;
+    }
+
+    private static void validateEntityTool(ToolIntent tool, Kind kind, String subject, Map<String, EntityIntent> entities,
+            IntentModel model, List<String> issues) {
+        EntityIntent entity = entityOf(tool, kind, subject, entities, model, issues);
+        if (entity == null) {
             return;
         }
         Map<String, Member> members = ToolSupport.members(entity);
@@ -186,6 +232,123 @@ final class ToolValidator {
     }
 
     /**
+     * An aggregate answers counts, sums and averages, never a record - so what it may group by and
+     * compute is declared, and each is held to what a group is: a date by its period, a to-one relation
+     * of this model by its target, a field whose values name a kind of record; a sum or an average of a
+     * numeric field.
+     */
+    private static void validateAggregateTool(ToolIntent tool, String subject, Map<String, EntityIntent> entities, IntentModel model,
+            List<String> issues) {
+        EntityIntent entity = entityOf(tool, Kind.AGGREGATE, subject, entities, model, issues);
+        if (entity == null) {
+            return;
+        }
+        Map<String, Member> members = ToolSupport.members(entity);
+        List<String> dimensions = distinct(tool.getDimensions(), "dimensions", subject, issues);
+        if (tool.getDimensions()
+                .isEmpty()) {
+            issues.add(subject + " aggregates [" + entity.getName() + "] by nothing - declare the dimensions it may group by"
+                    + " (dimensions: [issuedOn, customer])");
+        }
+        for (String dimension : dimensions) {
+            Member member = member(dimension, "dimensions", entity, members, subject, issues);
+            if (member != null) {
+                validateDimension(member, entity, entities, subject, issues);
+            }
+        }
+        Set<String> computed = new HashSet<>();
+        for (String text : distinct(tool.getMeasures(), "measures", subject, issues)) {
+            ToolSupport.Measure measure = ToolSupport.measure(text);
+            if (measure == null || !ToolSupport.isComputed(measure)) {
+                issues.add(subject + " measures [" + text + "] is not a measure of an aggregate - sum(<field>) or avg(<field>); the"
+                        + " number of records is always answered");
+                continue;
+            }
+            Member member = member(measure.field(), "measures", entity, members, subject, issues);
+            if (member != null && !member.isNumeric()) {
+                issues.add(subject + " measures [" + text + "] is not over a numeric field of [" + entity.getName()
+                        + "] - only a number that is not the key is summed and averaged");
+            } else if (member != null && !computed.add(measure.function() + "(" + measure.field() + ")")) {
+                issues.add(subject + " measures names [" + measure.function() + "(" + measure.field() + ")] more than once");
+            }
+        }
+        if (tool.getDate() != null) {
+            Member date = member(tool.getDate()
+                                     .trim(),
+                    "date", entity, members, subject, issues);
+            if (date != null && !date.isDate()) {
+                issues.add(subject + " date [" + tool.getDate()
+                                                     .trim()
+                        + "] is not a date or timestamp field of [" + entity.getName() + "] - the from / to window is over a date");
+            }
+        }
+        if (tool.getMinGroup() != null && tool.getMinGroup() < 1) {
+            issues.add(subject + " minGroup [" + tool.getMinGroup() + "] is not a group size - the fewest records a group has to be"
+                    + " answered, 1 or more");
+        }
+        validateAggregateScope(tool, entity, subject, model, issues);
+    }
+
+    private static void validateDimension(Member member, EntityIntent entity, Map<String, EntityIntent> entities, String subject,
+            List<String> issues) {
+        String named = subject + " dimensions [" + member.name() + "]";
+        RelationIntent relation = member.relation();
+        if (relation != null && !member.isComparable()) {
+            issues.add(named + " is a subset relation - its value is a list of keys, which is no group");
+        } else if (relation != null && relation.isCrossModel()) {
+            issues.add(named + " is a relation to [" + relation.getTo() + "] of model [" + relation.getModel()
+                    + "] - an aggregate groups by a relation of its own model, which it can name by the target's label; offer a"
+                    + " report over both models as a report tool instead");
+        } else if (relation != null) {
+            EntityIntent target = entities.get(relation.getTo());
+            if (target != null && ToolSupport.viewLabelReadsKeptOut(target, relation, entities)) {
+                issues.add(named + " is answered by the label of [" + target.getName()
+                        + "], which is kept out of tools (tools: false) - no tool answers it");
+            }
+        } else if (member.field()
+                         .isPrimaryKey()) {
+            issues.add(named + " is the key of [" + entity.getName() + "] - a group by it is one record, which an aggregate does"
+                    + " not answer");
+        } else if (member.grouping() == null) {
+            issues.add(named + " is a [" + member.field()
+                                                 .getType()
+                    + "] field - an aggregate groups by a date, a to-one relation, or a string, whole number, boolean, month or"
+                    + " week field");
+        }
+    }
+
+    /**
+     * An aggregate's {@code scope} is a report's (dirigible #6645): {@code all}, or a stage the status
+     * nomenclature of the entity classifies in this model.
+     */
+    private static void validateAggregateScope(ToolIntent tool, EntityIntent entity, String subject, IntentModel model,
+            List<String> issues) {
+        String scope = ToolSupport.normalizedScope(tool);
+        if (scope == null) {
+            return;
+        }
+        String named = subject + " scope [" + tool.getScope()
+                                                  .trim()
+                + "]";
+        if (!LifecycleStages.SCOPE_ALL.equals(scope) && !LifecycleStages.STAGES.contains(scope)) {
+            issues.add(named + " is unknown - expected `" + LifecycleStages.SCOPE_ALL + "` or one of "
+                    + new java.util.TreeSet<>(LifecycleStages.STAGES));
+            return;
+        }
+        RelationIntent status = LifecycleStages.statusRelation(entity);
+        if (status == null) {
+            issues.add(named + " requires [" + entity.getName() + "] to declare a `function: EntityStatus` relation - a scope"
+                    + " counts the records of a lifecycle stage");
+        } else if (!LifecycleStages.SCOPE_ALL.equals(scope) && status.isCrossModel()) {
+            issues.add(named + " cannot resolve: the status nomenclature [" + status.getTo() + "] belongs to model [" + status.getModel()
+                    + "], so its stages are not declared here");
+        } else if (!LifecycleStages.SCOPE_ALL.equals(scope) && ToolSupport.scopeOf(tool, entity, model)
+                                                                          .isEmpty()) {
+            issues.add(named + " matches no seed row of [" + status.getTo() + "] - classify its seed rows with `stage:`");
+        }
+    }
+
+    /**
      * The named member of the entity, or null with the reason reported: unknown, or kept out of tools.
      */
     private static Member member(String name, String key, EntityIntent entity, Map<String, Member> members, String subject,
@@ -198,7 +361,7 @@ final class ToolValidator {
         }
         if (member.keptOutOfTools()) {
             issues.add(subject + " " + key + " [" + name + "] is kept out of tools (tools: false on [" + entity.getName() + "]) - no"
-                    + " tool answers it or is narrowed by it");
+                    + " tool answers it, is narrowed by it or computes over it");
             return null;
         }
         return member;
@@ -244,7 +407,9 @@ final class ToolValidator {
         }
     }
 
-    private static void validateEndpointTool(ToolIntent tool, String subject, Map<String, String> endpoints, List<String> issues) {
+    private static void validateEndpointTool(ToolIntent tool, String subject, Map<String, String> endpoints, Set<String> declaredRoles,
+            List<String> issues) {
+        validateEndpointRoles(tool, subject, declaredRoles, issues);
         String endpoint = tool.getEndpoint()
                               .trim();
         if (!QUALIFIED_CLASS_NAME.matcher(endpoint)
@@ -261,13 +426,112 @@ final class ToolValidator {
         }
     }
 
-    private static void validateActionTool(ToolIntent tool, String subject, Set<String> actions, List<String> issues) {
-        if (!actions.contains(tool.getAction())) {
-            issues.add(subject + " references unknown action [" + tool.getAction() + "]"
-                    + UnknownKeyValidator.suggestion(String.valueOf(tool.getAction()), actions));
+    /**
+     * A {@code roles:} key written without a value is refused on the raw tree: the typed mapping cannot
+     * tell it from an absent key, so a tool its author meant to restrict would be generated open, and
+     * the key would be accepted on a tool of any kind.
+     *
+     * @param tree the raw YAML tree
+     * @param issues the issues collected so far, appended to
+     */
+    static void rejectValuelessRoles(Object tree, List<String> issues) {
+        if (!(tree instanceof Map<?, ?> root) || !(root.get("tools") instanceof List<?> tools)) {
             return;
         }
-        issues.add(subject + " offers action [" + tool.getAction() + "] - an action is a person's button that opens a page or"
-                + " changes data, and a tool that changes data is not generated; offer a read, a search, a report or an endpoint");
+        for (Object node : tools) {
+            if (node instanceof Map<?, ?> tool && tool.containsKey("roles") && tool.get("roles") == null) {
+                issues.add("tool [" + tool.get("name") + "]" + EMPTY_ROLES);
+            }
+        }
+    }
+
+    /**
+     * {@code roles: [Role, ...]} of an endpoint tool (dirigible #9805): the roles one of which a caller
+     * holds. Each is declared in {@code permissions}, as every other role list of an intent is - a role
+     * no permission declares is a typo or one the application never issues, and the tool would then
+     * answer nobody. An empty list is refused: on the class it would be an annotation that restricts
+     * nothing, the opposite of what a list of nobody says.
+     */
+    private static void validateEndpointRoles(ToolIntent tool, String subject, Set<String> declaredRoles, List<String> issues) {
+        if (tool.getRoles() == null) {
+            return;
+        }
+        if (tool.getRoles()
+                .isEmpty()) {
+            issues.add(subject + EMPTY_ROLES);
+            return;
+        }
+        for (String role : distinct(tool.getRoles(), "roles", subject, issues)) {
+            if (!declaredRoles.contains(role)) {
+                List<String> known = new java.util.ArrayList<>(declaredRoles);
+                known.sort(null);
+                issues.add(subject + " roles names role [" + role + "], which the intent does not declare - add it to `permissions`"
+                        + (known.isEmpty() ? " (the intent declares no roles at all)" : " (declared: " + String.join(", ", known) + ")"));
+            }
+        }
+    }
+
+    /**
+     * A tool that proposes to create or to change a record: over an entity of this model that takes
+     * writes, naming the members it may write - each one a person could type into the record's form.
+     */
+    private static void validateWriteTool(ToolIntent tool, Kind kind, String subject, Map<String, EntityIntent> entities, IntentModel model,
+            List<String> issues) {
+        String entityName = ToolSupport.entityOf(tool);
+        EntityIntent entity = entities.get(entityName);
+        if (entity == null) {
+            issues.add(subject + " references unknown entity [" + entityName + "]"
+                    + UnknownKeyValidator.suggestion(String.valueOf(entityName), entities.keySet())
+                    + (ownedByAnotherModel(entityName, model)
+                            ? " - it is another model's entity, and a tool is declared in the model that owns what it writes"
+                            : ""));
+            return;
+        }
+        if (entity.getExtend() != null) {
+            issues.add(subject + " " + kind.key() + "s [" + entityName + "], an extension of another model's entity - it has no"
+                    + " records of its own to write");
+            return;
+        }
+        if (entity.isSystemWritten() || entity.isSnapshot() || entity.isAttachment() || entity.isFileChild()) {
+            issues.add(subject + " " + kind.key() + "s [" + entityName + "], whose records the application writes itself"
+                    + (entity.isSystemWritten() ? " (systemWritten: true)" : " (it holds files or snapshots)")
+                    + " - a tool proposes what a person could enter");
+            return;
+        }
+        if (kind == Kind.UPDATE && Boolean.TRUE.equals(entity.getImmutable())) {
+            issues.add(subject + " updates [" + entityName + "], which is immutable - its records are never changed");
+            return;
+        }
+        if (tool.getFields()
+                .isEmpty()) {
+            issues.add(subject + " " + kind.key() + "s [" + entityName + "] without fields - a tool that proposes a change names every"
+                    + " field and to-one relation it may write (fields: [name, email])");
+            return;
+        }
+        Map<String, Member> members = ToolSupport.members(entity);
+        for (String field : distinct(tool.getFields(), "fields", subject, issues)) {
+            Member member = member(field, "fields", entity, members, subject, issues);
+            String reason = member == null ? null : ToolSupport.notWritable(member, kind == Kind.UPDATE);
+            if (reason != null) {
+                issues.add(subject + " fields [" + field + "] " + reason + " - no tool proposes a value for it");
+            }
+        }
+    }
+
+    /**
+     * A tool that proposes to run a transition on a record. An on-demand action opens a page or runs
+     * code of the application's own, and a create-from writes a second document: neither is offered.
+     */
+    private static void validateActionTool(ToolIntent tool, String subject, Map<String, String> actions, List<String> issues) {
+        String what = actions.get(tool.getAction());
+        if (what == null) {
+            issues.add(subject + " references unknown action [" + tool.getAction() + "]"
+                    + UnknownKeyValidator.suggestion(String.valueOf(tool.getAction()), actions.keySet()));
+            return;
+        }
+        if (!TRANSITION.equals(what)) {
+            issues.add(subject + " offers action [" + tool.getAction() + "], " + what + " - a tool proposes a transition of a record"
+                    + " (transitions:), which its person confirms in the application; " + what + " is not offered as a tool");
+        }
     }
 }

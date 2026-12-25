@@ -16,6 +16,7 @@ class InUseConnectionEntry {
 
     private final Connection connection;
     private final long borrowedAt;
+    private final ConnectionActivity activity = new ConnectionActivity();
 
     InUseConnectionEntry(Connection connection) {
         this.connection = connection;
@@ -28,6 +29,10 @@ class InUseConnectionEntry {
 
     public long getBorrowedAt() {
         return borrowedAt;
+    }
+
+    ConnectionActivity getActivity() {
+        return activity;
     }
 
     @Override

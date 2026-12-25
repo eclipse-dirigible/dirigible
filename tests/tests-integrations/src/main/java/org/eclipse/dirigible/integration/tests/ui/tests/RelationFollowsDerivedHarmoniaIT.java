@@ -12,6 +12,7 @@ package org.eclipse.dirigible.integration.tests.ui.tests;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -25,11 +26,15 @@ import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.tests.base.UserInterfaceIntegrationTest;
 import org.eclipse.dirigible.tests.framework.restassured.RestAssuredExecutor;
+import org.hamcrest.Matcher;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.openqa.selenium.Keys;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import com.codeborne.selenide.Condition;
 import com.codeborne.selenide.Selenide;
+import com.codeborne.selenide.SelenideElement;
 
 import io.restassured.http.ContentType;
 
@@ -43,6 +48,13 @@ import io.restassured.http.ContentType;
  * picker the page fills as the number is typed and empties when no category corresponds to it; a
  * save of such a number is refused by the server and marks the number. A document header does the
  * same for a read-only relation that follows the header's own code, and for one that follows it.
+ *
+ * <p>
+ * #9569: a previewed parent is cleared when the typed number stops matching, and the class that
+ * follows it falls back, so neither is saved from the previous number; a picked parent stays.
+ *
+ * <p>
+ * #9635: a save pressed while a lookup is running waits for it and for the ones it starts.
  */
 class RelationFollowsDerivedHarmoniaIT extends UserInterfaceIntegrationTest {
 
@@ -153,6 +165,16 @@ class RelationFollowsDerivedHarmoniaIT extends UserInterfaceIntegrationTest {
             return Alpine.$data(input).errors.Number || '';
             """;
 
+    /** Every read the page starts from now on answers two seconds late. */
+    private static final String SLOW_LOOKUPS = """
+            var send = window.fetch;
+            window.fetch = async function (url, options) {
+              var writes = options && ['POST', 'PUT'].includes(options.method) && !String(url).includes('/search');
+              if (!writes) await new Promise(resolve => setTimeout(resolve, 2000));
+              return send.apply(this, arguments);
+            };
+            """;
+
     @Autowired
     private IRepository repository;
 
@@ -205,6 +227,77 @@ class RelationFollowsDerivedHarmoniaIT extends UserInterfaceIntegrationTest {
     }
 
     @Test
+    void a_number_that_stops_matching_clears_the_previewed_parent_and_saves_none() {
+        generateAndPublish();
+        int five = create(ACCOUNTS, Map.of("Number", "5", "SettlementClass", CUSTOMERS));
+        ide.openHomePage();
+        browser.openPath(APP + "/Account/create");
+        type("Number", "52");
+        assertFollowed("Number", "Parent", "follows|" + five + "|" + five, "5 is a prefix of 52");
+        assertFollowed("Number", "SettlementClass", "follows|" + CUSTOMERS + "|" + CUSTOMERS, "the parent's class");
+
+        type("Number", "1Q");
+        assertFollowed("Number", "Parent", "follows||", "no account is a prefix of 1Q, so the parent of 52 is not kept");
+        assertFollowed("Number", "SettlementClass", "follows|" + NONE + "|" + NONE, "without a parent the fallback returns");
+        trigger("Parent").shouldHave(Condition.text("Select Parent"));
+        trigger("SettlementClass").shouldHave(Condition.exactText("None"));
+
+        save();
+        assertStored("1Q", nullValue(), NONE);
+    }
+
+    @Test
+    void a_save_right_after_typing_sends_what_follows_the_typed_text() {
+        generateAndPublish();
+        int five = create(ACCOUNTS, Map.of("Number", "5", "SettlementClass", CUSTOMERS));
+        ide.openHomePage();
+        browser.openPath(APP + "/Account/create");
+        assertFollowed("Number", "SettlementClass", "follows|" + NONE + "|" + NONE, "a new account has no parent, so the fallback");
+        // The parent and the category take a while to be found, and the parent's class is looked up only
+        // then.
+        Selenide.executeJavaScript(SLOW_LOOKUPS);
+        Selenide.$("#f_Number")
+                .sendKeys("52", Keys.chord(Keys.CONTROL, "s"));
+        assertStored("52", equalTo(five), CUSTOMERS);
+
+        browser.openPath(APP + "/Receipt/create");
+        assertFollowed("Code", "SettlementClass", "follows|" + NONE + "|" + NONE, "no account, so the fallback");
+        Selenide.executeJavaScript(SLOW_LOOKUPS);
+        Selenide.$("#f_Code")
+                .sendKeys("5", Keys.chord(Keys.CONTROL, "s"));
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(API + "/receipt/ReceiptController/1")
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("Account", equalTo(five))
+                                                 .body("SettlementClass", equalTo(CUSTOMERS)),
+                POLL_TIMEOUT_MILLIS / 1000);
+    }
+
+    @Test
+    void a_picked_parent_survives_a_number_that_matches_nothing() {
+        generateAndPublish();
+        int five = create(ACCOUNTS, Map.of("Number", "5", "SettlementClass", CUSTOMERS));
+        int other = create(ACCOUNTS, Map.of("Number", "17"));
+        ide.openHomePage();
+        browser.openPath(APP + "/Account/create");
+        type("Number", "52");
+        assertFollowed("Number", "Parent", "follows|" + five + "|" + five, "5 is a prefix of 52");
+
+        trigger("Parent").click();
+        Selenide.$$("[role='option'][data-value='" + other + "']")
+                .findBy(Condition.visible)
+                .click();
+        assertFollowed("Number", "Parent", "own|" + five + "|" + other, "a picked parent is the user's own");
+        assertFollowed("Number", "SettlementClass", "follows|" + NONE + "|" + NONE, "the class follows the picked parent");
+
+        type("Number", "1Q");
+        assertFollowed("Number", "Parent", "own||" + other, "nothing matches 1Q, and the user's parent stays");
+        save();
+        assertStored("1Q", equalTo(other), NONE);
+    }
+
+    @Test
     void a_stored_read_only_relation_follows_a_renumbering_in_the_edit_form() {
         generateAndPublish();
         int account = create(ACCOUNTS, Map.of("Number", "17"));
@@ -242,6 +335,37 @@ class RelationFollowsDerivedHarmoniaIT extends UserInterfaceIntegrationTest {
         set("Code", "Code", "'6'");
         assertFollowed("Code", "Account", "follows||", "no account is numbered 6, so the picker empties");
         assertFollowed("Code", "SettlementClass", "follows|" + NONE + "|" + NONE, "without an account the fallback returns");
+    }
+
+    /** Replaces the text of the input {@code f_<property>} key by key, as a user does. */
+    private static void type(String property, String text) {
+        SelenideElement input = Selenide.$("#f_" + property);
+        input.clear();
+        input.sendKeys(text);
+    }
+
+    /** The button of the picker bound to {@code f_<property>}, which shows the selected record. */
+    private static SelenideElement trigger(String property) {
+        return Selenide.$("#f_" + property)
+                       .closest("[x-h-select]")
+                       .$("button[role='combobox']");
+    }
+
+    private static void save() {
+        Selenide.executeJavaScript("Alpine.$data(document.getElementById('f_Number')).save();");
+    }
+
+    private void assertStored(String number, Matcher<?> parent, int settlementClass) {
+        restAssuredExecutor.execute(() -> given().contentType(ContentType.JSON)
+                                                 .body(Map.of("equals", Map.of("Number", number)))
+                                                 .when()
+                                                 .post(API + ACCOUNTS + "/search")
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("size()", equalTo(1))
+                                                 .body("[0].Parent", parent)
+                                                 .body("[0].SettlementClass", equalTo(settlementClass)),
+                POLL_TIMEOUT_MILLIS / 1000);
     }
 
     private String pollNumberError() {

@@ -34,6 +34,28 @@ import io.restassured.http.ContentType;
 import java.util.ArrayList;
 import java.util.HashSet;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import java.io.ByteArrayInputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.util.Base64;
+import java.util.Optional;
+import java.util.zip.GZIPInputStream;
+import org.eclipse.dirigible.commons.config.Configuration;
+import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
+import org.eclipse.dirigible.integration.tests.api.perf.StatementCounter;
+import org.eclipse.dirigible.integration.tests.api.perf.StatementCountingDriver;
+import org.eclipse.dirigible.tests.framework.tenant.DirigibleTestTenant;
+import org.junit.jupiter.api.BeforeAll;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * The generated power controller honours the page its callers ask for (dirigible #7982), run
@@ -46,7 +68,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * the shell's report widgets ask for 1 or 5 rows and were handed every match;</li>
  * <li>{@code POST /count}, counted in the database.</li>
  * </ul>
- * Without a page the lists stay whole, as before.
+ * Without a page the lists stay whole, as before - and a whole list is one statement however many
+ * rows it has, and gzipped for a client that accepts it (dirigible #9484: an unpaged read of 10 900
+ * rows was 10.5 MB on the wire).
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class GeneratedListPagingIT extends IntegrationTest {
@@ -57,6 +81,8 @@ class GeneratedListPagingIT extends IntegrationTest {
     private static final String ITEMS = "/services/java/" + PROJECT + "/gen/paging/api/order/OrderItemController";
     private static final long TIMEOUT_SECONDS = 90;
     private static final int LINES = 7;
+    /** Orders written straight into the table, enough for a list well past the 2 KB gzip threshold. */
+    private static final int SEEDED = 300;
 
     private static final String INTENT = """
             name: paging
@@ -85,8 +111,25 @@ class GeneratedListPagingIT extends IntegrationTest {
     @Autowired
     private SynchronizationProcessor synchronizationProcessor;
 
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private DataSourcesManager dataSourcesManager;
+
+    @LocalServerPort
+    private int port;
+
+    /**
+     * Set before the context starts: every statement on the DefaultDB goes through the counting driver.
+     */
+    @BeforeAll
+    static void countStatements() {
+        Configuration.set("DIRIGIBLE_DATASOURCE_DEFAULT_DRIVER", StatementCountingDriver.class.getName());
+    }
+
     @Test
-    void theGeneratedListsServeThePageTheyAreAskedFor() {
+    void theGeneratedListsServeThePageTheyAreAskedFor() throws Exception {
         writeIntent();
         generateProject();
         publishProject();
@@ -130,6 +173,68 @@ class GeneratedListPagingIT extends IntegrationTest {
                 TIMEOUT_SECONDS);
         assertEquals(LINES, count.get()
                                  .intValue());
+
+        // the whole list (dirigible #9484): a row more costs no statement more, and the answer is gzipped
+        Map<String, Integer> fewRows = statementsOfWholeOrderList();
+        assertTrue(fewRows.keySet()
+                          .stream()
+                          .anyMatch(sql -> sql.contains("PAGING_ORDER")),
+                "the read of the orders is counted: " + fewRows);
+        seedOrders();
+        assertEquals(fewRows, statementsOfWholeOrderList(), "the whole list is read in the same statements however many rows it has");
+        assertWholeOrderListIsGzipped(2 + SEEDED);
+    }
+
+    private Map<String, Integer> statementsOfWholeOrderList() throws Exception {
+        DirigibleTestTenant tenant = DirigibleTestTenant.createDefaultTenant();
+        Map<String, Integer> statements;
+        StatementCounter.begin();
+        try {
+            mvc.perform(MockMvcRequestBuilders.get(ORDERS + "?$limit=100000")
+                                              .with(httpBasic(tenant.getUsername(), tenant.getPassword())))
+               .andExpect(status().isOk());
+        } finally {
+            statements = StatementCounter.end();
+        }
+        return statements;
+    }
+
+    private void seedOrders() throws Exception {
+        try (Connection connection = dataSourcesManager.getDefaultDataSource()
+                                                       .getConnection();
+                PreparedStatement insert = connection.prepareStatement("INSERT INTO \"PAGING_ORDER\" (\"ORDER_NOTE\") VALUES (?)")) {
+            for (int i = 0; i < SEEDED; i++) {
+                insert.setString(1, "seeded order " + i);
+                insert.addBatch();
+            }
+            insert.executeBatch();
+        }
+    }
+
+    private void assertWholeOrderListIsGzipped(int rows) throws Exception {
+        DirigibleTestTenant tenant = DirigibleTestTenant.createDefaultTenant();
+        String credentials = Base64.getEncoder()
+                                   .encodeToString((tenant.getUsername() + ":" + tenant.getPassword()).getBytes(StandardCharsets.UTF_8));
+        HttpResponse<byte[]> answer = HttpClient.newHttpClient()
+                                                .send(HttpRequest.newBuilder(
+                                                        URI.create("http://localhost:" + port + ORDERS + "?$limit=100000"))
+                                                                 .header("Authorization", "Basic " + credentials)
+                                                                 .header("Accept-Encoding", "gzip")
+                                                                 .GET()
+                                                                 .build(),
+                                                        HttpResponse.BodyHandlers.ofByteArray());
+        assertEquals(200, answer.statusCode());
+        assertEquals(Optional.of("gzip"), answer.headers()
+                                                .firstValue("Content-Encoding"),
+                "a JSON list is gzipped for a client that accepts it");
+        byte[] json;
+        try (GZIPInputStream unzipped = new GZIPInputStream(new ByteArrayInputStream(answer.body()))) {
+            json = unzipped.readAllBytes();
+        }
+        assertEquals(rows, new ObjectMapper().readTree(json)
+                                             .size());
+        assertTrue(answer.body().length * 4 < json.length,
+                "gzipped " + answer.body().length + " bytes of " + json.length + ": a list is mostly repeated property names");
     }
 
     private static List<Integer> ids(List<Map<String, Object>> rows) {

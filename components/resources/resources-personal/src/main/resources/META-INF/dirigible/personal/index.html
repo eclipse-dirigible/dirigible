@@ -353,7 +353,6 @@
         <div x-h-dialog-header>
           <h2 x-h-dialog-title x-text="($store.customActions.confirmAction && $store.customActions.confirmAction.label) || T('application-core:shell.customActions.confirmTitle', 'Run action')"></h2>
           <p x-h-dialog-description x-show="$store.customActions.dialogDescription" x-text="$store.customActions.dialogDescription"></p>
-          <button x-h-dialog-close @click="$store.customActions.cancelConfirm()" :aria-label="T('application-core:generated.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
         </div>
         <div x-h-dialog-content>
           <p
@@ -382,7 +381,6 @@
           <div x-h-dialog-header>
             <h2 x-h-dialog-title x-text="(s.promptAction && s.promptAction.label) || T('application-core:shell.customActions.promptTitle', 'Run action')"></h2>
             <p x-h-dialog-description x-show="s.dialogDescription" x-text="s.dialogDescription"></p>
-            <button x-h-dialog-close @click="s.cancelPrompt()" :aria-label="T('application-core:generated.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
           </div>
           <div x-h-dialog-content>
             <div x-show="s.promptRefusal" x-h-alert data-variant="negative" role="alert" data-prompt-refusal>
@@ -436,7 +434,7 @@
                     </fieldset>
                   </template>
                   <template x-if="col.widget === 'DATE'">
-                    <div x-h-date-picker>
+                    <div x-h-date-picker :data-picker="'prompt.' + col.name" :data-picker-label="col.tkey ? T(col.tkey, col.label) : col.label">
                       <input type="text" :placeholder="HarmoniaFormat.dateHint()" />
                       <button x-h-date-picker-trigger :aria-label="T('application-core:generated.defaults.chooseDate', 'Choose date')"></button>
                       <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="s.promptValues[col.name]" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
@@ -480,7 +478,6 @@
       <div x-h-dialog style="max-width: 460px">
         <div x-h-dialog-header>
           <h2 x-h-dialog-title x-text="T('application-core:shell.actAs.title', 'Act as another person')"></h2>
-          <button x-h-dialog-close @click="actAsDialog = false" :aria-label="T('application-core:generated.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
         </div>
         <div x-h-dialog-content class="vbox gap-2">
           <p class="text-sm" x-h-text.muted x-text="T('application-core:shell.actAs.hint', 'Their timesheets, requests and inbox tasks open as their own; every entry is recorded in their name, and the audit log keeps yours.')"></p>

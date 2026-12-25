@@ -34,6 +34,7 @@ import org.eclipse.dirigible.components.engine.mcp.administration.McpCallLimits;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpCallRecord;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpCaller;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpTenantAccessService;
+import org.eclipse.dirigible.components.engine.mcp.proposal.McpProposals;
 import org.eclipse.dirigible.engine.java.controller.ControllerEntry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,6 +57,8 @@ class ToolCallGuardTest {
 
     private final McpCallRecord record = mock(McpCallRecord.class);
 
+    private final McpProposals proposals = mock(McpProposals.class);
+
     private final RefusalMessages messages = mock(RefusalMessages.class);
 
     private final TenantContext tenantContext = mock(TenantContext.class);
@@ -77,7 +80,7 @@ class ToolCallGuardTest {
         SecurityContextHolder.getContext()
                              .setAuthentication(new UsernamePasswordAuthenticationToken("ada", null,
                                      List.of(new SimpleGrantedAuthority("ROLE_Sales"))));
-        guard = new ToolCallGuard(access, limits, record, messages, tenantContext,
+        guard = new ToolCallGuard(access, limits, record, proposals, messages, tenantContext,
                 Clock.fixed(Instant.parse("2026-12-15T10:00:00Z"), ZoneOffset.UTC));
     }
 
@@ -164,6 +167,7 @@ class ToolCallGuardTest {
         when(limits.admit("acme", "ada")).thenReturn(Optional.of(Refusal.conflict("application-core:refusals.mcp.personRateLimited",
                 "Too many tool calls: at most {limit} a minute are allowed for one person. Try again in {seconds} s.", "limit", 60,
                 "seconds", 5L)));
+        when(limits.recordsRefusal("acme", "ada")).thenReturn(true);
 
         ToolResult result = guard.call(tool, request("/services/mcp/shop"), () -> {
             throw new AssertionError("the call must not be made");
@@ -200,6 +204,52 @@ class ToolCallGuardTest {
 
         assertTrue(result.error());
         assertEquals("The call could not be recorded, so its result is withheld. Try again later.", result.text());
+    }
+
+    @Test
+    void theCallsRefusedOverTheRateLimitDoNotGrowTheRecord() {
+        when(limits.admit("acme", "ada")).thenReturn(Optional.of(Refusal.conflict("application-core:refusals.mcp.personRateLimited",
+                "Too many tool calls: at most {limit} a minute are allowed for one person. Try again in {seconds} s.", "limit", 60,
+                "seconds", 5L)));
+        when(limits.recordsRefusal("acme", "ada")).thenReturn(true, false, false);
+
+        for (int i = 0; i < 3; i++) {
+            assertTrue(guard.call(tool, request("/services/mcp/shop"), () -> {
+                throw new AssertionError("the call must not be made");
+            })
+                            .error());
+        }
+
+        assertEquals(McpCall.Outcome.RATE_LIMITED, recorded().outcome());
+    }
+
+    @Test
+    void aCallNamingNoToolIsCountedAgainstTheRateLimit() {
+        assertTrue(guard.unknown("dropTables", request("/services/mcp/shop"))
+                        .isEmpty());
+
+        verify(limits).admit("acme", "ada");
+    }
+
+    @Test
+    void aCallNamingNoToolOverTheRateLimitIsRefusedAndNotRecordedAsUnknown() {
+        when(limits.admit("acme", "ada")).thenReturn(Optional.of(Refusal.conflict("application-core:refusals.mcp.personRateLimited",
+                "Too many tool calls: at most {limit} a minute are allowed for one person. Try again in {seconds} s.", "limit", 60,
+                "seconds", 5L)));
+        when(limits.recordsRefusal("acme", "ada")).thenReturn(true, false);
+
+        ToolResult first = guard.unknown("dropTables", request("/services/mcp/shop"))
+                                .orElseThrow();
+        ToolResult second = guard.unknown("dropTables2", request("/services/mcp/shop"))
+                                 .orElseThrow();
+
+        assertTrue(first.error());
+        assertTrue(first.text()
+                        .startsWith("Too many tool calls"));
+        assertTrue(second.error());
+        McpCallRecord.Call call = recorded();
+        assertEquals(McpCall.Outcome.RATE_LIMITED, call.outcome());
+        assertEquals("dropTables", call.tool());
     }
 
     @Test

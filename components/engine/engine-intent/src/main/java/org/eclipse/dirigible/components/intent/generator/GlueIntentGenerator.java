@@ -15,6 +15,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 import org.eclipse.dirigible.components.base.helpers.JsonHelper;
 import org.eclipse.dirigible.components.ide.template.service.model.JavaLiterals;
@@ -25,6 +26,7 @@ import org.eclipse.dirigible.components.intent.generator.SetFieldSupport.Setter;
 import org.eclipse.dirigible.components.intent.generator.WriterSupport.WriteField;
 import org.eclipse.dirigible.components.intent.generator.WriterSupport.Writer;
 import org.eclipse.dirigible.components.intent.generator.edm.CrossModelSupport;
+import org.eclipse.dirigible.components.intent.generator.edm.EdmIntentGenerator;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.EscalateIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
@@ -699,6 +701,60 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             putIdentityTarget(entry, "personal", relation, model, byName, compositionParents, context);
             return;
         }
+    }
+
+    /**
+     * What a proposal's review needs to show a prompted relation by its target's label (#9728): where
+     * the target is read, its key and display property, and the roles that may read it - the person who
+     * confirms is shown no name they could not read. Left out for a target of another model that is
+     * unknown here and for one with no label but its key; the review then shows the key.
+     */
+    private static void putReviewLabel(Map<String, Object> input, RelationIntent relation, IntentModel model,
+            Map<String, EntityIntent> byName, Map<String, String> compositionParents, PermissionSupport.Gates gates, String projectName,
+            IntentGenerationContext context) {
+        Map<String, Object> target = new LinkedHashMap<>();
+        target.put("entity", relation.getTo());
+        String key;
+        String keyType;
+        String label;
+        if (relation.isCrossModel()) {
+            UsesIntent uses = findUses(model, relation.getModel());
+            if (uses == null) {
+                return;
+            }
+            CrossModelSupport.TargetInfo info = CrossModelSupport.resolve(context, uses, relation.getTo());
+            label = EdmIntentGenerator.crossModelLabelField(info, relation);
+            ToolSupport.ReadRules rules = CrossModelSupport.readRules(context, uses, relation.getTo(), label);
+            if (rules == null) {
+                return;
+            }
+            key = info.keyField();
+            keyType = "BIGINT".equals(info.fkType()) ? "long" : "integer";
+            target.put("model", uses.getModel());
+            target.put("perspective", info.perspectiveName());
+            target.put("roleRead", rules.roleRead());
+            target.put("roleWrite", rules.roleWrite());
+            target.put("perspectiveRole", rules.perspectiveRole());
+        } else {
+            EntityIntent entity = byName.get(relation.getTo());
+            if (entity == null) {
+                return;
+            }
+            key = IntentEntities.keyFieldName(entity);
+            keyType = "BIGINT".equals(IntentEntities.keySqlType(entity)) ? "long" : "integer";
+            label = IntentEntities.viewLabelFieldOf(entity, relation);
+            String rolePerspective = IntentEntities.compositionPerspective(relation.getTo(), compositionParents);
+            target.put("perspective", IntentEntities.resolvePerspective(relation.getTo(), compositionParents, model));
+            target.put("roleRead", gates.readGate(projectName, rolePerspective, relation.getTo()));
+            target.put("roleWrite", gates.writeGate(projectName, rolePerspective, relation.getTo()));
+        }
+        if (label == null || label.isEmpty() || label.equals(key)) {
+            return;
+        }
+        target.put("key", key);
+        target.put("keyType", keyType);
+        target.put("label", label);
+        input.put("target", target);
     }
 
     /**
@@ -1531,6 +1587,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             e.put("toProject", crossModel ? uses.resolveProject() : "");
             e.put("toPerspective", toPerspective);
             e.put("toPk", toPk);
+            // What a refusal names a row by instead of its key (#9548): the entity's label property - a
+            // document's number, a name - or "" to keep the key. Another model's entity is not known here.
+            e.put("toLabelProperty", crossModel ? "" : IntentEntities.labelFieldOf(byName.get(g.getTo())));
+            e.put("fromLabelProperty", crossModelSource ? "" : IntentEntities.labelFieldOf(source));
             // The role gate of the click (issue #7913): run() changes the source (its sourceStatus flip, a
             // back-link, a link row) and creates the target, so its caller must hold the WRITE gate of
             // both - exactly the roles their own generated controllers demand for the same writes. Without
@@ -1539,8 +1599,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             e.put("sourceWriteRoles", createFromWriteGate(g.getFrom(), fromUses, sourceInfo, gates, projectName, compositionParents));
             e.put("targetWriteRoles", createFromWriteGate(g.getTo(), uses, target, gates, projectName, compositionParents));
             // What the run answers is the created target, stripped as its controller strips it. Recorded only
-            // when the target withholds something (another model's: when its owner says so, or cannot be read).
-            if (target != null ? target.withholdsReads() : crossModel || IntentEntities.withholdsReads(byName.get(g.getTo()))) {
+            // when the target may withhold something: a field of this model's entity, or any target of another
+            // model - what its owner withholds is asked of its entity at runtime, since the owner may restrict
+            // a field after this model was generated.
+            if (crossModel || IntentEntities.withholdsReads(byName.get(g.getTo()))) {
                 e.put("targetWithholdsReads", true);
             }
             // A hop reads the related row, which the create-from must load first: the resolver renders the
@@ -1676,6 +1738,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 // from ("... from EmployeeTimesheet [7]") instead of the target property alone - which of a
                 // hundred lines is missing a value is the whole question the caller has (#7069).
                 e.put("fromItemPk", itemSource != null ? itemSource.keyField() : IntentEntities.keyFieldName(byName.get(items.getFrom())));
+                e.put("fromItemLabelProperty", itemSource != null ? "" : IntentEntities.labelFieldOf(byName.get(items.getFrom())));
                 // A document child's FK back to its master is, by convention, the master entity's name.
                 e.put("srcFkProperty", IntentNaming.pascalCase(g.getFrom()));
                 e.put("toFkProperty", IntentNaming.pascalCase(g.getTo()));
@@ -1758,7 +1821,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 java.util.Set<String> knownSourceProperties = crossModelSource
                         ? (sourceInfo != null && sourceInfo.propertyNames() != null ? sourceInfo.propertyNames() : java.util.Set.of())
                         : sourceProperties(source);
-                e.put("itemLines", computedItemLines("generates [" + g.getName() + "]", lineRows, itemMetas, knownSourceProperties));
+                e.put("itemLines", computedItemLines("generates [" + g.getName() + "]", lineRows, itemMetas, knownSourceProperties,
+                        (line, field) -> catalogKey(model, context, WrittenTexts.linePath(g.getName(), line, field))));
             } else {
                 e.put("fromItemEntity", "");
                 e.put("toItemEntity", "");
@@ -1774,7 +1838,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             }
             putRefusalNames(g, e, model, context, projectName, crossModelSource, crossModel);
             if (g.readsReport()) {
-                ReportItemsSupport.put(g, e, source, byName, model);
+                ReportItemsSupport.put(g, e, source, byName, model, projectName);
             }
             if (g.hasReportItems()) {
                 // The lines are a report's result rows (#8329), each cell read off the row; the items
@@ -1785,7 +1849,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             }
             e.put("hasPrompt", g.hasPrompt());
             e.put("promptFields", promptFields(g, crossModel ? null : byName.get(g.getTo()), target, source,
-                    refusalCatalog(model, context, projectName)));
+                    refusalCatalog(model, context, projectName), relation -> promptType(relation, model, byName, context)));
             putLink(g, e, byName, compositionParents, model, target);
             putReversal(g, e, source, byName);
             out.add(e);
@@ -1859,9 +1923,16 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * subject, body and marked-up alternative under, in the language the mail is delivered in.
      */
     private static String mailTextsKey(IntentModel model, IntentGenerationContext context, String site, String... names) {
+        return catalogKey(model, context, NotifySupport.mailTextsPath(site, names));
+    }
+
+    /**
+     * The fully qualified key of a path in the model catalog - {@code <project>:<model>-model.<path>}.
+     */
+    private static String catalogKey(IntentModel model, IntentGenerationContext context, String path) {
         String contextProject = context == null ? null : context.getProjectName();
         String projectName = contextProject != null && !contextProject.isBlank() ? contextProject : model.getName();
-        return refusalCatalog(model, context, projectName) + "." + NotifySupport.mailTextsPath(site, names);
+        return refusalCatalog(model, context, projectName) + "." + path;
     }
 
     /**
@@ -2455,12 +2526,13 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * PascalCase name, the required flag, the Java expression converting the posted JSON value (an
      * {@code Object raw} local - Gson delivers numbers as Double, everything else as String/Boolean) to
      * the generated entity field's Java type, and the PascalCase SOURCE property an input left empty
-     * defaults to (issue #7748; empty for none). A to-one relation is its integer FK. A local target
-     * was checked by the parser; a cross-model one (issue #7748) is typed - and checked - here, against
-     * the owner model.
+     * defaults to (issue #7748; empty for none). A to-one relation is its target's key, integer or
+     * long. A local target was checked by the parser; a cross-model one (issue #7748) is typed - and
+     * checked - here, against the owner model.
      */
     private static List<Map<String, Object>> promptFields(GeneratesIntent g, EntityIntent target,
-            CrossModelSupport.TargetInfo crossModelTarget, EntityIntent source, String catalog) {
+            CrossModelSupport.TargetInfo crossModelTarget, EntityIntent source, String catalog,
+            Function<RelationIntent, String> relationType) {
         List<Map<String, Object>> out = new ArrayList<>();
         if (!g.hasPrompt() || (target == null && crossModelTarget == null)) {
             return out;
@@ -2472,7 +2544,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 continue; // parser already reported it
             }
             if (target != null) {
-                Map<String, Object> entry = localPromptField(p, target, catalog);
+                Map<String, Object> entry = localPromptField(p, target, catalog, relationType);
                 if (entry != null) {
                     out.add(entry);
                 }
@@ -2488,7 +2560,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             }
             // A cross-model target's labels are in its own model's catalog, which this one cannot name:
             // the input is named by its humanized name.
-            out.add(promptField(p, prop, type, IntentNaming.humanize(field), ""));
+            String read = "relation".equals(type) ? promptType(crossModelTarget.propertyTypes()
+                                                                               .get(prop))
+                    : type;
+            out.add(promptField(p, prop, read, IntentNaming.humanize(field), ""));
         }
         if (!problems.isEmpty()) {
             throw new org.eclipse.dirigible.components.intent.parser.IntentValidationException(problems);
@@ -2503,7 +2578,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * required input is refused with (dirigible #8646).
      */
     private static Map<String, Object> localPromptField(org.eclipse.dirigible.components.intent.model.PromptFieldIntent p,
-            EntityIntent entity, String catalog) {
+            EntityIntent entity, String catalog, Function<RelationIntent, String> relationType) {
         FieldIntent field = fieldNamed(entity, p.getField());
         RelationIntent relation = field == null ? toOneRelation(entity, p.getField()) : null;
         if (field == null && relation == null) {
@@ -2513,7 +2588,28 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         String label = authored != null && !authored.isBlank() ? authored.trim() : IntentNaming.humanize(p.getField());
         String labelKey = catalog + ".t." + IntentNaming.upperSnake(entity.getName()) + "_"
                 + IntentNaming.upperSnake(field != null ? field.getName() : relation.getName());
-        return promptField(p, IntentNaming.pascalCase(p.getField()), field == null ? "relation" : field.getType(), label, labelKey);
+        return promptField(p, IntentNaming.pascalCase(p.getField()), field == null ? relationType.apply(relation) : field.getType(), label,
+                labelKey);
+    }
+
+    /**
+     * The type a prompted to-one relation is read as: {@code long} where the key of its target is one
+     * (#9797), {@code relation} - an integer key - otherwise.
+     */
+    private static String promptType(RelationIntent relation, IntentModel model, Map<String, EntityIntent> byName,
+            IntentGenerationContext context) {
+        if (!relation.isCrossModel()) {
+            return promptType(IntentEntities.keySqlType(byName.get(relation.getTo())));
+        }
+        UsesIntent uses = findUses(model, relation.getModel());
+        return promptType(uses == null ? null
+                : CrossModelSupport.resolve(context, uses, relation.getTo())
+                                   .fkType());
+    }
+
+    /** The type a relation input is read as, by the SQL type of its target's key. */
+    private static String promptType(String keySqlType) {
+        return "BIGINT".equals(keySqlType) ? "long" : "relation";
     }
 
     private static Map<String, Object> promptField(org.eclipse.dirigible.components.intent.model.PromptFieldIntent p, String prop,
@@ -2621,6 +2717,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             e.put("className", IntentNaming.pascalIdentifier(t.getName()));
             e.put("entity", t.getForEntity());
             e.put("perspective", IntentEntities.resolvePerspective(t.getForEntity(), compositionParents, model));
+            // The record's own PK: its notify reads the record again, in the language the mail is
+            // delivered in (#9663), and a fan-out selects its rows by it.
+            e.put("recordKeyProperty", IntentEntities.keyFieldName(entity));
             e.put("statusProperty", statusProperty);
             e.put("setStatus", String.valueOf(t.getSetStatus()));
             // The role gate of the click (issue #7913): the flip writes the record, so its caller must hold
@@ -2674,12 +2773,43 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 // a create-from's prompt is, in the model catalog's language.
                 List<Map<String, Object>> prompted = new ArrayList<>();
                 for (org.eclipse.dirigible.components.intent.model.PromptFieldIntent p : t.getPrompt()) {
-                    Map<String, Object> field = p.getField() == null ? null : localPromptField(p, entity, catalog);
+                    Map<String, Object> field = p.getField() == null ? null
+                            : localPromptField(p, entity, catalog, relation -> promptType(relation, model, byName, context));
                     if (field != null) {
                         prompted.add(field);
                     }
                 }
                 e.put("promptFields", prompted);
+            }
+            List<Map<String, Object>> tools = ToolSupport.transitionTools(t.getName(), model);
+            if (!tools.isEmpty()) {
+                // The move is offered to assistants (intent `tools:` with `action:`, #9353): a call of the
+                // tool is a proposal the person confirms in the application, and only the confirmation
+                // reaches this controller. Each input the move asks for is an argument, in the JSON type
+                // its answer is posted in.
+                List<Map<String, Object>> inputs = new ArrayList<>();
+                for (org.eclipse.dirigible.components.intent.model.PromptFieldIntent p : t.getPrompt()) {
+                    FieldIntent field = p.getField() == null ? null : fieldNamed(entity, p.getField());
+                    RelationIntent relation = field == null && p.getField() != null ? toOneRelation(entity, p.getField()) : null;
+                    if (field == null && relation == null) {
+                        continue;
+                    }
+                    Map<String, Object> input = new LinkedHashMap<>();
+                    input.put("prop", IntentNaming.pascalCase(p.getField()));
+                    input.put("type", field == null ? promptType(relation, model, byName, context) : field.getType());
+                    if (relation != null) {
+                        putReviewLabel(input, relation, model, byName, compositionParents, gates, projectName, context);
+                    }
+                    inputs.add(input);
+                }
+                String recordLabel = IntentEntities.viewLabelFieldOf(entity, null);
+                tools.forEach(tool -> {
+                    tool.put("inputs", inputs);
+                    if (!recordLabel.isEmpty()) {
+                        tool.put("recordLabel", recordLabel);
+                    }
+                });
+                e.put("tools", tools);
             }
             if (t.stampsNumber()) {
                 // The move issues the document (#8493): its stampOn: issue number is drawn and written
@@ -2965,6 +3095,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             e.put("perspective", IntentEntities.resolvePerspective(sender.entity(), compositionParents, model));
             e.put("keyProperty", sender.keyProperty());
             e.put("keyAccessor", sender.keyAccessor());
+            // The record's own PK: a fan-out's message reads the record again, in the language the row's
+            // mail is delivered in (#9663) - keyProperty names the process variable, not the property.
+            e.put("recordKeyProperty", IntentEntities.keyFieldName(entity));
             e.putAll(fields);
             out.add(e);
         }
@@ -3417,6 +3550,13 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                                                    .get("start")));
             e.put("endProperty", property(resolve.getBetween()
                                                  .get("end")));
+            // As of the date (#7916): the newest row on or before it, queried with the date as the start
+            // column's own type. Put only when set, so a period lookup's glue stays byte-identical.
+            if ("true".equals(resolve.getBetween()
+                                     .get("asOf"))) {
+                e.put("asOf", fieldNamed(register, resolve.getBetween()
+                                                          .get("start")).getType());
+            }
             e.put("valueProperty", period.label());
             e.put("valueExpression", period.expression());
             // The hops EVERY path of this lookup needs, accumulated once - registered while the longer
@@ -3588,6 +3728,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             for (String key : List.of("name", "className", "guardTerms", "registerEntity", "registerPerspective", "matches", "filters",
                     "startProperty", "endProperty", "valueProperty", "valueExpression", "pathLoads", "copies")) {
                 lookup.put(key, resolve.get(key));
+            }
+            if (resolve.containsKey("asOf")) {
+                lookup.put("asOf", resolve.get("asOf"));
             }
             // The event the lookup is bound to: a create-bound one fills the create, an update-bound one the
             // update.
@@ -3878,7 +4021,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             if (effective.getMap() != null) {
                 for (Map.Entry<String, String> entry : effective.getMap()
                                                                 .entrySet()) {
-                    Map<String, Object> assignment = postingAssignment(entry.getKey(), entry.getValue());
+                    Map<String, Object> assignment = postingAssignment(entry.getKey(), entry.getValue(),
+                            catalogKey(model, context, WrittenTexts.postingPath(effective.getName(), entry.getKey())));
                     // The local the handler evaluates the expression INTO, so the amend comparison and
                     // the assignment further down see one value rather than two evaluations of the same
                     // expression (#7131). Numbered, so no authored name can collide with it.
@@ -3892,6 +4036,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 }
             }
             e.put("headerAssignments", headerAssignments);
+            e.put("followingUnassigned", followingUnassigned(creates, headerAssignments));
             putPostingPeriodLock(e, creates, byName, compositionParents, model, headerAssignments, "targetProp");
             // Item rows: rule(...) refs read the rule row; expressions run through Calc on the source. Each
             // cell and each row guard is a READING (issue #7425) the template layer renders.
@@ -4415,6 +4560,33 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         }
     }
 
+    /**
+     * The following values ({@code follows:}) of the created document that the posting does not assign
+     * (#9709). A rewrite reads the whole document and writes it back, and a following value it carries
+     * back counts as the caller's own, so the handler leaves these out for the repository to keep or
+     * follow again. A derived one ({@code readOnly}) is computed on every write and needs no such care.
+     *
+     * @param entity the created document
+     * @param headerAssignments the assignments the posting makes
+     * @return the PascalCase property names, in declaration order
+     */
+    private static List<String> followingUnassigned(EntityIntent entity, List<Map<String, Object>> headerAssignments) {
+        java.util.Set<Object> assigned = headerAssignments.stream()
+                                                          .map(assignment -> assignment.get("targetProp"))
+                                                          .collect(java.util.stream.Collectors.toSet());
+        return java.util.stream.Stream.concat(entity.getFields()
+                                                    .stream()
+                                                    .filter(field -> isSet(field.getFollows()))
+                                                    .map(FieldIntent::getName),
+                entity.getRelations()
+                      .stream()
+                      .filter(relation -> isSet(relation.getFollows()) && !relation.isReadOnly())
+                      .map(RelationIntent::getName))
+                                      .map(IntentNaming::pascalCase)
+                                      .filter(property -> !assigned.contains(property))
+                                      .toList();
+    }
+
     /** Whether an authored string carries a value. */
     private static boolean isSet(String value) {
         return value != null && !value.isBlank();
@@ -4701,32 +4873,35 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         return reopen;
     }
 
-    private static Map<String, Object> postingAssignment(String targetProperty, String value) {
+    /**
+     * One header assignment of a posting: a copy of a source property, a text, or a literal. A text
+     * (#9697) is a catalog message under {@code textKey}, written in the application's language.
+     */
+    private static Map<String, Object> postingAssignment(String targetProperty, String value, String textKey) {
         Map<String, Object> a = new LinkedHashMap<>();
         a.put("targetProp", IntentNaming.pascalCase(targetProperty));
         String v = value == null ? "" : value.trim();
         if (v.matches("\\w+") && !v.matches("\\d+")) {
             a.put("reading", Readings.read("source", IntentNaming.pascalCase(v)));
-        } else if (v.contains("{")) {
-            List<Map<String, Object>> parts = new ArrayList<>();
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\{(\\w+)\\}")
-                                                               .matcher(v);
-            int last = 0;
-            while (m.find()) {
-                if (m.start() > last) {
-                    parts.add(Readings.string(v.substring(last, m.start())));
-                }
-                parts.add(Readings.read("source", IntentNaming.pascalCase(m.group(1))));
-                last = m.end();
-            }
-            if (last < v.length()) {
-                parts.add(Readings.string(v.substring(last)));
-            }
-            a.put("reading", Readings.concat(parts, false));
+        } else if (WrittenTexts.isText(v)) {
+            a.put("reading", writtenText(textKey, v, token -> Readings.read("source", IntentNaming.pascalCase(token))));
         } else {
             a.put("reading", literalReading(v));
         }
         return a;
+    }
+
+    /**
+     * A text written into a record (#9697): the catalog message under {@code key}, each token's value
+     * read by {@code value} as its named parameter.
+     */
+    private static Map<String, Object> writtenText(String key, String text,
+            java.util.function.Function<String, Map<String, Object>> value) {
+        List<Map<String, Object>> params = new ArrayList<>();
+        for (String token : WrittenTexts.tokens(text)) {
+            params.add(Readings.param(token, value.apply(token)));
+        }
+        return Readings.message(key, text, params);
     }
 
     /**
@@ -5078,7 +5253,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * A {@code when} cell becomes the row guard.
      */
     private static List<Map<String, Object>> computedItemLines(String subject, List<Map<String, String>> rows, Map<String, CellMeta> metas,
-            java.util.Set<String> sourceProps) {
+            java.util.Set<String> sourceProps, java.util.function.BiFunction<Integer, String, String> textKeys) {
         List<Map<String, Object>> out = new ArrayList<>();
         if (rows == null) {
             return out;
@@ -5098,7 +5273,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                     continue;
                 }
                 CellMeta meta = metas.get(IntentNaming.pascalCase(cell.getKey()));
-                assigns.add(assignment(cell.getKey(), computedCellReading(value, meta, sourceProps)));
+                assigns.add(assignment(cell.getKey(),
+                        computedCellReading(value, meta, sourceProps, textKeys.apply(lineNumber, cell.getKey()))));
             }
             rendered.put("guardReading", guard);
             rendered.put("assigns", assigns);
@@ -5115,7 +5291,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * source-property copy, or a quoted literal; a {@code month}/{@code week}/date/boolean field takes
      * {@code now} / a literal.
      */
-    private static Map<String, Object> computedCellReading(String value, CellMeta meta, java.util.Set<String> sourceProps) {
+    private static Map<String, Object> computedCellReading(String value, CellMeta meta, java.util.Set<String> sourceProps, String textKey) {
         String v = value == null ? "" : value.trim();
         if (meta != null && meta.relation()) {
             return Readings.read("source", IntentNaming.pascalCase(v));
@@ -5143,38 +5319,24 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 return copy != null ? copy : literalReading(v, kind);
             }
             case "string":
-                return stringCellReading(v, sourceProps);
+                return stringCellReading(v, sourceProps, textKey);
             default:
                 // unknown: only when a cross-model item child is unresolved (null-context unit tests);
                 // best effort - an arithmetic-looking value is numeric, otherwise a string.
                 return v.matches("[\\w.]*[-+*/()][\\w.+\\-*/() ]*") ? Readings.calc(v, "source", scale, null)
-                        : stringCellReading(v, sourceProps);
+                        : stringCellReading(v, sourceProps, textKey);
         }
     }
 
     /**
-     * A string cell: {@code {field}} placeholders become a concatenation of literals and source values
-     * rendered as text; a bare identifier that IS a source property copies it ({@code source.<Prop>});
-     * anything else is a literal (so a plain caption like {@code "Consulting services"} is NOT read as
-     * a field).
+     * A string cell: a text with {@code {field}} placeholders is a catalog message under
+     * {@code textKey} (#9697), the source values its parameters; a bare identifier that IS a source
+     * property copies it ({@code source.<Prop>}); anything else is a literal (so a plain caption like
+     * {@code "Consulting services"} is NOT read as a field).
      */
-    private static Map<String, Object> stringCellReading(String v, java.util.Set<String> sourceProps) {
-        if (v.contains("{")) {
-            List<Map<String, Object>> parts = new ArrayList<>();
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\{(\\w+)\\}")
-                                                               .matcher(v);
-            int last = 0;
-            while (m.find()) {
-                if (m.start() > last) {
-                    parts.add(Readings.string(v.substring(last, m.start())));
-                }
-                parts.add(Readings.text(Readings.read("source", IntentNaming.pascalCase(m.group(1)))));
-                last = m.end();
-            }
-            if (last < v.length()) {
-                parts.add(Readings.string(v.substring(last)));
-            }
-            return Readings.concat(parts, false);
+    private static Map<String, Object> stringCellReading(String v, java.util.Set<String> sourceProps, String textKey) {
+        if (WrittenTexts.isText(v)) {
+            return writtenText(textKey, v, token -> Readings.read("source", IntentNaming.pascalCase(token)));
         }
         Map<String, Object> copy = bareSourceCopy(v, sourceProps);
         return copy != null ? copy : Readings.string(v);

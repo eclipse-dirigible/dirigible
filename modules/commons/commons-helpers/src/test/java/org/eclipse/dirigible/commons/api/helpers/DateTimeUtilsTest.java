@@ -14,9 +14,13 @@ import java.sql.Date;
 import java.sql.Time;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.Calendar;
 import java.util.Optional;
+import java.util.TimeZone;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class DateTimeUtilsTest {
 
@@ -42,6 +46,66 @@ class DateTimeUtilsTest {
         Timestamp timestamp = DateTimeUtils.parseDateTime("2024-11-21T13:15:10+02:00");
 
         assertThat(timestamp.toInstant()).isEqualTo(Instant.parse("2024-11-21T11:15:10Z"));
+    }
+
+    /** An offset after a space names the moment too, whatever zone the server runs in (#9791). */
+    @ParameterizedTest
+    @ValueSource(strings = {"UTC", "Europe/Sofia", "America/Los_Angeles"})
+    void parseDateTimeWithAnOffsetAfterASpacePreservesTheInstant(String zone) {
+        inTimeZone(zone, () -> {
+            assertInstant("2026-11-02 10:30:00 +0200", "2026-11-02T08:30:00Z");
+            assertInstant("2026/11/02 10:30:00 +0200", "2026-11-02T08:30:00Z");
+            assertInstant("\"2026-11-02 10:30:00 +0200\"", "2026-11-02T08:30:00Z");
+            assertInstant("2026/11/02 10:30:00.123 -0530", "2026-11-02T16:00:00.123Z");
+            assertInstant("2026-11-02 23:30:00 -0800", "2026-11-03T07:30:00Z");
+            assertInstant("2026-11-02 10:30:00 +0000", "2026-11-02T10:30:00Z");
+            assertInstant("02 Nov 2026:10:30:00.000 +0200", "2026-11-02T08:30:00Z");
+        });
+    }
+
+    /**
+     * A value without an offset is the server's local time. The last one has a seven-digit fraction,
+     * whose last four digits are read as if they were an offset: it must not move the value.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"UTC", "Europe/Sofia", "America/Los_Angeles"})
+    void parseDateTimeWithoutAnOffsetStaysLocal(String zone) {
+        inTimeZone(zone, () -> {
+            assertLocal("2026-11-02 10:30:00", "2026-11-02T10:30:00");
+            assertLocal("2026/11/02 10:30:00", "2026-11-02T10:30:00");
+            assertLocal("2026-11-02T10:30:00", "2026-11-02T10:30:00");
+            assertLocal("2026-11-02 10:30:00.5", "2026-11-02T10:30:00.5");
+            assertLocal("2026-11-02 10:30:00.123456", "2026-11-02T10:30:00.123456");
+            assertLocal("02 Nov 2026:10:30:00.000", "2026-11-02T10:30:00");
+            assertLocal("2026/11/02 10:30:00.1230200", "2026-11-02T10:30:00.123");
+        });
+    }
+
+    @Test
+    void anImpossibleOffsetIsRefused() {
+        assertThat(DateTimeUtils.optionallyParseDateTime("2026-11-02 10:30:00 +2300")).isEmpty();
+    }
+
+    private static void assertInstant(String value, String expected) {
+        assertThat(DateTimeUtils.parseDateTime(value)
+                                .toInstant()).as(value)
+                                             .isEqualTo(Instant.parse(expected));
+    }
+
+    private static void assertLocal(String value, String expected) {
+        assertThat(DateTimeUtils.parseDateTime(value)
+                                .toLocalDateTime()).as(value)
+                                                   .isEqualTo(LocalDateTime.parse(expected));
+    }
+
+    private static void inTimeZone(String zone, Runnable assertions) {
+        TimeZone original = TimeZone.getDefault();
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone(zone));
+            assertions.run();
+        } finally {
+            TimeZone.setDefault(original);
+        }
     }
 
     @Test

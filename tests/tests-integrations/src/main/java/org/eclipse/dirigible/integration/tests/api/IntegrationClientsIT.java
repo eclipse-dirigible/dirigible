@@ -163,29 +163,65 @@ class IntegrationClientsIT extends IntegrationTest {
                   .body("integration", equalTo(false));
     }
 
+    /** The registry knows the one tenant of a client, so its requests need not name it (#9511). */
     @Test
-    void aRegisteredClientNamingNoTenantOrAnotherOneIsRefused() {
+    void aRegisteredClientNamingNoTenantWorksInItsOwnAndNamingAnotherOneIsRefused() {
         register(workspace, client("confined-client", READ_ROLE));
         String token = clientToken("confined-client");
 
-        api(token).when()
-                  .get(WHOAMI)
-                  .then()
-                  .statusCode(403)
-                  .contentType(ContentType.JSON)
-                  .body("reason", equalTo("TENANT_REQUIRED"));
         // the platform's own surfaces, which a user reaches before choosing a tenant, included
         api(token).when()
                   .get(CURRENT_TENANT_PATH)
                   .then()
-                  .statusCode(403)
-                  .body("reason", equalTo("TENANT_REQUIRED"));
+                  .statusCode(200)
+                  .body("tenant.id", equalTo(workspace.getId()));
+        api(token).when()
+                  .get(WHOAMI)
+                  .then()
+                  .statusCode(200)
+                  .body("name", equalTo("confined-client"))
+                  .body("reader", equalTo(true))
+                  .body("operator", equalTo(false))
+                  .body("integration", equalTo(false));
+        // the header stays a check: a request that names a tenant means that tenant
         api(token).header(TenantSelectionConstants.TENANT_HEADER, otherWorkspace.getId())
                   .when()
                   .get(WHOAMI)
                   .then()
                   .statusCode(403)
                   .body("reason", equalTo("NOT_A_MEMBER"));
+    }
+
+    /** Leaving the header out reaches nothing the header would not: a suspended tenant refuses both. */
+    @Test
+    void aClientOfASuspendedTenantIsRefusedWithOrWithoutTheHeader() {
+        register(otherWorkspace, client("paused-client", READ_ROLE));
+        String token = clientToken("paused-client");
+        api(token).when()
+                  .get(WHOAMI)
+                  .then()
+                  .statusCode(200);
+
+        changeStatus(otherWorkspace, "SUSPENDED");
+        try {
+            api(token).when()
+                      .get(WHOAMI)
+                      .then()
+                      .statusCode(409)
+                      .body("reason", equalTo("SUSPENDED"));
+            api(token).header(TenantSelectionConstants.TENANT_HEADER, otherWorkspace.getId())
+                      .when()
+                      .get(WHOAMI)
+                      .then()
+                      .statusCode(409)
+                      .body("reason", equalTo("SUSPENDED"));
+        } finally {
+            changeStatus(otherWorkspace, "PROVISIONED");
+        }
+        api(token).when()
+                  .get(WHOAMI)
+                  .then()
+                  .statusCode(200);
     }
 
     @Test
@@ -280,6 +316,15 @@ class IntegrationClientsIT extends IntegrationTest {
                             .put(PROVISIONING_PATH + "tenants/" + tenant.getId() + "/clients")
                             .then()
                             .statusCode(200);
+    }
+
+    private void changeStatus(DirigibleTestTenant tenant, String status) {
+        provisioner().contentType(ContentType.JSON)
+                     .body(Map.of("status", status))
+                     .when()
+                     .put(PROVISIONING_PATH + "tenants/" + tenant.getId() + "/status")
+                     .then()
+                     .statusCode(200);
     }
 
     @SafeVarargs

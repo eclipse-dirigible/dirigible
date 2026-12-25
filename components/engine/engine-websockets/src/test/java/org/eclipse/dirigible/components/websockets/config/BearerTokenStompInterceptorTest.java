@@ -9,6 +9,9 @@
  */
 package org.eclipse.dirigible.components.websockets.config;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import org.eclipse.dirigible.components.websockets.endpoint.WebsocketController;
+import org.eclipse.dirigible.components.base.tenant.Tenant;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -140,6 +143,28 @@ class BearerTokenStompInterceptorTest {
         assertSame(jane, SimpMessageHeaderAccessor.getUser(result.getHeaders()));
         assertEquals(expiresAt, sessionAttributes.get(BearerTokenStompInterceptor.EXPIRES_AT_ATTRIBUTE));
         verify(terminator).endAt("session-1", "jane", expiresAt);
+    }
+
+    @Test
+    void aBearerConnectDropsTheTenantTheHandshakeRecorded() {
+        // the handshake's tenant was resolved for the handshake's identity, not for the token's
+        sessionAttributes.put(WebsocketController.SESSION_TENANT_ATTRIBUTE, mock(Tenant.class));
+        when(authenticatorProvider.getIfAvailable()).thenReturn(authenticator);
+        when(authenticator.authenticate(TOKEN)).thenReturn(new AuthenticatedBearerToken(jane, null));
+
+        interceptor.preSend(frame(StompCommand.CONNECT, "Bearer " + TOKEN, true), channel);
+
+        assertFalse(sessionAttributes.containsKey(WebsocketController.SESSION_TENANT_ATTRIBUTE));
+    }
+
+    @Test
+    void aConnectAuthenticatedByTheHandshakeKeepsItsTenant() {
+        Tenant tenant = mock(Tenant.class);
+        sessionAttributes.put(WebsocketController.SESSION_TENANT_ATTRIBUTE, tenant);
+
+        interceptor.preSend(frame(StompCommand.CONNECT, null, true), channel);
+
+        assertSame(tenant, sessionAttributes.get(WebsocketController.SESSION_TENANT_ATTRIBUTE));
     }
 
     @Test

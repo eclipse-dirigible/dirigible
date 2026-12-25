@@ -17,7 +17,7 @@
  *
  * Provides: errors, saveFailureMessage, loadFailureMessage, unmatchedCauses, serverErrors,
  *           fieldMap, clearError, resetSaveOutcome, dropStaleServerErrors, rememberServerErrors,
- *           validateOnBlur, scrollToSummary, navigateBack, refreshIcons,
+ *           refusedErrors, following, followsSettled, validateOnBlur, scrollToSummary, navigateBack, refreshIcons,
  *           applyApiError, mapCauses, applyLoadError, inlineCreated,
  *           adoptCreatedOption, rememberInlineCreated, savedAlongside
  *           (the relation pickers - pickerRows, searchPicker - are basePage's).
@@ -72,6 +72,170 @@ function baseFormPage() {
         this.errors[field] = '';
         if (this.errors.__summary === refused.message) this.errors.__summary = '';
       }
+      this.dropStaleCheckErrors();
+      this.dropStaleRefusals();
+    },
+
+    // The errors of the fields whose picker shows a text it refused (#9645), as { <Property>: hint }:
+    // validate() adds them to the schema's, the model behind such a field being the value it held before.
+    refusedErrors() {
+      this.refusedFields = Object.fromEntries(this.refusedPickers('form').map(({ field, hint }) => [field, hint]));
+      return { ...this.refusedFields };
+    },
+    refusedFields: {},
+
+    // Such an error goes once the picker took a text, or was emptied.
+    dropStaleRefusals() {
+      if (!this.pickerChanges) return;
+      const refused = new Set(this.refusedPickers('form').map(({ field }) => field));
+      for (const [field, hint] of Object.entries(this.refusedFields)) {
+        if (refused.has(field)) continue;
+        delete this.refusedFields[field];
+        if (this.errors[field] !== hint) continue;
+        this.errors[field] = '';
+        if (!Object.keys(this.errors).some((key) => key !== '__summary' && this.errors[key])) this.errors.__summary = '';
+      }
+    },
+
+    // The lookups that fill a field from another one (follows, Depends-On) and have not answered yet.
+    followsRunning: [],
+
+    // Remembers a lookup until it has settled; the page passes every one it starts through here.
+    following(lookup) {
+      const settled = lookup.finally(() => {
+        this.followsRunning = this.followsRunning.filter((running) => running !== settled);
+      });
+      this.followsRunning.push(settled);
+      return settled;
+    },
+
+    // Waits until no such lookup is running, including the ones an answer started in turn (#9635): a
+    // save right after typing would otherwise send what was filled for the previous text. The tick
+    // lets the watchers of the last change start theirs. Answers whether the page is still shown.
+    async followsSettled() {
+      await this.$nextTick();
+      while (this.followsRunning.length) {
+        await Promise.allSettled(this.followsRunning);
+        await this.$nextTick();
+      }
+      return !this.pageLeft;
+    },
+
+    /**
+     * The save payload with every following value the page has no answer for sent empty (#9708): what
+     * the form still shows was found for an earlier input, and sent it would read as the user's own.
+     * A value read through such a one is unanswered with it; one the user set is theirs.
+     */
+    releaseUnanswered(follows, payload) {
+      this.unanswered = [];
+      const released = { ...payload };
+      for (const { name, derived } of follows) {
+        if (derived || !(name in payload) || !this.isUnanswered(follows, name)) continue;
+        released[name] = null;
+        this.unanswered.push(name);
+      }
+      return released;
+    },
+    /**
+     * Whether the server decides on the following value `name`: a save sends it empty (releaseUnanswered).
+     * That is one whose last lookup failed, or one saved before the page asked for the first time - its
+     * other parts may still load - while an input is no longer the loaded one. On a create page a value
+     * the page did not compute came from the caller (a URL prefill, typed early) and is theirs.
+     * `by` is a single name in a page generated before dates were on the list.
+     */
+    isUnanswered(follows, name, seen = []) {
+      const followed = follows.find((f) => f.name === name);
+      if (!followed || seen.includes(name)) return false;
+      const state = this['follows' + name];
+      if (state ? !state.on : !this.holdsLoaded(name)) return false;
+      const undecided = !state || (!state.decided && !followed.derived);
+      if (undecided && !followed.derived && !this.isEdit && (this.form[name] ?? '') !== '') return false;
+      const inputs = [].concat(followed.by);
+      const changed = this.inputsChanged(inputs);
+      // The server keeps a stored value beside its stored inputs, so that one is sent as it is.
+      const kept = undecided && this.loadedForm && !changed && (this.form[name] ?? '') !== '';
+      return !!(state && state.failed && !kept) || (undecided && changed)
+        || inputs.some((by) => this.isUnanswered(follows, by, [...seen, name]));
+    },
+
+    // Whether the form still holds what the record filled `name` with - on a create page, anything.
+    holdsLoaded(name) {
+      const loaded = this.loadedForm || this.form;
+      return String(loaded[name] ?? '') === String(this.form[name] ?? '');
+    },
+
+    // Whether one of `inputs` is not what the record filled it with - on a create page, is filled at all.
+    inputsChanged(inputs) {
+      const loaded = this.loadedForm || (this.isEdit ? this.form : {});
+      return inputs.some((input) => String(loaded[input] ?? '') !== String(this.form[input] ?? ''));
+    },
+
+    // The form as the record last filled it, before the user can edit it - null on a create page.
+    loadedForm: null,
+
+    /**
+     * What the page knows of the following value `name` before the first answer: the inputs `by` the
+     * record was loaded with, and whether the value is still the loaded one. The form shows while the
+     * rest of the page still loads, so either may have been edited by now.
+     */
+    followState(name, by) {
+      const loaded = this.loadedForm || this.form;
+      return { on: this.holdsLoaded(name), value: null, pass: 0, decided: false, from: by.map((input) => loaded[input]) };
+    },
+
+    /**
+     * After the form took over the stored record again (a save that stays on the page, a re-read): what
+     * the following values hold is the server's by now, not the user's, so whether each one follows is
+     * decided anew, by the first answer for the stored input. One stored empty
+     * follows from the next change of its input: filling it here would leave an unsaved change nobody
+     * made. The first load of a page leaves it to init.
+     */
+    refollow(follows) {
+      // A page saved while the rest of it still loads has no states yet: they start from this record.
+      this.loadedForm = { ...this.form };
+      if (this.isPreview) return;
+      const followed = follows.filter(({ name, derived }) => !derived && this['follows' + name]);
+      const held = (name) => (this.form[name] ?? '') !== '';
+      for (const { name, by } of followed) {
+        const state = this['follows' + name];
+        state.pass++;
+        Object.assign(state,
+          { on: true, value: String(this.form[name] ?? ''), decided: !held(name), failed: false,
+            from: [].concat(by).map((input) => this.form[input]) });
+      }
+      for (const { name } of followed) if (held(name)) this.following(this['applyFollows' + name]());
+    },
+    // The values the running save sent empty for that reason.
+    unanswered: [],
+
+    /**
+     * After a refusal that names `name`: a value that was sent empty is shown empty, so that the
+     * message is about what the user sees, and picking the record it had is a pick. One the user set
+     * while the save was running stays.
+     */
+    showUnanswered(name) {
+      const state = this['follows' + name];
+      if (!this.unanswered.includes(name) || (state ? !state.on : !this.holdsLoaded(name))) return;
+      if (state) state.value = null;
+      this.form[name] = '';
+    },
+
+    // The error of a field a check required goes once the check's condition no longer holds (#9626):
+    // the marker is gone by then, and the message would contradict it.
+    dropStaleCheckErrors() {
+      for (const [field, checks] of Object.entries(this.requiredChecks)) {
+        if (!this.errors[field] || this.requiredByCheck(checks, this.form)) continue;
+        if (!checks.some((check) => check.message && T(check.tkey, check.message) === this.errors[field])) continue;
+        this.errors[field] = '';
+        if (!Object.keys(this.errors).some((key) => key !== '__summary' && this.errors[key])) this.errors.__summary = '';
+      }
+    },
+
+    // The validationSchema() rules of a field a check requires, in the check's own words (#9626): none
+    // while its condition does not hold, and none for a field withheld from this caller.
+    requiredCheckRules(field) {
+      const check = this.canSee(field) ? this.requiredByCheck(this.requiredChecks[field], this.form) : null;
+      return check && check.message ? [{ rule: 'required', message: T(check.tkey, check.message) }] : [];
     },
 
     // Remember the field errors a refusal just set, with the values they are about.
@@ -96,7 +260,7 @@ function baseFormPage() {
       if (!typed) return;
       const field = el.id.slice(2);
       const rules = this.validationSchema()[field];
-      if (!rules) return;
+      if (!rules || !rules.length) return;
       const { errors } = FormValidation.validate({ [field]: this.form[field] }, { [field]: rules });
       this.errors[field] = errors[field] || '';
     },
@@ -122,6 +286,7 @@ function baseFormPage() {
       // map it onto that field and say what the server said.
       const named = App.services.apiErrors.namedProperty(err, Object.keys(this.form || {}));
       if (named) {
+        this.showUnanswered(named);
         const message = App.services.apiErrors.messageWithLabels(err, this.fieldLabels);
         this.errors = { [named]: message, __summary: message };
         this.rememberServerErrors();

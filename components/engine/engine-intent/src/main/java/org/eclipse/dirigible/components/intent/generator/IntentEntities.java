@@ -477,6 +477,18 @@ public final class IntentEntities {
     }
 
     /**
+     * The SQL type of the entity's key, which a to-one relation to it has too: {@code BIGINT} for a
+     * {@code long} key, {@code INTEGER} otherwise.
+     *
+     * @param entity the entity, may be {@code null}
+     * @return the SQL type
+     */
+    public static String keySqlType(EntityIntent entity) {
+        FieldIntent key = primaryKeyOf(entity);
+        return key == null ? "INTEGER" : sqlType(key.getType());
+    }
+
+    /**
      * The entity's {@code function: EntityStatus} relation - the to-one FK its lifecycle is written to
      * - or {@code null} when the entity declares none.
      *

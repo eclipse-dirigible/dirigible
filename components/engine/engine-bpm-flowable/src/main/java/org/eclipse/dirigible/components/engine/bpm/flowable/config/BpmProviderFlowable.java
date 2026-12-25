@@ -128,15 +128,16 @@ public class BpmProviderFlowable implements BpmProvider {
     public static final String COMPLETED_BY_PREFIX = "__completedBy_";
 
     /**
-     * The process variable a completion through {@code BpmService} records its user in, whichever task
-     * it completed: the user the steps that follow act for, on the job executor too (issue #8690).
+     * The process variable holding the latest user who moved the process: who completed a task through
+     * {@code BpmService}, whichever task it was, or whose write resumed it with a message (issue
+     * #9695). It is the user the steps that follow act for, on the job executor too (issue #8690).
      */
     public static final String LAST_COMPLETED_BY = "__lastCompletedBy";
 
     /**
-     * The process variable a completion through {@code BpmService} records its user's language in,
-     * beside {@link #LAST_COMPLETED_BY}: the language the steps that follow resolve their messages and
-     * read multilingual rows in (issue #8776).
+     * The process variable holding the language of {@link #LAST_COMPLETED_BY}, recorded with it: the
+     * language the steps that follow resolve their messages and read multilingual rows in (issue
+     * #8776).
      */
     public static final String LAST_COMPLETED_LANGUAGE = "__lastCompletedLanguage";
 
@@ -169,11 +170,14 @@ public class BpmProviderFlowable implements BpmProvider {
      */
     static final String RECORD_ID_VARIABLE = "__entityId";
 
-    /** How often a process delete that lost the optimistic lock is attempted in all (issue #8108). */
-    static final int DELETE_PROCESS_ATTEMPTS = 10;
+    /**
+     * How often a change of a process instance - its delete (issue #8108), its suspension (issue #9688)
+     * - that lost to a concurrent transaction is attempted in all.
+     */
+    static final int CONCURRENT_TRANSACTION_ATTEMPTS = 10;
 
-    /** The pause before the second delete attempt; every further attempt waits that much longer. */
-    static final long DELETE_PROCESS_RETRY_PAUSE_MILLIS = 50;
+    /** The pause before the second attempt; every further attempt waits that much longer. */
+    static final long CONCURRENT_TRANSACTION_PAUSE_MILLIS = 50;
 
     /** The SQL states of a transaction the database rolled back to break a deadlock. */
     private static final Set<String> DEADLOCK_SQL_STATES = Set.of("40001", "40P01");
@@ -469,7 +473,7 @@ public class BpmProviderFlowable implements BpmProvider {
                     LOGGER.info("Process instance [{}] ended while it was being deleted, reason [{}]", processInstanceId, reason, e);
                     return;
                 }
-                if (attempt == DELETE_PROCESS_ATTEMPTS || !pauseBeforeDeleteRetry(attempt)) {
+                if (attempt == CONCURRENT_TRANSACTION_ATTEMPTS || !pauseBeforeRetry(attempt)) {
                     LOGGER.error("Failed to delete process with processInstanceId [{}] in {} attempts, reason [{}]", processInstanceId,
                             attempt, reason, e);
                     return;
@@ -481,14 +485,14 @@ public class BpmProviderFlowable implements BpmProvider {
     }
 
     /**
-     * Whether a delete failed because a concurrent transaction on the same instance won: Flowable's
-     * lost optimistic lock, or the database rolling the delete back to break a deadlock - SQLSTATE
-     * {@code 40001} (H2, and the standard's serialization failure, which MySQL and SQL Server report a
-     * deadlock as) or PostgreSQL's {@code 40P01}. A lock-wait timeout is not one: repeating it would
-     * only double the wait.
+     * Whether a change of an instance failed because a concurrent transaction on the same instance won:
+     * Flowable's lost optimistic lock, or the database rolling the change back to break a deadlock -
+     * SQLSTATE {@code 40001} (H2, and the standard's serialization failure, which MySQL and SQL Server
+     * report a deadlock as) or PostgreSQL's {@code 40P01}. A lock-wait timeout is not one: repeating it
+     * would only double the wait.
      *
-     * @param failure the failure of the delete
-     * @return true when the delete is worth repeating against the instance's new state
+     * @param failure the failure of the change
+     * @return true when the change is worth repeating against the instance's new state
      */
     static boolean isLostToConcurrentTransaction(Throwable failure) {
         for (Throwable cause = failure; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
@@ -506,9 +510,9 @@ public class BpmProviderFlowable implements BpmProvider {
      * @param attempt the attempt that just failed
      * @return false when the thread was interrupted - no further attempt is made
      */
-    private static boolean pauseBeforeDeleteRetry(int attempt) {
+    static boolean pauseBeforeRetry(int attempt) {
         try {
-            Thread.sleep(DELETE_PROCESS_RETRY_PAUSE_MILLIS * attempt);
+            Thread.sleep(CONCURRENT_TRANSACTION_PAUSE_MILLIS * attempt);
             return true;
         } catch (InterruptedException e) {
             Thread.currentThread()
@@ -520,7 +524,7 @@ public class BpmProviderFlowable implements BpmProvider {
     public TaskService getTaskService() {
         FlowableArtefactsValidator validator = new FlowableArtefactsValidator(processEngine, tenantContext);
 
-        return new TaskServiceImpl(processEngine.getTaskService(), tenantContext, validator);
+        return new TaskServiceImpl(processEngine.getTaskService(), processEngine.getRuntimeService(), tenantContext, validator);
     }
 
     /**
@@ -579,6 +583,13 @@ public class BpmProviderFlowable implements BpmProvider {
      * ended, so a caller can tell it apart from a real fault (a database or Flowable failure, the wrong
      * tenant scope, a mis-generated message name) instead of meeting a NullPointerException.
      *
+     * <p>
+     * The message records who resumed the process ({@link #movedBy()}, issue #9695), so the steps that
+     * follow - an asynchronous one, a timer, a retry - act for that user, in their language, and not
+     * for whoever completed the last task before the wait. It records no {@link #COMPLETED_BY_PREFIX}
+     * completer: a write that wakes a wait or ends a task completes no task, and a separation check
+     * must not count it as one.
+     *
      * @param processInstanceId the process instance id
      * @param messageName the name of the event
      * @param variables the variables to be passed with the event
@@ -601,7 +612,32 @@ public class BpmProviderFlowable implements BpmProvider {
                     + "] is not waiting on a message event with name [" + messageName + "]");
         }
 
-        runtimeService.messageEventReceived(messageName, execution.getId(), variables);
+        Map<String, Object> received = new HashMap<>();
+        if (variables != null) {
+            received.putAll(variables);
+        }
+        received.putAll(movedBy());
+        runtimeService.messageEventReceived(messageName, execution.getId(), received);
+    }
+
+    /**
+     * The user on the thread and their language, as the variables a message that moves the process
+     * records ({@link #LAST_COMPLETED_BY}, {@link #LAST_COMPLETED_LANGUAGE}) - the same pair, from the
+     * same source, a completion records. Empty without a user (a job, the platform): the previous actor
+     * stays.
+     *
+     * @return the variables, empty without a user
+     */
+    public static Map<String, Object> movedBy() {
+        Optional<String> user = UserFacade.findName();
+        if (user.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Object> movedBy = new HashMap<>();
+        movedBy.put(LAST_COMPLETED_BY, user.get());
+        movedBy.put(LAST_COMPLETED_LANGUAGE, UserFacade.findLanguage()
+                                                       .orElse(null));
+        return movedBy;
     }
 
     /**
@@ -655,8 +691,11 @@ public class BpmProviderFlowable implements BpmProvider {
 
     private void keepMessageEvent(String processInstanceId, String messageName) {
         try {
+            // The marker carries who sent the message, so its later delivery records them (issue #9695).
+            Map<String, Object> movedBy = movedBy();
             processEngine.getRuntimeService()
-                         .setVariable(processInstanceId, EarlyMessages.variableName(messageName), Boolean.TRUE);
+                         .setVariable(processInstanceId, EarlyMessages.variableName(messageName),
+                                 movedBy.isEmpty() ? Boolean.TRUE : new HashMap<>(movedBy));
         } catch (FlowableObjectNotFoundException ended) {
             throw new IllegalArgumentException(
                     "Process instance with id [" + processInstanceId + "] ended before message [" + messageName + "] could be kept for it",

@@ -13,6 +13,8 @@ import java.util.Map;
 import org.eclipse.dirigible.components.base.tenant.TenantConfigurationScope;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.engine.bpm.flowable.config.BpmProviderFlowable;
+import org.eclipse.dirigible.components.engine.bpm.flowable.config.ProcessVariables;
+import org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService;
 import org.flowable.common.engine.impl.cfg.TransactionContext;
 import org.flowable.common.engine.impl.cfg.TransactionState;
 import org.flowable.common.engine.impl.context.Context;
@@ -32,14 +34,17 @@ public class BpmFacade implements InitializingBean {
 
     private final BpmProviderFlowable bpmProviderFlowable;
 
+    private final BpmService bpmService;
+
     private final TenantContext tenantContext;
 
     private final ObjectProvider<TenantConfigurationScope> tenantConfigurationScope;
 
     @Autowired
-    BpmFacade(BpmProviderFlowable bpmProviderFlowable, TenantContext tenantContext,
+    BpmFacade(BpmProviderFlowable bpmProviderFlowable, BpmService bpmService, TenantContext tenantContext,
             ObjectProvider<TenantConfigurationScope> tenantConfigurationScope) {
         this.bpmProviderFlowable = bpmProviderFlowable;
+        this.bpmService = bpmService;
         this.tenantContext = tenantContext;
         this.tenantConfigurationScope = tenantConfigurationScope;
     }
@@ -371,16 +376,15 @@ public class BpmFacade implements InitializingBean {
     }
 
     /**
-     * Complete the task with variables.
+     * Complete the task with variables, under the rules and with the records of a completion in the
+     * Inbox (issue #9691): a separated or unclaimed claim-required task is refused, a variable the task
+     * may not write is dropped, and the completer is recorded.
      *
      * @param taskId the task id
      * @param variables serialized as JSON string
      */
     public static void completeTask(String taskId, String variables) {
-        BpmFacade.get()
-                 .getBpmProviderFlowable()
-                 .getTaskService()
-                 .completeTask(taskId, variables);
+        BpmFacade.get().bpmService.completeTask(taskId, ProcessVariables.fromJson(variables));
     }
 
     /**

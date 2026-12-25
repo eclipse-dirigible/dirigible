@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.data.processes.tenant.export;
 
 import java.io.IOException;
+import java.sql.SQLException;
 
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.BPMTask;
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.TaskExecution;
@@ -18,7 +19,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * The step of {@code export-tenant} that packs the archive from the tables the schema export wrote
- * and the tenant's documents, and stores it.
+ * and the tenant's documents, and stores it. The schema's counters are read here, after the rows:
+ * while the tenant is in use a counter read later is never behind a row that was written.
  */
 @Component("PackageArchiveTask_ExportTenantProcess") // used in the bpmn process
 @Conditional(TenantExportEnabledCondition.class)
@@ -32,10 +34,12 @@ class PackageTenantExportTask extends BPMTask {
 
     private final TenantExportRepository exports;
     private final TenantExportArchives archives;
+    private final TenantExportCounters counters;
 
-    PackageTenantExportTask(TenantExportRepository exports, TenantExportArchives archives) {
+    PackageTenantExportTask(TenantExportRepository exports, TenantExportArchives archives, TenantExportCounters counters) {
         this.exports = exports;
         this.archives = archives;
+        this.counters = counters;
     }
 
     @Override
@@ -43,11 +47,15 @@ class PackageTenantExportTask extends BPMTask {
         long exportId = execution.getMandatoryVariable(TenantExportProcess.EXPORT_ID, Long.class);
         TenantExport export = exports.findById(exportId)
                                      .orElseThrow(() -> new IllegalStateException("There is no export [" + exportId + "]"));
+        String dataSource = execution.getMandatoryVariable(PrepareTenantExportTask.DATA_SOURCE, String.class);
+        String schema = execution.getMandatoryVariable(PrepareTenantExportTask.SCHEMA, String.class);
         try {
-            TenantExportArchives.Stored stored = archives.pack(exportId, export.getTenantId(), export.getRequestedAt());
+            TenantExportArchives.Details details = new TenantExportArchives.Details(export.getProfile(), counters.read(dataSource, schema)
+                                                                                                                 .orElse(null));
+            TenantExportArchives.Stored stored = archives.pack(exportId, export.getTenantId(), export.getRequestedAt(), details);
             execution.setVariable(ARCHIVE_PATH, stored.path());
             execution.setVariable(ARCHIVE_SIZE, stored.sizeBytes());
-        } catch (IOException ex) {
+        } catch (IOException | SQLException ex) {
             throw new IllegalStateException("Could not pack the archive of export [" + exportId + "]", ex);
         }
     }

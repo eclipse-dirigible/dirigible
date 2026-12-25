@@ -36,6 +36,17 @@ import org.springframework.stereotype.Component;
  * import starts, so a retry of a failed import is not mistaken for a tenant that holds data.
  *
  * <p>
+ * A recorded decision therefore does not say that the import finished. What says it is the checksum
+ * of the imported content, recorded AFTER every file of the csvim was imported for the tenant
+ * (#9570): the first synchronization of every process, and any later one that carries a change,
+ * runs all artefacts through their phases again, and a csvim whose content the tenant already has
+ * in full is then left alone, so a row the tenant deleted stays deleted. A decision without a
+ * checksum - a failed or interrupted import, or a decision of a version that recorded none - is
+ * imported once more. A csvim without the guard records its checksum too, on a row that reads
+ * IMPORTED (#9631): a new container would otherwise check each row of every seed and chosen pack
+ * again, for every tenant.
+ *
+ * <p>
  * A child demo whose own tables are empty but whose parent csvim was skipped lists the parent
  * tables in {@code alsoEmpty} (#9480): a listed table that holds rows skips the child too. The one
  * exception is a listed table another guarded csvim imports into and was itself admitted to for the
@@ -83,12 +94,10 @@ public class CsvimImportGuard {
      * @throws Exception when the target tables cannot be looked into
      */
     public boolean admits(Csvim csvim) throws Exception {
-        if (!EMPTY_TABLES.equals(csvim.getImportInto())) {
+        if (!guards(csvim)) {
             return true;
         }
-        String tenantId = tenantContext.isInitialized() ? tenantContext.getCurrentTenant()
-                                                                       .getId()
-                : NO_TENANT;
+        String tenantId = currentTenantId();
         CsvimImportDecision decision = decisions.findByTenantIdAndCsvimKey(tenantId, csvim.getKey())
                                                 .map(CsvimImportGuardRecord::getDecision)
                                                 .orElse(null);
@@ -101,6 +110,52 @@ public class CsvimImportGuard {
             }
         }
         return decision == CsvimImportDecision.IMPORTED;
+    }
+
+    /**
+     * Whether the csvim is limited to tenants whose target tables are empty.
+     *
+     * @param csvim the csvim
+     * @return true when the csvim is guarded
+     */
+    public boolean guards(Csvim csvim) {
+        return EMPTY_TABLES.equals(csvim.getImportInto());
+    }
+
+    /**
+     * Whether an import of exactly this content has completed for the current tenant.
+     *
+     * @param csvim the csvim
+     * @param checksum the content's {@link CsvimChecksum}
+     * @return true when there is nothing left to import
+     */
+    public boolean hasImported(Csvim csvim, String checksum) {
+        return decisions.findByTenantIdAndCsvimKey(currentTenantId(), csvim.getKey())
+                        .map(CsvimImportGuardRecord::getImportedChecksum)
+                        .filter(checksum::equals)
+                        .isPresent();
+    }
+
+    /**
+     * Records that every file of the csvim was imported for the current tenant. A csvim without the
+     * guard gets its row here, as IMPORTED: the tenant has its rows (#9631).
+     *
+     * @param csvim the csvim
+     * @param checksum the {@link CsvimChecksum} taken before the import read the files
+     */
+    public void recordImported(Csvim csvim, String checksum) {
+        String tenantId = currentTenantId();
+        CsvimImportGuardRecord row = decisions.findByTenantIdAndCsvimKey(tenantId, csvim.getKey())
+                                              .orElseGet(() -> new CsvimImportGuardRecord(tenantId, csvim.getKey(),
+                                                      CsvimImportDecision.IMPORTED, Instant.now()));
+        row.setImportedChecksum(checksum);
+        decisions.save(row);
+    }
+
+    private String currentTenantId() {
+        return tenantContext.isInitialized() ? tenantContext.getCurrentTenant()
+                                                            .getId()
+                : NO_TENANT;
     }
 
     private CsvimImportDecision decide(Csvim csvim, String tenantId) throws Exception {

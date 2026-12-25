@@ -54,6 +54,9 @@ class TenantProvisioningEndpoint extends BaseEndpoint {
     /** The suspension service. */
     private final TenantSuspensionService suspensionService;
 
+    /** The inventory service. */
+    private final TenantInventoryService inventoryService;
+
     /**
      * Instantiates a new tenant provisioning endpoint.
      *
@@ -61,13 +64,16 @@ class TenantProvisioningEndpoint extends BaseEndpoint {
      * @param activationService the activation service
      * @param deprovisioningService the deprovisioning service
      * @param suspensionService the suspension service
+     * @param inventoryService the inventory service
      */
     TenantProvisioningEndpoint(TenantRegistrationService registrationService, TenantActivationService activationService,
-            TenantDeprovisioningService deprovisioningService, TenantSuspensionService suspensionService) {
+            TenantDeprovisioningService deprovisioningService, TenantSuspensionService suspensionService,
+            TenantInventoryService inventoryService) {
         this.registrationService = registrationService;
         this.activationService = activationService;
         this.deprovisioningService = deprovisioningService;
         this.suspensionService = suspensionService;
+        this.inventoryService = inventoryService;
     }
 
     /**
@@ -135,6 +141,25 @@ class TenantProvisioningEndpoint extends BaseEndpoint {
     @GetMapping("/{tenantId}")
     ResponseEntity<TenantProvisioningState> getTenant(@PathVariable("tenantId") String tenantId) {
         return ResponseEntity.ok(registrationService.read(tenantId));
+    }
+
+    /**
+     * Counts what runs for the tenant at this moment: its process instances, the user tasks that wait
+     * for a person, the timers and the messages its instances wait on - in all and by process.
+     *
+     * <p>
+     * For the caller that is about to deprovision the tenant or to have it copied elsewhere, and has to
+     * tell a person what ends with it. Counts and names only: no instance, no variable, no assignee. It
+     * reads; it changes and locks nothing. A suspended tenant's inventory is what it was when it was
+     * suspended.
+     *
+     * @param tenantId the tenant id
+     * @return 200 with the inventory; 404 for an unknown tenant, 409 for one that is not activated or
+     *         is being deprovisioned
+     */
+    @GetMapping("/{tenantId}/inventory")
+    ResponseEntity<TenantInventory> getInventory(@PathVariable("tenantId") String tenantId) {
+        return ResponseEntity.ok(inventoryService.inventory(tenantId));
     }
 
     /**

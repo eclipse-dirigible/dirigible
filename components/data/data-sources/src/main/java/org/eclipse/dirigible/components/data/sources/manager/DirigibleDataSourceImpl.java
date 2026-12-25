@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.data.sources.manager;
 
 import com.zaxxer.hikari.HikariDataSource;
+import com.zaxxer.hikari.pool.ConnectionActivity;
 import com.zaxxer.hikari.pool.LeakedConnectionsDoctor;
 import org.eclipse.dirigible.components.database.ConnectionEnhancer;
 import org.eclipse.dirigible.components.database.DatabaseSystem;
@@ -77,9 +78,9 @@ class DirigibleDataSourceImpl implements DirigibleDataSource {
         Connection connection = originalDataSource.getConnection();
 
         enhanceConnection(connection);
-        LeakedConnectionsDoctor.registerConnection(connection);
+        ConnectionActivity activity = LeakedConnectionsDoctor.registerConnection(connection);
 
-        return new DirigibleConnectionImpl(name, connection, databaseSystem);
+        return new DirigibleConnectionImpl(name, connection, databaseSystem, activity);
     }
 
     private void enhanceConnection(Connection connection) throws SQLException {
@@ -101,9 +102,9 @@ class DirigibleDataSourceImpl implements DirigibleDataSource {
         Connection connection = originalDataSource.getConnection(username, password);
 
         enhanceConnection(connection);
-        LeakedConnectionsDoctor.registerConnection(connection);
+        ConnectionActivity activity = LeakedConnectionsDoctor.registerConnection(connection);
 
-        return new DirigibleConnectionImpl(name, connection, databaseSystem);
+        return new DirigibleConnectionImpl(name, connection, databaseSystem, activity);
     }
 
     @Override

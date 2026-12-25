@@ -52,7 +52,10 @@ public final class Tasks {
 
     /**
      * Marks the task complete with the supplied JSON document promoted onto process scope. Passing
-     * {@code null} for {@code variablesJson} leaves the existing scope untouched.
+     * {@code null} for {@code variablesJson} leaves the existing scope untouched. The completion
+     * follows the rules of one made in the Inbox: a task kept apart from one the current user
+     * completed, or one that completes only claimed and is not, is refused with a 409; a variable the
+     * task may not write is dropped; and the current user is recorded as its completer.
      */
     public static void complete(String taskId, String variablesJson) {
         BpmFacade.completeTask(taskId, variablesJson);

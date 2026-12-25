@@ -14,7 +14,6 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 
@@ -24,6 +23,7 @@ import org.eclipse.dirigible.components.api.security.UserFacade;
 import org.eclipse.dirigible.components.base.context.OriginatingUser;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.data.store.java.repository.DomainEvent;
+import org.eclipse.dirigible.components.jobs.handler.JobThread;
 import org.hibernate.Session;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,6 +58,15 @@ import jakarta.annotation.PreDestroy;
  * relay's, as above.
  *
  * <p>
+ * The events of a scheduled job never wait for that (#9525): a job writes a whole month's documents
+ * and its events are tens of thousands, so it is done once its rows are saved, whatever the
+ * deployment chose for the other writes. Its entries are due the moment they commit and the
+ * {@code BacklogSender} sends them from the table in pages - the same way it sends what a hand-off
+ * after a write left behind. Pages are claimed, so several instances on one database share the work
+ * without sending an entry twice, and cleared {@value #CLEAR_BATCH_SIZE} entries at a time: an
+ * instance that dies sends at most that many again after its restart.
+ *
+ * <p>
  * Each entry also records the user whose action raised it, and both deliveries - the in-process one
  * and the relay's - publish it with that user as the message's originating user, so whatever a
  * listener writes in reaction is attributed to that user (#8228) - and with that user's language,
@@ -68,11 +77,29 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
 
     private static final Logger LOGGER = LoggerFactory.getLogger(EventOutbox.class);
 
-    /** Entries handled per relay tick and per tenant. Bounds one tick, never the total. */
-    private static final int RELAY_BATCH_SIZE = 100;
+    /**
+     * Entries of one tenant claimed and sent before the next tenant has its turn. Also what is read
+     * into memory at once.
+     */
+    static final int PAGE_SIZE = 500;
 
-    /** Attempts after which an undelivered entry is reported as an error rather than a warning. */
-    private static final int ATTEMPTS_BEFORE_ESCALATION = 10;
+    /**
+     * How long a claimed page is this instance's. What it has not sent by then is due again, for any
+     * instance; so is the whole page when the instance dies.
+     */
+    private static final Duration CLAIM = Duration.ofSeconds(60);
+
+    /**
+     * Sent entries cleared from the table in one transaction, and so the most that an instance which
+     * dies in between sends again.
+     */
+    static final int CLEAR_BATCH_SIZE = 100;
+
+    /**
+     * Attempts after which an undelivered entry is reported as an error rather than a warning, and no
+     * longer holds up the entries after it.
+     */
+    static final int ATTEMPTS_BEFORE_ESCALATION = 10;
 
     /**
      * A hand-off to the broker that takes this long is reported: whoever waited for it, waited that
@@ -97,11 +124,15 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
     /** What sends off the writing thread, or {@code null} where the writing thread sends itself. */
     private final BackgroundDispatcher backgroundDispatcher;
 
+    /** What sends the entries waiting in the table, in either mode. */
+    private final BacklogSender backlogSender;
+
     EventOutbox(EventOutboxStore store, ObjectProvider<OutboxRecordingParticipant> participantProvider, TenantContext tenantContext) {
         this.store = store;
         this.participantProvider = participantProvider;
         boolean background = backgroundDispatch();
         this.backgroundDispatcher = background ? new BackgroundDispatcher(tenantContext, this::deliver) : null;
+        this.backlogSender = new BacklogSender(tenantContext, this::sendPage);
         LOGGER.info("Event outbox dispatch is [{}] ({})", background ? DISPATCH_BACKGROUND : DISPATCH_CALLER,
                 DirigibleConfig.EVENT_OUTBOX_DISPATCH.getKey());
     }
@@ -128,14 +159,15 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
     }
 
     /**
-     * Stops the background dispatch, where there is one. What it had not sent yet is in the outbox
-     * table, and the relay publishes it.
+     * Stops sending. What was not sent yet is in the outbox table, and the next start, or another
+     * instance, publishes it.
      */
     @PreDestroy
     void stop() {
         if (backgroundDispatcher != null) {
             backgroundDispatcher.stop();
         }
+        backlogSender.stop();
     }
 
     private List<OutboxRecordingParticipant> participants() {
@@ -148,37 +180,17 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
         return resolved;
     }
 
-    /**
-     * Records the given events on the session's connection, inside the caller's open transaction.
-     * Failing here fails that transaction — which is the point: an entity write whose event cannot be
-     * recorded must not happen.
-     *
-     * @param session the Hibernate session whose transaction is writing the entity row
-     * @param events the events to record; {@code null} or empty records nothing
-     * @return the batch to {@link Batch#dispatch()} once the transaction has committed
-     */
-    public Batch record(Session session, List<DomainEvent> events) {
-        if (events == null || events.isEmpty()) {
-            return Batch.EMPTY;
-        }
-        String user = originatingUser();
-        String language = originatingLanguage();
-        List<PendingEvent> pending = new ArrayList<>(events.size());
-        for (DomainEvent event : events) {
-            pending.add(new PendingEvent(UUID.randomUUID()
-                                             .toString(),
-                    event.topic(), event.payload(), 0, user, language));
-        }
+    private Batch recordCollected(Session session, List<PendingEvent> pending) {
         // The relay leaves the entry alone until the grace period is out: the dispatch that follows this
         // transaction's commit is the fast path and owns the first attempt.
-        Instant relayTakesOverAt = nextAttemptAt();
+        // A job's entries have no such dispatch and are due at once.
+        boolean fromJob = JobThread.isRunningJob();
+        Instant relayTakesOverAt = fromJob ? Instant.now() : nextAttemptAt();
         session.doWork(connection -> {
-            for (PendingEvent event : pending) {
-                store.insert(connection, event, relayTakesOverAt);
-            }
+            store.insert(connection, pending, relayTakesOverAt);
             recordWithParticipants(connection, pending);
         });
-        return new Batch(this, pending, relayTakesOverAt);
+        return new Batch(fromJob ? backlogSender::wake : () -> handOff(pending, relayTakesOverAt));
     }
 
     /**
@@ -200,16 +212,17 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
 
     /**
      * The durable publish for an announcement DECOUPLED from the write it is about — deferred past a
-     * synchronous chain's commit, or ordered after several transactions — where {@link #record} has no
-     * transaction to join. The entry is recorded in its own short transaction and handed to the broker
-     * immediately; whatever the broker refuses stays for the relay, exactly as a write-attached event
-     * would. The {@link OutboxRecordingParticipant}s record in that same transaction, as they do for
-     * {@link #record}: a workflow step's {@code -transitioned} announcement takes this path, and its
-     * webhook deliveries must not be missing (#8689). "Immediately" is on the calling thread or on the
-     * outbox's own, as for a write ({@link DirigibleConfig#EVENT_OUTBOX_DISPATCH}). If even the
-     * recording fails (the outbox table unreachable), the message is handed to the broker directly —
-     * the caller's work has already committed and an at-most-once attempt beats failing a caller whose
-     * announcement machinery is down.
+     * synchronous chain's commit, or ordered after several transactions — where {@link Collector} has
+     * no transaction to join. The entry is recorded in its own short transaction and handed to the
+     * broker immediately; whatever the broker refuses stays for the relay, exactly as a write-attached
+     * event would. The {@link OutboxRecordingParticipant}s record in that same transaction, as they do
+     * for {@link Collector}: a workflow step's {@code -transitioned} announcement takes this path, and
+     * its webhook deliveries must not be missing (#8689). "Immediately" is on the calling thread or on
+     * the outbox's own, as for a write ({@link DirigibleConfig#EVENT_OUTBOX_DISPATCH}), and a job's
+     * announcement follows the events of the job's writes. If even the recording fails (the outbox
+     * table unreachable), the message is handed to the broker directly — the caller's work has already
+     * committed and an at-most-once attempt beats failing a caller whose announcement machinery is
+     * down.
      *
      * @param topic the topic to publish on
      * @param payload the message body
@@ -219,7 +232,8 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
         PendingEvent event = new PendingEvent(UUID.randomUUID()
                                                   .toString(),
                 topic, payload, 0, originatingUser(), originatingLanguage());
-        Instant relayTakesOverAt = nextAttemptAt();
+        boolean fromJob = JobThread.isRunningJob();
+        Instant relayTakesOverAt = fromJob ? Instant.now() : nextAttemptAt();
         try {
             prepare();
             store.insert(event, relayTakesOverAt, connection -> recordWithParticipants(connection, List.of(event)));
@@ -228,7 +242,11 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
             MessagingFacade.sendToTopic(topic, payload);
             return;
         }
-        handOff(List.of(event), relayTakesOverAt);
+        if (fromJob) {
+            backlogSender.wake();
+        } else {
+            handOff(List.of(event), relayTakesOverAt);
+        }
     }
 
     /**
@@ -245,10 +263,19 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
             backgroundDispatcher.handOff(events, relayTakesOverAt);
             return;
         }
+        int sent = 0;
         for (PendingEvent event : events) {
+            if (sent > 0 && hasPassed(relayTakesOverAt)) {
+                // From here on these are due for the relay: sending them here too would double them.
+                LOGGER.warn("Handed [{}] of [{}] events to the broker before the grace period ran out; the relay sends the others.", sent,
+                        events.size());
+                backlogSender.wake();
+                return;
+            }
             if (!deliver(event)) {
                 return;
             }
+            sent++;
         }
     }
 
@@ -269,36 +296,68 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
     }
 
     /**
-     * Drains the current tenant's outbox of everything due for another attempt. Called by the relay job
-     * inside a tenant execution scope.
+     * Has everything in the current tenant's outbox that is due sent, on the outbox's own thread.
+     * Called by the relay job inside a tenant execution scope.
      */
     void relay() {
-        List<PendingEvent> due;
+        backlogSender.wake();
+    }
+
+    /**
+     * Sends the oldest entries of the current tenant that are due, in the order they were recorded.
+     *
+     * @return true when there may be more to send now
+     */
+    boolean sendPage() {
+        Instant claimedUntil = Instant.now()
+                                      .plus(CLAIM);
+        List<PendingEvent> page;
         try {
             if (!store.tableExists()) {
-                return;
+                return false;
             }
-            due = store.findDue(Instant.now(), RELAY_BATCH_SIZE);
+            page = store.claimDue(Instant.now(), claimedUntil, PAGE_SIZE);
         } catch (SQLException ex) {
             LOGGER.error("Failed to read the event outbox; will retry on the next tick.", ex);
-            return;
+            return false;
         }
-        Instant nextAttemptAt = nextAttemptAt();
-        for (PendingEvent event : due) {
-            try {
-                if (!store.claim(event, nextAttemptAt)) {
-                    // Another relay took it; leave it to that one.
-                    continue;
-                }
-            } catch (SQLException ex) {
-                LOGGER.error("Failed to claim outbox entry [{}]; will retry on the next tick.", event.id(), ex);
-                return;
+        int sent = 0;
+        int cleared = 0;
+        PendingEvent refused = null;
+        for (PendingEvent event : page) {
+            if (sent > 0 && (backlogSender.isStopped() || hasPassed(claimedUntil))) {
+                break;
             }
-            if (!deliver(event)) {
-                // The broker is very likely still unavailable — stop the batch instead of failing
-                // every remaining entry, and pick it up again on the next tick.
-                return;
+            if (!send(event)) {
+                refused = event;
+                break;
             }
+            sent++;
+            if (sent - cleared == CLEAR_BATCH_SIZE) {
+                clear(page.subList(cleared, sent));
+                cleared = sent;
+            }
+        }
+        clear(page.subList(cleared, sent));
+        release(refused, page.subList(refused == null ? sent : sent + 1, page.size()));
+        // After a refusal the broker is very likely still unavailable: the next tick tries again.
+        return refused == null && (sent < page.size() || page.size() == PAGE_SIZE);
+    }
+
+    /**
+     * Gives back what a page did not send, so that the next tick starts where this one ended. That
+     * includes the entry the broker refused, or the ones after it would overtake it - until it was
+     * refused so often that the reason is more likely the entry than the broker: then it waits for its
+     * claim to run out and the others go on.
+     */
+    private void release(PendingEvent refused, List<PendingEvent> untried) {
+        try {
+            if (refused != null && refused.attempts() < ATTEMPTS_BEFORE_ESCALATION) {
+                store.retryNow(refused, Instant.now());
+            }
+            store.release(untried, Instant.now());
+        } catch (SQLException ex) {
+            LOGGER.warn("Failed to give back [{}] outbox entries; they are sent once their claim runs out.", untried.size(), ex);
         }
     }
 
@@ -309,9 +368,23 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
      * @return true if the broker accepted it
      */
     private boolean deliver(PendingEvent event) {
+        if (!send(event)) {
+            return false;
+        }
+        clear(List.of(event));
+        return true;
+    }
+
+    /**
+     * Publishes one entry. A refusal is logged and recorded with the entry, which stays in the outbox.
+     *
+     * @param event the entry to publish
+     * @return true if the broker accepted it
+     */
+    private boolean send(PendingEvent event) {
         try {
-            // Bound from the entry, not from the delivering thread: the relay runs on a job thread with
-            // no user and no language, and the producer stamps whatever is bound here onto the message.
+            // Bound from the entry, not from the delivering thread: the outbox's threads have no user and
+            // no language, and the producer stamps whatever is bound here onto the message.
             long started = System.nanoTime();
             try (OriginatingUser.Binding binding = OriginatingUser.bind(event.user(), event.language())) {
                 MessagingFacade.sendToTopic(event.topic(), event.payload());
@@ -322,6 +395,7 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
                 // this long for no reason its caller can see.
                 LOGGER.warn("The broker took [{}] ms to accept outbox entry [{}] on topic [{}].", tookMillis, event.id(), event.topic());
             }
+            return true;
         } catch (RuntimeException ex) {
             String message = "Failed to publish outbox entry [{}] on topic [{}] ([{}] failed attempts so far); "
                     + "it stays in the outbox and the relay keeps trying.";
@@ -333,14 +407,19 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
             recordError(event, ex);
             return false;
         }
-        try {
-            store.delete(event.id());
-        } catch (SQLException ex) {
-            // Published but not cleared: the relay will publish it once more. At-least-once is the
-            // contract, so this is a duplicate, not a loss.
-            LOGGER.warn("Published outbox entry [{}] but failed to clear it; it may be delivered again.", event.id(), ex);
+    }
+
+    private void clear(List<PendingEvent> sent) {
+        if (sent.isEmpty()) {
+            return;
         }
-        return true;
+        try {
+            store.delete(sent);
+        } catch (SQLException ex) {
+            // Published but not cleared: the relay will publish them once more. At-least-once is the
+            // contract, so this is a duplicate, not a loss.
+            LOGGER.warn("Published [{}] outbox entries but failed to clear them; they may be delivered again.", sent.size(), ex);
+        }
     }
 
     /**
@@ -371,11 +450,16 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
     }
 
     /**
-     * @return when an entry attempted (or written) now becomes the relay's to take over
+     * @return when an entry written now becomes the relay's to take over
      */
     private static Instant nextAttemptAt() {
         return Instant.now()
                       .plus(Duration.ofSeconds(DirigibleConfig.EVENT_OUTBOX_RELAY_GRACE_SECONDS.getIntValue()));
+    }
+
+    private static boolean hasPassed(Instant moment) {
+        return !Instant.now()
+                       .isBefore(moment);
     }
 
     private void recordError(PendingEvent event, RuntimeException failure) {
@@ -387,36 +471,99 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
     }
 
     /**
+     * The events the writes of one open transaction raise. They are recorded together, as the
+     * transaction's last act: the rows and their events still commit in one transaction or not at all,
+     * a unit of work that writes thousands of rows sends their events in batches instead of a statement
+     * each (dirigible #9525), and the relay's grace period starts when the transaction ends, not when a
+     * long one began - an entry was due, and sent twice, the moment a unit longer than the grace period
+     * committed.
+     */
+    public static final class Collector {
+
+        private final EventOutbox outbox;
+
+        private final List<PendingEvent> pending = new ArrayList<>();
+
+        /**
+         * Creates an empty collector.
+         *
+         * @param outbox the outbox to record in
+         */
+        public Collector(EventOutbox outbox) {
+            this.outbox = outbox;
+        }
+
+        /**
+         * Adds the events of one write, attributed to the user and the language of this moment: a unit may
+         * run writes on behalf of different ones.
+         *
+         * @param events the events; {@code null} or empty adds nothing
+         */
+        public void add(List<DomainEvent> events) {
+            if (events == null || events.isEmpty()) {
+                return;
+            }
+            String user = originatingUser();
+            String language = originatingLanguage();
+            for (DomainEvent event : events) {
+                pending.add(new PendingEvent(UUID.randomUUID()
+                                                 .toString(),
+                        event.topic(), event.payload(), 0, user, language));
+            }
+        }
+
+        /**
+         * @return how many events were added
+         */
+        public int size() {
+            return pending.size();
+        }
+
+        /**
+         * Drops the events added after the first {@code size}: the writes they are about were taken back.
+         *
+         * @param size how many events to keep
+         */
+        public void truncate(int size) {
+            pending.subList(size, pending.size())
+                   .clear();
+        }
+
+        /**
+         * Records the collected events on the session's connection, inside its open transaction. Failing
+         * here fails that transaction: a write whose event cannot be recorded must not happen.
+         *
+         * @param session the Hibernate session whose transaction wrote the rows
+         * @return the batch to {@link Batch#dispatch()} once the transaction has committed
+         */
+        public Batch record(Session session) {
+            return pending.isEmpty() ? Batch.EMPTY : outbox.recordCollected(session, List.copyOf(pending));
+        }
+    }
+
+    /**
      * The events one committed transaction recorded, ready to be handed to the broker.
      */
     public static final class Batch {
 
-        private static final Batch EMPTY = new Batch(null, Collections.emptyList(), null);
+        private static final Batch EMPTY = new Batch(() -> {
+        });
 
-        private final EventOutbox outbox;
+        private final Runnable handOff;
 
-        private final List<PendingEvent> events;
-
-        /** When the relay starts sending these entries itself. */
-        private final Instant relayTakesOverAt;
-
-        private Batch(EventOutbox outbox, List<PendingEvent> events, Instant relayTakesOverAt) {
-            this.outbox = outbox;
-            this.events = events;
-            this.relayTakesOverAt = relayTakesOverAt;
+        private Batch(Runnable handOff) {
+            this.handOff = handOff;
         }
 
         /**
          * Publishes the recorded events, in the order they were recorded - on this thread, or through the
-         * background dispatch ({@link DirigibleConfig#EVENT_OUTBOX_DISPATCH}). Never raises: everything
-         * that is not delivered stays in the outbox for the relay, because the write this batch belongs to
-         * has already succeeded and must not be reported as failed.
+         * background dispatch ({@link DirigibleConfig#EVENT_OUTBOX_DISPATCH}), and for a scheduled job
+         * always in the background, from the table. Never raises: everything that is not delivered stays in
+         * the outbox for the relay, because the write this batch belongs to has already succeeded and must
+         * not be reported as failed.
          */
         public void dispatch() {
-            if (events.isEmpty()) {
-                return;
-            }
-            outbox.handOff(events, relayTakesOverAt);
+            handOff.run();
         }
     }
 

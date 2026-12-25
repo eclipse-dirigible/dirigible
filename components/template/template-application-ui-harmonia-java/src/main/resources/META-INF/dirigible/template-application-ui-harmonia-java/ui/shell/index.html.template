@@ -96,6 +96,15 @@
                             x-text="$store.processTasks.tasks.length"></span>
                     </button>
                   </li>
+                  <!-- The changes assistants proposed on this person's behalf (#9353): offered while one waits. -->
+                  <li x-h-sidebar-menu-item x-show="$store.proposals && ($store.proposals.count > 0 || currentPath.indexOf('/proposals') === 0)" x-cloak>
+                    <button id="shell-nav-proposals" x-h-sidebar-menu-nav :data-active="currentPath.indexOf('/proposals') === 0" @click="navigate('/proposals')">
+                      <svg role="presentation" x-h-lucide data-lucide="bot"></svg><span x-text="T('application-core:shell.nav.proposals', 'Proposals')"></span>
+                      <span x-h-sidebar-menu-badge x-show="$store.proposals && $store.proposals.count" role="img"
+                            :aria-label="T('application-core:shell.nav.waitingProposals', 'Proposals waiting: {{count}}', { count: $store.proposals ? $store.proposals.count : 0 })"
+                            x-text="$store.proposals ? $store.proposals.count : ''"></span>
+                    </button>
+                  </li>
                   <li x-h-sidebar-menu-item x-show="$store.issues.available">
                     <button id="shell-nav-issues" x-h-sidebar-menu-nav :data-active="isActive('/issues')" @click="navigate('/issues')">
                       <svg role="presentation" x-h-lucide data-lucide="message-square-warning"></svg><span x-text="T('application-core:shell.nav.issues', 'Issues')"></span>
@@ -370,7 +379,6 @@
         <div x-h-dialog-header>
           <h2 x-h-dialog-title x-text="($store.customActions.confirmAction && $store.customActions.confirmAction.label) || T('application-core:shell.customActions.confirmTitle', 'Run action')"></h2>
           <p x-h-dialog-description x-show="$store.customActions.dialogDescription" x-text="$store.customActions.dialogDescription"></p>
-          <button x-h-dialog-close @click="$store.customActions.cancelConfirm()" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
         </div>
         <div x-h-dialog-content>
           <p x-h-text.muted x-text="($store.customActions.confirmAction && $store.customActions.confirmAction.confirm) ? $store.customActions.confirmText : $store.customActions.confirmBody"></p>
@@ -396,7 +404,6 @@
           <div x-h-dialog-header>
             <h2 x-h-dialog-title x-text="(s.promptAction && s.promptAction.label) || T('application-core:shell.customActions.promptTitle', 'Run action')"></h2>
             <p x-h-dialog-description x-show="s.dialogDescription" x-text="s.dialogDescription"></p>
-            <button x-h-dialog-close @click="s.cancelPrompt()" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
           </div>
           <div x-h-dialog-content>
             <div x-show="s.promptRefusal" x-h-alert data-variant="negative" role="alert" data-prompt-refusal>
@@ -451,7 +458,7 @@
                     </fieldset>
                   </template>
                   <template x-if="col.widget === 'DATE'">
-                    <div x-h-date-picker.table>
+                    <div x-h-date-picker.table :data-picker="'prompt.' + col.name" :data-picker-label="col.tkey ? T(col.tkey, col.label) : col.label">
                       <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" />
                       <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
                       <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="s.promptValues[col.name]" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
@@ -464,14 +471,14 @@
                     </div>
                   </template>
                   <template x-if="col.widget === 'EMAIL'">
-                    <input x-h-input type="email" autocomplete="off" x-model="s.promptValues[col.name]" :data-prompt-field="col.name"
+                    <input x-h-input type="email" autocomplete="off" role="presentation" x-model="s.promptValues[col.name]" :data-prompt-field="col.name"
                            :aria-invalid="s.promptShowsInvalid(col) ? 'true' : null" @blur="s.promptBlur(col)" />
                   </template>
                   <template x-if="col.widget === 'EMAIL'">
                     <p x-h-field-error x-show="s.promptShowsInvalid(col)" x-text="T('application-core:shell.apiErrors.field.Email', 'Enter a valid email address.')"></p>
                   </template>
                   <template x-if="!['DROPDOWN','NUMBER','CHECKBOX','DATE','MULTISELECT','EMAIL'].includes(col.widget)">
-                    <input autocomplete="off" x-h-input type="text" x-model="s.promptValues[col.name]" :pattern="col.pattern" :title="col.patternTkey ? T(col.patternTkey, col.patternMessage) : null" :data-prompt-field="col.name" />
+                    <input autocomplete="off" role="presentation" x-h-input type="text" x-model="s.promptValues[col.name]" :pattern="col.pattern" :title="col.patternTkey ? T(col.patternTkey, col.patternMessage) : null" :data-prompt-field="col.name" />
                   </template>
                   <p x-h-field-description x-show="col.help" x-text="col.help"></p>
                 </div>
@@ -527,6 +534,8 @@
     <!-- Built-in shell sections (always present): Process Inbox + Documents. -->
     <template x-route="/inbox" x-template.target.app="/services/web/application-core/shell/views/_inbox.html"></template>
     <template x-route="/issues" x-template.target.app="/services/web/application-core/shell/views/_issues.html"></template>
+    <template x-route="/proposals" x-template.target.app="/services/web/application-core/shell/views/_proposals.html"></template>
+    <template x-route="/proposals/:id" x-template.target.app="/services/web/application-core/shell/views/_proposals.html"></template>
     <template x-route="/documents" x-template.target.app="/services/web/application-core/shell/views/_documents.html"></template>
     <!-- Settings landing: the platform preferences, the Users section for a tenant owner, and the
          setting entities (each still has its own CRUD route below). Always routed. -->
@@ -717,6 +726,7 @@
     <script src="/services/web/application-core/shell/js/stores/tenantUsers.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/printTemplates.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/assistants.js" defer></script>
+    <script src="/services/web/application-core/shell/js/stores/proposals.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/tenantExport.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/seedPacks.js" defer></script>
     <script src="/services/web/application-core/shell/js/stores/notifications.js" defer></script>

@@ -16,7 +16,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
 
 /**
  * What a Generate of a form does to the form's catalogs in the other languages (#8786).
@@ -27,19 +26,17 @@ import java.util.TreeSet;
  * the new one - the old key is the current label's, so a label changed before that first Generate
  * cannot be matched, and the catalog's unused key reports it. Nothing else is rewritten: a key no
  * element uses any more, and a field whose English text changed since the last Generate, are only
- * reported, so a person decides about their translation.
+ * reported ({@link CatalogComparison}), so a person decides about their translation.
  */
 final class FormCatalogMigration {
 
     /**
      * One text of an input control.
      *
-     * @param controlId the control's id, as the form names it
      * @param textKey the key its text had before #8786
      * @param key its key
-     * @param text its English text
      */
-    record Field(String controlId, String textKey, String key, String text) {
+    record Field(String textKey, String key) {
     }
 
     /**
@@ -86,9 +83,7 @@ final class FormCatalogMigration {
         Object text = control.get(property);
         if (text != null && !text.toString()
                                  .isEmpty()) {
-            fields.add(new Field(control.get("id")
-                                        .toString(),
-                    ModelTranslations.translationId(text.toString()), key, text.toString()));
+            fields.add(new Field(ModelTranslations.translationId(text.toString()), key));
         }
     }
 
@@ -116,38 +111,5 @@ final class FormCatalogMigration {
             }
         }
         return !moved.isEmpty();
-    }
-
-    /**
-     * The keys of a catalog in another language that no element of the form uses.
-     *
-     * @param translations the catalog's {@code t} section
-     * @param used the keys the form uses now
-     * @return the unused keys, sorted
-     */
-    static Set<String> unusedKeys(Map<String, Object> translations, Set<String> used) {
-        Set<String> unused = new TreeSet<>(translations.keySet());
-        unused.removeAll(used);
-        return unused;
-    }
-
-    /**
-     * The texts whose English changed since the last Generate - the previous English catalog read the
-     * field's key differently.
-     *
-     * @param fields the texts of the form's input controls
-     * @param previous the previous English catalog's {@code t} section
-     * @return the changed texts, with their previous English
-     */
-    static List<Map.Entry<Field, String>> changedTexts(List<Field> fields, Map<String, Object> previous) {
-        List<Map.Entry<Field, String>> changed = new ArrayList<>();
-        for (Field field : fields) {
-            Object before = previous.get(field.key());
-            if (before != null && !before.toString()
-                                         .equals(field.text())) {
-                changed.add(Map.entry(field, before.toString()));
-            }
-        }
-        return changed;
     }
 }

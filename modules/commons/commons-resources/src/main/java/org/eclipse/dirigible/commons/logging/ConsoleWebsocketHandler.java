@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.commons.logging;
 
 import org.eclipse.dirigible.commons.api.helpers.GsonHelper;
+import org.eclipse.dirigible.components.base.websocket.WebSocketTransportErrors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.socket.CloseStatus;
@@ -61,7 +62,8 @@ public class ConsoleWebsocketHandler extends TextWebSocketHandler {
     }
 
     /**
-     * Handle transport error.
+     * Handle transport error. A client that closes its socket, or whose connection ends, is not an
+     * error; a real transport failure is, and is logged with its throwable.
      *
      * @param session the session
      * @param exception the exception
@@ -69,12 +71,11 @@ public class ConsoleWebsocketHandler extends TextWebSocketHandler {
      */
     @Override
     public void handleTransportError(WebSocketSession session, Throwable exception) throws Exception {
-        if (logger.isErrorEnabled()) {
-            logger.error(String.format("[ws:console] Session %s error %s", session.getId(), exception.getMessage()));
+        if (WebSocketTransportErrors.isClientGone(session, exception)) {
+            logger.debug("[ws:console] Session {} ended by the client: {}", session.getId(), exception.toString(), exception);
+            return;
         }
-        // if (logger.isErrorEnabled()) {
-        // logger.error("[ws:console] " + exception.getMessage(), exception);
-        // }
+        logger.error("[ws:console] Session {} transport error: {}", session.getId(), exception.toString(), exception);
     }
 
     /**

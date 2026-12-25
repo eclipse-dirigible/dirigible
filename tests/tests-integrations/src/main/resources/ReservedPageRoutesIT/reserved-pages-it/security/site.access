@@ -1,0 +1,28 @@
+{
+    "constraints": [
+        {
+            "path": "/reserved-pages-it/team/**",
+            "method": "GET",
+            "scope": "HTTP",
+            "roles": [
+                "DEVELOPER"
+            ]
+        },
+        {
+            "path": "/reserved-pages-it/audit",
+            "method": "GET",
+            "scope": "HTTP",
+            "roles": [
+                "ReservedPagesItAuditor"
+            ]
+        },
+        {
+            "path": "/reserved-pages-it/welcome",
+            "method": "GET",
+            "scope": "HTTP",
+            "roles": [
+                "Public"
+            ]
+        }
+    ]
+}

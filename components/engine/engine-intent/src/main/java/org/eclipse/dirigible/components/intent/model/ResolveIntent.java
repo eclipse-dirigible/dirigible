@@ -107,6 +107,12 @@ public class ResolveIntent {
      * {@code value} the record's date the period must cover. An absent bound on a register row is
      * open-ended (still valid); {@code end} is inclusive, and a date-only bound covers its whole day.
      * {@code value} may be a to-one path off the record, like a {@code match} value.
+     *
+     * <p>
+     * {@code asOf: true} (#7916) reads a dated series - exchange rates, price changes - where a row has
+     * only a {@code start} and stands until a newer one replaces it: the row in force is the newest
+     * whose {@code start} is on or before {@code value}. Two rows on that same {@code start} are
+     * {@code ambiguous}; no row on or before it is {@code notFound}.
      */
     private Map<String, String> between = new LinkedHashMap<>();
 

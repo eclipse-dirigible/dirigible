@@ -17,11 +17,13 @@ import java.util.Map;
 import org.eclipse.dirigible.components.intent.LoggedValue;
 import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
+import org.eclipse.dirigible.components.intent.generator.ToolSupport;
 import org.eclipse.dirigible.components.intent.model.UsesIntent;
 import org.eclipse.dirigible.components.intent.parser.IntentValidationException;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.IResource;
+import org.eclipse.dirigible.repository.api.RepositoryPath;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -54,6 +56,11 @@ public final class CrossModelSupport {
     private static final Logger LOGGER = LoggerFactory.getLogger(CrossModelSupport.class);
     private static final Gson GSON = new Gson();
 
+    /**
+     * The {@code .model} entity key naming, comma-separated, the properties no tool may answer (#9558).
+     */
+    static final String KEPT_OUT_OF_TOOLS = "propertiesKeptOutOfTools";
+
     private CrossModelSupport() {}
 
     /**
@@ -66,6 +73,12 @@ public final class CrossModelSupport {
      * @param keyField the target's primary-key property name (PascalCase)
      * @param keyColumn the target's primary-key column name
      * @param labelField the target's label property name (PascalCase) for the dropdown value
+     * @param printLabelField the property a printout and a prompt lookup label the target by: the
+     *        {@code labelField} chain, except that a property the owner restricts ({@code sensitive} or
+     *        {@code visibleTo}) is never its first-string-field fallback - those surfaces are read by
+     *        people the property is withheld from, as for a target of the same model
+     *        ({@code IntentEntities.labelFieldOf}); {@code ""} when nothing else names the target,
+     *        {@code Name} when the model was not resolved
      * @param fkType the JDBC type of the foreign-key column (the target PK's type)
      * @param propertyNames the target's property names (PascalCase), for validating references to its
      *        properties (a {@code dependsOn} {@code valueFrom}/{@code filterBy}); {@code null} when the
@@ -117,17 +130,13 @@ public final class CrossModelSupport {
      *        flag property with its scoping relation's property, {@code ""} when fleet-wide. A relation
      *        defaulting from one ({@code init: { flag: }}, issue #8683) is checked against it; empty
      *        when the owner declares none, {@code null} when the model was not resolved
-     * @param withholdsReads whether the owner withholds a property of the target from callers outside
-     *        its roles (a {@code roleRead} - the owner's {@code visibleTo:}), so a surface answering
-     *        the target's records to a caller must strip them; {@code true} when the model was not
-     *        resolved, since nothing then says it withholds nothing
      */
     public record TargetInfo(boolean resolved, String perspectiveName, String tableDataName, String keyField, String keyColumn,
-            String labelField, String fkType, java.util.Set<String> propertyNames, String hierarchyProperty, String identityProperty,
-            java.util.Map<String, String> propertyWidgets, String statusProperty, java.util.Map<String, String> propertyRelations,
-            java.util.Set<String> translatedProperties, java.util.Map<String, String> propertyTypes,
-            java.util.Set<String> draftNumberProperties, String hierarchyColumn, String writeRoles,
-            java.util.Map<String, List<Integer>> statusStages, java.util.Map<String, String> singleFlags, boolean withholdsReads) {
+            String labelField, String printLabelField, String fkType, java.util.Set<String> propertyNames, String hierarchyProperty,
+            String identityProperty, java.util.Map<String, String> propertyWidgets, String statusProperty,
+            java.util.Map<String, String> propertyRelations, java.util.Set<String> translatedProperties,
+            java.util.Map<String, String> propertyTypes, java.util.Set<String> draftNumberProperties, String hierarchyColumn,
+            String writeRoles, java.util.Map<String, List<Integer>> statusStages, java.util.Map<String, String> singleFlags) {
     }
 
     @SuppressWarnings("unchecked")
@@ -553,6 +562,7 @@ public final class CrossModelSupport {
                 String keyColumn = fallback.keyColumn();
                 String fkType = "INTEGER";
                 String labelField = "Name";
+                String printLabelField = "Name";
                 java.util.Set<String> propertyNames = null;
                 java.util.Map<String, String> propertyWidgets = null;
                 java.util.Map<String, String> propertyRelations = null;
@@ -600,15 +610,15 @@ public final class CrossModelSupport {
                         }
                     }
                     labelField = labelField(properties, keyField);
+                    printLabelField = printLabelField(properties);
                 }
                 String hierarchyProperty = str(entity.get("hierarchyProperty"), null);
                 String identityProperty = str(entity.get("identityProperty"), null);
-                return new TargetInfo(true, perspective, tableDataName, keyField, keyColumn, labelField, fkType, propertyNames,
-                        hierarchyProperty, identityProperty, propertyWidgets, statusProperty, propertyRelations,
+                return new TargetInfo(true, perspective, tableDataName, keyField, keyColumn, labelField, printLabelField, fkType,
+                        propertyNames, hierarchyProperty, identityProperty, propertyWidgets, statusProperty, propertyRelations,
                         translatedProperties("true".equals(String.valueOf(entity.get("multilingual"))), properties), propertyTypes,
                         draftNumberProperties(properties), hierarchyProperty == null ? null : propertyColumns.get(hierarchyProperty),
-                        str(entity.get("roleWrite"), null), statusStages, singleFlags(entity.get("singleFlags")),
-                        withholdsReads(properties));
+                        str(entity.get("roleWrite"), null), statusStages, singleFlags(entity.get("singleFlags")));
             }
         } catch (RuntimeException e) {
             LOGGER.warn("Failed to read owner model [{}] for cross-model target [{}]", LoggedValue.of(modelPath),
@@ -701,18 +711,43 @@ public final class CrossModelSupport {
     private static TargetInfo convention(String alias, String targetEntity) {
         String table = IntentNaming.upperSnake(alias) + "_" + IntentNaming.upperSnake(targetEntity);
         String keyColumn = IntentNaming.upperSnake(targetEntity) + "_ID";
-        return new TargetInfo(false, targetEntity, table, "Id", keyColumn, "Name", "INTEGER", null, null, null, null, null, null,
-                java.util.Set.of(), null, java.util.Set.of(), null, null, java.util.Map.of(), null, true);
+        return new TargetInfo(false, targetEntity, table, "Id", keyColumn, "Name", "Name", "INTEGER", null, null, null, null, null, null,
+                java.util.Set.of(), null, java.util.Set.of(), null, null, java.util.Map.of(), null);
     }
 
-    /** Whether a property of the owner's entity carries a read role ({@code roleRead}). */
-    private static boolean withholdsReads(List<Map<String, Object>> properties) {
-        return properties != null && properties.stream()
-                                               .anyMatch(property -> {
-                                                   Object roleRead = property.get("roleRead");
-                                                   return roleRead != null && !String.valueOf(roleRead)
-                                                                                     .isBlank();
-                                               });
+    /**
+     * The property a printout or a prompt labels the target by: its {@code Name}, else its
+     * {@code documentTitle} field, else its first non-PK string property the owner does not restrict
+     * ({@link #isRestricted}), else {@code ""} - never the key, which no printout may copy.
+     */
+    static String printLabelField(List<Map<String, Object>> properties) {
+        for (Map<String, Object> p : properties) {
+            if ("Name".equalsIgnoreCase(String.valueOf(p.get("name")))) {
+                return str(p.get("name"), "Name");
+            }
+        }
+        for (Map<String, Object> p : properties) {
+            if ("DOCUMENT_NUMBER".equals(String.valueOf(p.get("widgetType"))) && p.get("name") != null) {
+                return str(p.get("name"), "");
+            }
+        }
+        for (Map<String, Object> p : properties) {
+            boolean pk = "true".equals(String.valueOf(p.get("dataPrimaryKey")));
+            if (!pk && "VARCHAR".equals(String.valueOf(p.get("dataType"))) && !isRestricted(p)) {
+                return str(p.get("name"), "");
+            }
+        }
+        return "";
+    }
+
+    /**
+     * Whether the owner withholds the property from some readers: {@code sensitive}
+     * ({@code sensitiveProperty}) or limited by {@code visibleTo} (a {@code roleRead}).
+     */
+    private static boolean isRestricted(Map<String, Object> property) {
+        Object roleRead = property.get("roleRead");
+        return "true".equals(String.valueOf(property.get("sensitiveProperty"))) || roleRead != null && !String.valueOf(roleRead)
+                                                                                                              .isBlank();
     }
 
     /**
@@ -771,7 +806,7 @@ public final class CrossModelSupport {
      * @return the registry-absolute path of the owner's {@code .model}
      */
     private static String registryModelPath(UsesIntent uses) {
-        return IRepositoryStructure.PATH_REGISTRY_PUBLIC + "/" + uses.resolveProject() + "/" + uses.getModel() + ".model";
+        return modelPath(IRepositoryStructure.PATH_REGISTRY_PUBLIC, uses.resolveProject(), uses.getModel());
     }
 
     /**
@@ -799,6 +834,56 @@ public final class CrossModelSupport {
         }
         return repository.getResource(registryModelPath(uses))
                          .exists();
+    }
+
+    /**
+     * Who may read a cross-model target, and whether its label is kept out of tools (#9558) - read off
+     * the owner's {@code .model}, from the same two sources as {@link #resolve}. An owner generated
+     * before its model carried what is kept out of tools says nothing of it, and is regenerated to.
+     *
+     * @param context the generation context
+     * @param uses the {@code uses:} entry naming the owner model
+     * @param targetEntity the target entity
+     * @param labelField the property the target is labelled by
+     * @return the rules, or null when no readable model of the owner holds the entity, and when the one
+     *         that does only projects it from a third model: no repository answers for it there
+     */
+    @SuppressWarnings("unchecked")
+    public static ToolSupport.ReadRules readRules(IntentGenerationContext context, UsesIntent uses, String targetEntity,
+            String labelField) {
+        if (context == null || context.getRepository() == null || context.getProjectRoot() == null) {
+            return null;
+        }
+        for (String path : java.util.Arrays.asList(siblingModelPath(context.getProjectRoot(), uses.resolveProject(), uses.getModel()),
+                registryModelPath(uses))) {
+            IResource resource = path == null ? null
+                    : context.getRepository()
+                             .getResource(path);
+            if (resource == null || !resource.exists()) {
+                continue;
+            }
+            List<Map<String, Object>> entities;
+            try {
+                Map<String, Object> root = GSON.fromJson(new String(resource.getContent(), StandardCharsets.UTF_8), Map.class);
+                Map<String, Object> body = root == null ? null : (Map<String, Object>) root.get("model");
+                entities = body == null ? null : (List<Map<String, Object>>) body.get("entities");
+            } catch (RuntimeException e) {
+                LOGGER.warn("Failed to read owner model [{}] for the read rules of [{}]", LoggedValue.of(path),
+                        LoggedValue.of(targetEntity), e);
+                continue;
+            }
+            for (Map<String, Object> entity : entities == null ? List.<Map<String, Object>>of() : entities) {
+                if (targetEntity.equals(entity.get("name"))) {
+                    if ("PROJECTION".equals(str(entity.get("type"), null))) {
+                        return null;
+                    }
+                    return new ToolSupport.ReadRules(str(entity.get("roleRead"), ""), str(entity.get("roleWrite"), ""),
+                            str(entity.get("perspectiveRole"), ""), List.of(str(entity.get(KEPT_OUT_OF_TOOLS), "").split(","))
+                                                                        .contains(labelField));
+                }
+            }
+        }
+        return null;
     }
 
     /**
@@ -861,7 +946,20 @@ public final class CrossModelSupport {
             return null;
         }
         String workspaceRoot = projectRoot.substring(0, lastSlash);
-        return workspaceRoot + "/" + project + "/" + alias + ".model";
+        return modelPath(workspaceRoot, project, alias);
+    }
+
+    /**
+     * The path of a model, refused when its project or alias leads outside the folder of the projects.
+     */
+    private static String modelPath(String projectsRoot, String project, String alias) {
+        String relative = project + "/" + alias + ".model";
+        if (RepositoryPath.normalizeRelative(relative)
+                          .isEmpty()) {
+            throw new IntentValidationException(
+                    List.of("Model alias [" + alias + "] of project [" + project + "] leads outside the workspace"));
+        }
+        return projectsRoot + "/" + relative;
     }
 
     private static String str(Object value, String fallback) {

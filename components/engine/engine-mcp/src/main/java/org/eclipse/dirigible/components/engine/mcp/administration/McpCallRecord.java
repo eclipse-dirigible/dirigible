@@ -55,9 +55,26 @@ public class McpCallRecord {
      * @param outcome how the call ended
      * @param resultBytes how many bytes of UTF-8 the operation answered
      * @param durationMillis how long the call took
+     * @param proposalId the proposal the call made, or the one a person confirmed, dismissed or let
+     *        expire; {@code null} for a call that reads
      */
     public record Call(boolean groupEndpoint, String application, String tool, McpCall.Outcome outcome, long resultBytes,
-            long durationMillis) {
+            long durationMillis, Long proposalId) {
+
+        /**
+         * A call that made no proposal.
+         *
+         * @param groupEndpoint whether the call was sent to the endpoint of every application
+         * @param application the application whose tool was called
+         * @param tool the tool as the call named it
+         * @param outcome how the call ended
+         * @param resultBytes how many bytes of UTF-8 the operation answered
+         * @param durationMillis how long the call took
+         */
+        public Call(boolean groupEndpoint, String application, String tool, McpCall.Outcome outcome, long resultBytes,
+                long durationMillis) {
+            this(groupEndpoint, application, tool, outcome, resultBytes, durationMillis, null);
+        }
     }
 
     private final McpCallRepository repository;

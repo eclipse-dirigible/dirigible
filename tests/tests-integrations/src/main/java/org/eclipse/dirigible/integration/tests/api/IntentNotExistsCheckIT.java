@@ -12,6 +12,7 @@ package org.eclipse.dirigible.integration.tests.api;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.both;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.lessThan;
@@ -45,6 +46,11 @@ import org.springframework.beans.factory.annotation.Autowired;
  * opportunity's model counts the quotations by name, at runtime. Both checks are gated on the
  * status the button writes, and both refuse it with the authored message (400), leaving the status
  * as it was.
+ *
+ * <p>
+ * dirigible #9106: with {@code having:} the rows refuse the move only while an aggregate of them
+ * holds - a store is not closed while its stock movements, in a model that uses the store's, do not
+ * sum to zero, nor while its own cash entries leave a balance.
  */
 class IntentNotExistsCheckIT extends IntegrationTest {
 
@@ -52,6 +58,8 @@ class IntentNotExistsCheckIT extends IntegrationTest {
     private static final String JOURNAL = "notexists-journal";
     private static final String OPPORTUNITIES = "notexists-opportunities";
     private static final String QUOTATIONS = "notexists-quotations";
+    private static final String STORES = "notexists-stores";
+    private static final String INVENTORY = "notexists-inventory";
 
     private static final String JOURNAL_INTENT = """
             name: journal
@@ -175,6 +183,63 @@ class IntentNotExistsCheckIT extends IntegrationTest {
                   - { id: 4, name: REJECTED }
             """;
 
+    private static final String STORES_INTENT = """
+            name: stores
+            description: notExists having fixture - a store is not closed while its stock or its cash does not sum to zero
+
+            entities:
+              - name: StoreStatus
+                kind: setting
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, required: true, length: 50 }
+              - name: Store
+                checks:
+                  # The inventory model uses this one, so it is not used back: its movements are summed by name.
+                  - { kind: notExists, model: inventory, entity: StockMovement, match: { Store: id },
+                      having: ["sum(quantity) != 0"], status: CLOSED,
+                      message: "The store still holds stock - move or adjust it out before closing" }
+                  - { kind: notExists, entity: CashEntry, match: { Store: id }, having: ["sum(amount) != 0", "count(*) > 0"],
+                      status: CLOSED, message: "{count} cash entries leave a balance at this store's desk" }
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, required: true, length: 100 }
+                relations:
+                  - { name: Status, kind: manyToOne, to: StoreStatus, function: EntityStatus, init: OPEN }
+              - name: CashEntry
+                fields:
+                  - { name: id,     type: integer, primaryKey: true, generated: true }
+                  - { name: amount, type: decimal, precision: 18, scale: 2 }
+                relations:
+                  - { name: Store, kind: manyToOne, to: Store, required: true }
+
+            transitions:
+              - { name: CloseStore, forEntity: Store, from: [OPEN], setStatus: CLOSED, label: Close }
+
+            seeds:
+              - name: store-statuses
+                entity: StoreStatus
+                rows:
+                  - { id: 1, name: OPEN }
+                  - { id: 2, name: CLOSED }
+            """;
+
+    private static final String INVENTORY_INTENT = """
+            name: inventory
+            description: notExists having fixture - the stock movements of a store
+
+            uses:
+              - { model: stores, project: notexists-stores }
+
+            entities:
+              - name: StockMovement
+                fields:
+                  - { name: id,       type: integer, primaryKey: true, generated: true }
+                  - { name: quantity, type: decimal, precision: 18, scale: 3 }
+                relations:
+                  - { name: Store, kind: manyToOne, to: Store, model: stores, required: true }
+            """;
+
     @Autowired
     private IRepository repository;
     @Autowired
@@ -185,17 +250,73 @@ class IntentNotExistsCheckIT extends IntegrationTest {
     @Test
     void a_status_move_is_refused_while_a_matching_row_of_another_entity_exists() {
         for (String[] project : List.of(new String[] {JOURNAL, JOURNAL_INTENT}, new String[] {OPPORTUNITIES, OPPORTUNITIES_INTENT},
-                new String[] {QUOTATIONS, QUOTATIONS_INTENT})) {
+                new String[] {QUOTATIONS, QUOTATIONS_INTENT}, new String[] {STORES, STORES_INTENT},
+                new String[] {INVENTORY, INVENTORY_INTENT})) {
             writeResource(project[0], "app.intent", project[1]);
             generateProject(project[0]);
         }
         publishProject(JOURNAL);
         publishProject(OPPORTUNITIES);
         publishProject(QUOTATIONS);
+        publishProject(STORES);
+        publishProject(INVENTORY);
         synchronizationProcessor.forceProcessSynchronizers();
 
         aPeriodIsNotClosedWhileADraftEntryIsDatedInsideIt();
         aDealIsNotMarkedLostWhileOneOfItsQuotationsIsAccepted();
+        aStoreIsNotClosedWhileItsStockOrItsCashDoesNotSumToZero();
+    }
+
+    /**
+     * dirigible #9106: {@code having:} - the matching rows refuse the move only while their sum is not
+     * zero; the stock movements live in a model that uses this one (summed by name at runtime), the
+     * cash entries in this one.
+     */
+    private void aStoreIsNotClosedWhileItsStockOrItsCashDoesNotSumToZero() {
+        String api = "/services/java/" + STORES + "/gen/stores/api";
+        String stores = api + "/store/StoreController";
+        String cash = api + "/cashentry/CashEntryController";
+        String movements = "/services/java/" + INVENTORY + "/gen/inventory/api/stockmovement/StockMovementController";
+        String events = "/services/java/" + STORES + "/gen/events/stores/";
+
+        int central = create(stores, "{\"Name\":\"Central\"}");
+        int kiosk = create(stores, "{\"Name\":\"Kiosk\"}");
+        // Stock of ANOTHER store does not count towards this one's.
+        create(movements, "{\"Store\":" + kiosk + ",\"Quantity\":100}");
+        create(movements, "{\"Store\":" + central + ",\"Quantity\":10}");
+        create(movements, "{\"Store\":" + central + ",\"Quantity\":-4}");
+
+        // Every store that ever received goods has movements; it is the non-zero sum that refuses.
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .body("{\"id\":" + central + "}")
+                                                 .when()
+                                                 .post(events + "CloseStoreTransition/run")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body(containsString("The store still holds stock - move or adjust it out before closing"))
+                                                 .body("messageKey", endsWith(".checks.Store_notExists_inventory_StockMovement")),
+                60);
+        assertStatus(stores + "/" + central, 1);
+
+        // The stock is moved out: the sum is zero, but the cash desk still holds a balance.
+        create(movements, "{\"Store\":" + central + ",\"Quantity\":-6}");
+        create(cash, "{\"Store\":" + central + ",\"Amount\":5}");
+        create(cash, "{\"Store\":" + central + ",\"Amount\":2.5}");
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .body("{\"id\":" + central + "}")
+                                                 .when()
+                                                 .post(events + "CloseStoreTransition/run")
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body(containsString("2 cash entries leave a balance at this store's desk"))
+                                                 .body("messageKey", endsWith(".checks.Store_notExists_CashEntry")),
+                60);
+        assertStatus(stores + "/" + central, 1);
+
+        // Once the cash is taken out too, both sums are zero and the store closes.
+        create(cash, "{\"Store\":" + central + ",\"Amount\":-7.5}");
+        runTransition(events + "CloseStoreTransition/run", central, 200);
+        assertStatus(stores + "/" + central, 2);
     }
 
     /** dirigible #8002: the date-window form, no foreign key between the two. */
@@ -333,7 +454,7 @@ class IntentNotExistsCheckIT extends IntegrationTest {
 
     @AfterEach
     void cleanup() {
-        for (String project : List.of(QUOTATIONS, OPPORTUNITIES, JOURNAL)) {
+        for (String project : List.of(INVENTORY, STORES, QUOTATIONS, OPPORTUNITIES, JOURNAL)) {
             restAssuredExecutor.execute(() -> given().when()
                                                      .delete("/services/ide/publisher/" + WORKSPACE + "/" + project)
                                                      .then()
