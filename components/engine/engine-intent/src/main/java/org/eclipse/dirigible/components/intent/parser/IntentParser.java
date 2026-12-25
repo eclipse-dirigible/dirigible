@@ -14141,7 +14141,8 @@ public final class IntentParser {
                             + " need the single ones around them to survive).");
                     continue;
                 }
-                String mismatch = PostSetSupport.typeMismatch(value, PostSetSupport.targetType(target, byName, field));
+                String mismatch = PostSetSupport.typeMismatch(value,
+                        PostSetSupport.targetType(target, relation -> IntentEntities.keySqlType(byName.get(relation.getTo())), field));
                 if (mismatch != null) {
                     issues.add(subject + " set [" + field + "]: value [" + value + "] does not fit [" + post.getInto() + "." + field
                             + "] - " + mismatch + ".");

@@ -15,9 +15,13 @@ import java.util.Locale;
 import java.util.Map;
 
 import org.eclipse.dirigible.components.intent.LoggedValue;
+import org.eclipse.dirigible.components.intent.generator.IntentEntities;
 import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.ToolSupport;
+import org.eclipse.dirigible.components.intent.model.EntityIntent;
+import org.eclipse.dirigible.components.intent.model.IntentModel;
+import org.eclipse.dirigible.components.intent.model.RelationIntent;
 import org.eclipse.dirigible.components.intent.model.UsesIntent;
 import org.eclipse.dirigible.components.intent.parser.IntentValidationException;
 import org.eclipse.dirigible.repository.api.IRepository;
@@ -175,6 +179,31 @@ public final class CrossModelSupport {
                 + "], project [" + project + "]) cannot be resolved: no model found in the workspace [" + workspacePath
                 + "] or the registry [" + registryPath + "]. Generate the [" + alias
                 + "] model first, or install/publish its prebuilt module so its .model is in the registry."));
+    }
+
+    /**
+     * The SQL type of the key a to-one relation points at, so of the relation's own column:
+     * {@code BIGINT} for a {@code long} key, {@code INTEGER} otherwise. The target is read off this
+     * model, or - a relation of another model - off its owner's.
+     *
+     * @param relation the relation
+     * @param model the model declaring it
+     * @param byName its entities, by name
+     * @param context the generation context the other model is resolved in
+     * @return the SQL type
+     */
+    public static String keySqlType(RelationIntent relation, IntentModel model, Map<String, EntityIntent> byName,
+            IntentGenerationContext context) {
+        if (!relation.isCrossModel()) {
+            return IntentEntities.keySqlType(byName.get(relation.getTo()));
+        }
+        for (UsesIntent uses : model.getUses()) {
+            if (relation.getModel()
+                        .equals(uses.getModel())) {
+                return resolve(context, uses, relation.getTo()).fkType();
+            }
+        }
+        return "INTEGER";
     }
 
     /**

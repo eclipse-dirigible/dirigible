@@ -10,9 +10,11 @@
 package org.eclipse.dirigible.components.intent.generator;
 
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.dirigible.components.intent.LoggedValue;
+import org.eclipse.dirigible.components.intent.generator.edm.CrossModelSupport;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
@@ -61,6 +63,7 @@ public class CalculatedActionStubGenerator implements IntentTargetGenerator {
     @Override
     public void generate(IntentGenerationContext context) {
         IntentModel model = context.getModel();
+        Map<String, EntityIntent> byName = IntentEntities.byName(model);
         for (EntityIntent entity : model.getEntities()) {
             Set<String> scaffolded = new LinkedHashSet<>();
             for (FieldIntent field : entity.getFields()) {
@@ -68,11 +71,21 @@ public class CalculatedActionStubGenerator implements IntentTargetGenerator {
                 scaffold(context, entity, field.getName(), valueType(field.getType()), field.getCalculatedActionOnUpdate(), scaffolded);
             }
             for (RelationIntent relation : entity.getRelations()) {
-                // A relation's action computes the FK - an integer key, whatever the target looks like.
-                scaffold(context, entity, relation.getName(), "Integer", relation.getCalculatedActionOnCreate(), scaffolded);
-                scaffold(context, entity, relation.getName(), "Integer", relation.getCalculatedActionOnUpdate(), scaffolded);
+                if (relation.getCalculatedActionOnCreate() == null && relation.getCalculatedActionOnUpdate() == null) {
+                    continue;
+                }
+                // A relation's action computes the FK, which is the key of its target.
+                String keyType = keyType(relation, model, byName, context);
+                scaffold(context, entity, relation.getName(), keyType, relation.getCalculatedActionOnCreate(), scaffolded);
+                scaffold(context, entity, relation.getName(), keyType, relation.getCalculatedActionOnUpdate(), scaffolded);
             }
         }
+    }
+
+    /** The Java type of the key a relation points at. */
+    private static String keyType(RelationIntent relation, IntentModel model, Map<String, EntityIntent> byName,
+            IntentGenerationContext context) {
+        return "BIGINT".equals(CrossModelSupport.keySqlType(relation, model, byName, context)) ? "Long" : "Integer";
     }
 
     /**
