@@ -716,7 +716,7 @@ public class ${controllerClass} {
 #end
 
     @Post("/tools/${tool.name}/{id}")
-    @org.eclipse.dirigible.sdk.mcp.Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
+    @org.eclipse.dirigible.sdk.mcp.Tool(name = "${tool.nameJava}", #if($tool.titleJava)title = "${tool.titleJava}", #{end}value = "${tool.descriptionJava}")
     @org.eclipse.dirigible.sdk.security.Roles({${tool.rolesJava}})
     public String tool${tool.javaName}(@org.eclipse.dirigible.sdk.http.PathParam("id") @org.eclipse.dirigible.sdk.platform.Documentation("The id of the ${entity}") Integer id#if($tool.inputs.size() > 0), @Body ${tool.javaName}Input input#end) {
         // Reached only by the confirmation of the person the proposal waits for - never by the tool call.

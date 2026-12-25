@@ -845,6 +845,10 @@ public final class ToolSupport {
     private static Map<String, Object> entry(ToolIntent tool) {
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("name", tool.getName());
+        if (tool.getTitle() != null) {
+            entry.put("title", tool.getTitle()
+                                   .strip());
+        }
         entry.put("description", tool.getDescription()
                                      .strip());
         return entry;

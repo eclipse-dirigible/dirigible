@@ -38,8 +38,9 @@ final class ToolLiterals {
     private ToolLiterals() {}
 
     /**
-     * Gives a tool entry its Java names and its description as a string literal: {@code javaName}
-     * ({@code find_customers} is {@code FindCustomers}), {@code nameJava} and {@code descriptionJava}.
+     * Gives a tool entry its Java names and its texts as string literals: {@code javaName}
+     * ({@code find_customers} is {@code FindCustomers}), {@code nameJava}, {@code descriptionJava} and,
+     * for a tool with a title, {@code titleJava}.
      *
      * @param tool the tool entry of the model, with its {@code name} and {@code description}
      */
@@ -54,6 +55,9 @@ final class ToolLiterals {
         }
         tool.put("javaName", javaName.toString());
         tool.put("nameJava", JavaLiterals.escape(name));
+        if (tool.get("title") != null) {
+            tool.put("titleJava", JavaLiterals.escape(String.valueOf(tool.get("title"))));
+        }
         tool.put("descriptionJava", JavaLiterals.escape(String.valueOf(tool.getOrDefault("description", ""))));
     }
 

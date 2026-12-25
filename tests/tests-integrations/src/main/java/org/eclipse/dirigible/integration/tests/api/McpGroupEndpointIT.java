@@ -187,6 +187,7 @@ class McpGroupEndpointIT extends IntegrationTest {
                                                          .list()
                                                          .tools()
                                                          .get(3);
+        assertThat(warehouseLookup.title()).isEqualTo("Lookup (" + WAREHOUSE + ")");
         assertThat(warehouseLookup.description()).isEqualTo("Reads the stock of one article by its number.");
         assertThat(warehouseLookup.inputSchema()).containsEntry("required", List.of("id"));
     }

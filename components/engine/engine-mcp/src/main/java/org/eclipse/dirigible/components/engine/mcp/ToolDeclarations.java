@@ -17,10 +17,13 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.eclipse.dirigible.engine.java.controller.Route;
 import org.eclipse.dirigible.engine.java.controller.schema.JsonSchemas;
 import org.eclipse.dirigible.sdk.http.Body;
@@ -56,6 +59,12 @@ final class ToolDeclarations {
 
     /** A placeholder of an operation's path. */
     private static final Pattern PLACEHOLDER = Pattern.compile("\\{(\\w+)\\}");
+
+    /** Where a name breaks into words: at {@code _} and {@code -}, and at the humps of a Java name. */
+    private static final Pattern WORD_BREAK = Pattern.compile("[_-]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])");
+
+    /** An abbreviation, which keeps its capitals in a title. */
+    private static final Pattern ABBREVIATION = Pattern.compile("[A-Z0-9]{2,}");
 
     /** Between the project and the tool in a name of the group. */
     private static final String GROUP_SEPARATOR = "__";
@@ -103,6 +112,41 @@ final class ToolDeclarations {
                                  .formatHex(sha256(project + GROUP_SEPARATOR + name))
                                  .substring(0, DIGEST_LENGTH);
         return grouped.substring(0, MAX_NAME_LENGTH - DIGEST_LENGTH - 1) + "_" + digest;
+    }
+
+    /**
+     * What a person reads for a tool where their assistant lists it or asks to use it.
+     *
+     * @param method a method carrying {@link Tool}
+     * @return the declared title, or the tool's name as words when none is declared:
+     *         {@code find_customers} is {@code Find customers}
+     */
+    static String titleOf(Method method) {
+        String declared = method.getAnnotation(Tool.class)
+                                .title()
+                                .trim();
+        return declared.isEmpty() ? asWords(nameOf(method)) : declared;
+    }
+
+    /**
+     * The title a tool has at the group's endpoint, where two applications may offer tools of one
+     * title.
+     *
+     * @param project the project offering the tool
+     * @param title the title the tool has in its project
+     * @return the title followed by the project's name
+     */
+    static String groupTitleOf(String project, String title) {
+        return title + " (" + project + ")";
+    }
+
+    private static String asWords(String name) {
+        String words = Stream.of(WORD_BREAK.split(name))
+                             .filter(word -> !word.isEmpty())
+                             .map(word -> ABBREVIATION.matcher(word)
+                                                      .matches() ? word : word.toLowerCase(Locale.ROOT))
+                             .collect(Collectors.joining(" "));
+        return words.isEmpty() ? name : Character.toUpperCase(words.charAt(0)) + words.substring(1);
     }
 
     private static byte[] sha256(String text) {

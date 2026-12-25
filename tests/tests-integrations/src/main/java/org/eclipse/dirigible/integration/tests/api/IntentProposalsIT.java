@@ -141,14 +141,17 @@ class IntentProposalsIT extends IntegrationTest {
 
             tools:
               - name: open_ticket
+                title: New ticket
                 description: Opens a ticket.
                 create: Ticket
                 fields: [subject, note, priority]
               - name: change_ticket
+                title: Change of a ticket
                 description: Changes the note or the priority of a ticket.
                 update: Ticket
                 fields: [note, priority]
               - name: close_ticket
+                title: Closing a ticket
                 description: Closes a ticket with a reason.
                 action: CloseTicket
 
@@ -490,6 +493,14 @@ class IntentProposalsIT extends IntegrationTest {
         }
         assertThat(tools.get("open_ticket")
                         .description()).endsWith("Opens a ticket.");
+        assertThat(List.of(tools.get("open_ticket")
+                                .title(),
+                tools.get("change_ticket")
+                     .title(),
+                tools.get("close_ticket")
+                     .title(),
+                tools.get("escalate_ticket")
+                     .title())).containsExactly("New ticket", "Change of a ticket", "Closing a ticket", "Escalate ticket");
         // only the fields the tool names: never the key, the status, the read-only one or the one kept out
         assertThat(properties(tools.get("open_ticket")
                                    .inputSchema())).containsOnlyKeys("Subject", "Note", "Priority");

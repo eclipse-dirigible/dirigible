@@ -142,7 +142,7 @@ public class ${name}Controller {
 #foreach($tool in $tools)
 
     @Get("/tools/${tool.name}")
-    @Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
+    @Tool(name = "${tool.nameJava}", #if($tool.titleJava)title = "${tool.titleJava}", #{end}value = "${tool.descriptionJava}")
 #if($tool.rolesJava)
     @Roles({${tool.rolesJava}})
 #end

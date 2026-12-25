@@ -131,6 +131,11 @@ class McpEndpointTest {
         assertFalse(byId.get("inputSchema")
                         .get("additionalProperties")
                         .asBoolean());
+        assertEquals("Order by id", byId.get("title")
+                                        .asString());
+        assertEquals("Order by id", byId.get("annotations")
+                                        .get("title")
+                                        .asString());
         assertTrue(byId.get("annotations")
                        .get("readOnlyHint")
                        .asBoolean());

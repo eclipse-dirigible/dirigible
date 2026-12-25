@@ -16,17 +16,17 @@ import java.util.regex.Pattern;
 
 /**
  * The tools a hand-written class declares, read from its source: each {@code @Tool} annotation's
- * name and description (dirigible #9351), and the roles that may call it (dirigible #9805) - the
- * {@code @Roles} of the tool's own operation, or the class's when the operation carries none, as
- * the dispatcher reads them.
+ * name, title and description (dirigible #9351), and the roles that may call it (dirigible #9805) -
+ * the {@code @Roles} of the tool's own operation, or the class's when the operation carries none,
+ * as the dispatcher reads them.
  *
  * <p>
  * The application offers what the class's annotations say, not what the intent says, so a Generate
  * that leaves the class alone still has to tell the developer when the two differ. The source is
- * read as text - the class may not compile yet, and nothing here loads it. A name or a description
- * that is not written as string literals (a constant, a method call) is not read, and is answered
- * as {@code null}: unknown, never a difference. Roles are read the same way. Comments are not code:
- * an annotation written inside one declares nothing.
+ * read as text - the class may not compile yet, and nothing here loads it. A name, a title or a
+ * description that is not written as string literals (a constant, a method call) is not read, and
+ * is answered as {@code null}: unknown, never a difference. Roles are read the same way. Comments
+ * are not code: an annotation written inside one declares nothing.
  */
 final class DeclaredTools {
 
@@ -41,11 +41,13 @@ final class DeclaredTools {
      * One {@code @Tool} annotation.
      *
      * @param name the name it declares, {@code null} when it declares none or one that is not a literal
+     * @param title the title it declares, empty when it declares none, {@code null} when it is not a
+     *        literal
      * @param description the description it declares, {@code null} when it is not a literal
      * @param roles the roles that may call the operation carrying it - empty when neither the operation
      *        nor the class restricts it, {@code null} when they are not written as string literals
      */
-    record Declared(String name, String description, List<String> roles) {
+    record Declared(String name, String title, String description, List<String> roles) {
     }
 
     private DeclaredTools() {}
@@ -72,6 +74,7 @@ final class DeclaredTools {
 
     private static Declared declared(String arguments, List<String> roles) {
         String name = null;
+        String title = "";
         String description = null;
         for (String argument : split(arguments, ',')) {
             int equals = assignment(argument);
@@ -81,11 +84,14 @@ final class DeclaredTools {
             String value = text(equals < 0 ? argument : argument.substring(equals + 1));
             if ("name".equals(key)) {
                 name = value;
+            } else if ("title".equals(key)) {
+                // a unicode escape is the compiler's to translate, before any literal is read: not compared
+                title = argument.contains("\\u") ? null : value;
             } else if ("value".equals(key)) {
                 description = value;
             }
         }
-        return new Declared(name, description, roles);
+        return new Declared(name, title, description, roles);
     }
 
     /**

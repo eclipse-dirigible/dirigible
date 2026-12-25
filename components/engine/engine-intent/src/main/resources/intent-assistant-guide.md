@@ -4655,6 +4655,10 @@ Nothing is offered by default: an application without `tools:` offers no tool, a
 decision about one task, not a switch that opens an entity's whole API. Keep the list short and
 task-shaped; the description is what the assistant's model reads to decide when to call the tool, so
 write it for that reader - what the tool answers and when to use it, in one or two sentences.
+An optional `title` is what the person reads where their assistant lists the tool or asks to use it:
+a few words (`title: Find customers`), in the language of the application's people. Without it the
+title is the tool's name as words (`find_customers` reads "Find customers"), so write one only when
+that reads badly or the people read another language. It is never empty.
 
 ```yaml
 entities:
@@ -4783,7 +4787,7 @@ tools:
 - An `endpoint:` class is scaffolded once under `custom/` (a controller with the tool's name and
   description on one read operation) and is the developer's from then on; one tool per class. Use it
   when the answer needs logic the model does not express (a ranking, a join across modules).
-  An assistant is shown the name and the description on the class's own `@Tool`, not the intent's:
+  An assistant is shown the name, the title and the description on the class's own `@Tool`, not the intent's:
   Generate never rewrites the class and only warns when the two differ. So when the developer asks to
   rename or re-describe an `endpoint:` tool whose class exists, change the intent AND tell them the
   `@Tool` in `custom/` must be changed by hand to match.

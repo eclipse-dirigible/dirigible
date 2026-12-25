@@ -87,7 +87,7 @@ class ToolCatalogue {
         });
         Map<String, List<ToolDefinition>> renamed = new TreeMap<>();
         byGroupName.forEach((groupName, tools) -> renamed.put(groupName, tools.stream()
-                                                                              .map(tool -> tool.named(groupName))
+                                                                              .map(tool -> tool.inGroup(groupName))
                                                                               .toList()));
         return renamed;
     }
@@ -126,8 +126,8 @@ class ToolCatalogue {
                 String name = ToolDeclarations.nameOf(route.method());
                 byProject.computeIfAbsent(entry.project(), key -> new TreeMap<>())
                          .computeIfAbsent(name, key -> new ArrayList<>())
-                         .add(new ToolDefinition(name, tool.value()
-                                                           .trim(),
+                         .add(new ToolDefinition(name, ToolDeclarations.titleOf(route.method()), tool.value()
+                                                                                                     .trim(),
                                  entry, route));
             }
         }

@@ -160,6 +160,7 @@ class IntentAggregateToolIT extends IntegrationTest {
 
             tools:
               - name: sales_analysis
+                title: Sales in numbers
                 description: Counts sales and sums and averages what they brought, by period, customer, city, channel or status.
                 aggregate: Sale
                 dimensions: [soldOn, paidAt, customer, region, city, channel, Status]
@@ -222,7 +223,13 @@ class IntentAggregateToolIT extends IntegrationTest {
         generateProject();
         requirePerspectiveRoleOfRegion();
         // an aggregate is an operation of its entity's own generated controller
-        assertThat(generated("gen/" + PROJECT + "/api/sale/SaleController.java")).contains("@Tool(name = \"" + ANALYSIS + "\"")
+        assertThat(generated("gen/" + PROJECT + "/api/sale/SaleController.java"))
+                                                                                 .contains("@Tool(name = \"" + ANALYSIS
+                                                                                         + "\", title = \"Sales in numbers\", value")
+                                                                                 // a tool without a title is generated as before there was
+                                                                                 // one
+                                                                                 .contains("@Tool(name = \"" + OVERVIEW
+                                                                                         + "\", value = \"Counts sales by city.\")")
                                                                                  .contains("@Get(\"/tools/" + ANALYSIS + "\")")
                                                                                  .contains("@Get(\"/tools/" + OVERVIEW + "\")")
                                                                                  .contains("@Get(\"/tools/" + PAID + "\")");
@@ -281,6 +288,7 @@ class IntentAggregateToolIT extends IntegrationTest {
         Map<String, Tool> tools = toolsOf(admin);
         assertThat(tools).containsOnlyKeys(ANALYSIS, OVERVIEW, PAID);
         Tool analysis = tools.get(ANALYSIS);
+        assertThat(analysis.title()).isEqualTo("Sales in numbers");
         assertThat(analysis.description()).isEqualTo(
                 "Counts sales and sums and averages what they brought, by period, customer, city, channel or status.");
         Map<String, Map<String, Object>> arguments = properties(analysis.inputSchema());

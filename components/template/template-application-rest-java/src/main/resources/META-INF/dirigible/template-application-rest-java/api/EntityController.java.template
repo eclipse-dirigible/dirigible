@@ -334,7 +334,7 @@ public class ${name}Controller {
 #if($tool.kind == "create")
 
     @Post("/tools/${tool.name}")
-    @Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
+    @Tool(name = "${tool.nameJava}", #if($tool.titleJava)title = "${tool.titleJava}", #{end}value = "${tool.descriptionJava}")
 #if($tool.rolesJava)
     @Roles({${tool.rolesJava}})
 #end
@@ -376,7 +376,7 @@ public class ${name}Controller {
 #else
 
     @Put("/tools/${tool.name}/{id}")
-    @Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
+    @Tool(name = "${tool.nameJava}", #if($tool.titleJava)title = "${tool.titleJava}", #{end}value = "${tool.descriptionJava}")
 #if($tool.rolesJava)
     @Roles({${tool.rolesJava}})
 #end
@@ -478,7 +478,7 @@ public class ${name}Controller {
     }
 
     @Get("/tools/${tool.name}")
-    @Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
+    @Tool(name = "${tool.nameJava}", #if($tool.titleJava)title = "${tool.titleJava}", #{end}value = "${tool.descriptionJava}")
 #if($tool.rolesJava)
     @Roles({${tool.rolesJava}})
 #end
@@ -663,7 +663,7 @@ public class ${name}Controller {
 #if($tool.kind == "read")
 
     @Get("/tools/${tool.name}/{id}")
-    @Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
+    @Tool(name = "${tool.nameJava}", #if($tool.titleJava)title = "${tool.titleJava}", #{end}value = "${tool.descriptionJava}")
 #if($tool.rolesJava)
     @Roles({${tool.rolesJava}})
 #end
@@ -686,7 +686,7 @@ public class ${name}Controller {
     }
 
     @Get("/tools/${tool.name}")
-    @Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
+    @Tool(name = "${tool.nameJava}", #if($tool.titleJava)title = "${tool.titleJava}", #{end}value = "${tool.descriptionJava}")
 #if($tool.rolesJava)
     @Roles({${tool.rolesJava}})
 #end

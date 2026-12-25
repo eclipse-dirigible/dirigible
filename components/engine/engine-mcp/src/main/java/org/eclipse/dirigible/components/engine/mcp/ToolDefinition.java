@@ -17,20 +17,22 @@ import org.eclipse.dirigible.engine.java.controller.Route;
  *
  * @param name the name the tool is called by: in its project's endpoint the declared one, in the
  *        group's the one {@link ToolDeclarations#groupNameOf} gives it
+ * @param title what a person reads for the tool: in its project's endpoint
+ *        {@link ToolDeclarations#titleOf}, in the group's {@link ToolDeclarations#groupTitleOf}
  * @param description what the operation answers, written for the model
  * @param entry the controller the operation belongs to
  * @param route the operation
  */
-record ToolDefinition(String name, String description, ControllerEntry entry, Route route) {
+record ToolDefinition(String name, String title, String description, ControllerEntry entry, Route route) {
 
     /**
-     * The same operation offered under another name.
+     * The same operation as the group's endpoint offers it.
      *
-     * @param offeredAs the name
-     * @return the tool under that name
+     * @param groupName the name in the group
+     * @return the tool under that name, its title naming the project
      */
-    ToolDefinition named(String offeredAs) {
-        return new ToolDefinition(offeredAs, description, entry, route);
+    ToolDefinition inGroup(String groupName) {
+        return new ToolDefinition(groupName, ToolDeclarations.groupTitleOf(entry.project(), title), description, entry, route);
     }
 
     /**

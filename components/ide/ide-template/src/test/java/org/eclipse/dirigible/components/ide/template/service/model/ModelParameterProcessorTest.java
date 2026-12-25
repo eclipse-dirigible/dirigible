@@ -3074,6 +3074,7 @@ class ModelParameterProcessorTest {
         customer.put("roleWrite", "bookstore.Customers.CustomerFullAccess,Sales");
         Map<String, Object> tool = new LinkedHashMap<>();
         tool.put("name", "find_customers");
+        tool.put("title", "Find \"good\" customers");
         tool.put("description", "Finds \"good\" customers.");
         tool.put("kind", "search");
         tool.put("fields", List.of("Id", "Name", "Since"));
@@ -3087,6 +3088,7 @@ class ModelParameterProcessorTest {
 
         assertEquals("FindCustomers", tool.get("javaName"));
         assertEquals("find_customers", tool.get("nameJava"));
+        assertEquals("Find \\\"good\\\" customers", tool.get("titleJava"));
         assertEquals("Finds \\\"good\\\" customers.", tool.get("descriptionJava"));
         assertEquals("\"bookstore.Customers.CustomerReadOnly\", \"Sales\", \"bookstore.Customers.CustomerFullAccess\"",
                 tool.get("rolesJava"));
