@@ -13,7 +13,7 @@ What CI runs, and what the PR gate leaves out. The rest is in [`ci.md`](ci.md): 
 
 Each database leg is sharded into four parallel matrix jobs, selected by tag expression. The wall clock of a run is therefore its slowest shard, not the whole ~2h30 suite:
 
-- `api`: `!ui & !slow & !upgrade & !perf`, itself run as two hash partitions, `api-1` / `api-2`
+- `api`: `!ui & !slow & !upgrade & !perf`, itself run as three hash partitions, `api-1` / `api-2` / `api-3`
 - `ui`: `ui & !slow & !sample & !camel`, likewise run as `ui-1` / `ui-2`
 - `samples`: `ui & !slow & (sample | camel)`
 - `slow`: `slow`

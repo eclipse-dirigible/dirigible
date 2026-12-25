@@ -5,7 +5,7 @@ name: Nightly Integration Tests
 # PRs run the fast "smoke-tests" job (see pull-request.yml). Runs on a nightly schedule and on
 # demand; the same full suite also runs on every push to master (see build.yml). Like build.yml, the
 # suite is sharded into four tag-selected slices (api / ui / samples / slow) that run in parallel,
-# "api" and "ui" themselves as two hash partitions each (api-1 / api-2, ui-1 / ui-2), so the
+# "api" and "ui" themselves as hash partitions (api-1 / api-2 / api-3, ui-1 / ui-2), so the
 # wall-clock time is the slowest shard, not the whole suite. build.yml carries the description of what each shard selects and the
 # measured shard times behind the job timeout; keep the two matrices identical.
 on:
@@ -26,10 +26,13 @@ jobs:
         shard:
           - name: api-1
             groups: "!ui & !slow & !upgrade & !perf"
-            partition: "1/2"
+            partition: "1/3"
           - name: api-2
             groups: "!ui & !slow & !upgrade & !perf"
-            partition: "2/2"
+            partition: "2/3"
+          - name: api-3
+            groups: "!ui & !slow & !upgrade & !perf"
+            partition: "3/3"
           - name: ui-1
             groups: "ui & !slow & !sample & !camel"
             partition: "1/2"
@@ -249,10 +252,13 @@ jobs:
         shard:
           - name: api-1
             groups: "!ui & !slow & !upgrade & !perf"
-            partition: "1/2"
+            partition: "1/3"
           - name: api-2
             groups: "!ui & !slow & !upgrade & !perf"
-            partition: "2/2"
+            partition: "2/3"
+          - name: api-3
+            groups: "!ui & !slow & !upgrade & !perf"
+            partition: "3/3"
           - name: ui-1
             groups: "ui & !slow & !sample & !camel"
             partition: "1/2"
