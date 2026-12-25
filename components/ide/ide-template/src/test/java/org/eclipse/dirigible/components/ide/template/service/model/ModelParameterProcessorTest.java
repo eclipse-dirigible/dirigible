@@ -3097,7 +3097,7 @@ class ModelParameterProcessorTest {
 
         assertEquals("SalesAnalysis", tool.get("javaName"));
         assertEquals(Boolean.TRUE, tool.get("hasPeriods"));
-        assertEquals(Boolean.FALSE, tool.get("hasRelations"));
+        assertEquals(Boolean.FALSE, tool.get("hasLabels"));
         // a dimension is called Count, so the number of records takes another name
         assertNotEquals("Count", tool.get("countName"));
         List<Map<String, Object>> measures = (List<Map<String, Object>>) tool.get("measures");
@@ -3192,6 +3192,55 @@ class ModelParameterProcessorTest {
                                            .get("readRolesJava"));
         assertEquals("", labels.get(0)
                                .get("perspectiveRoleJava"));
+    }
+
+    /**
+     * #9794: an aggregate grouped by a relation names its groups through the same label method, so with
+     * the target's read gate, as a read or a search of the entity does - and a relation its dropdown
+     * can only show by its key has no label to ask for.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void anAggregateNamesItsGroupsThroughTheTargetsReadGate() {
+        Map<String, Object> country = toOne("Country", "Name");
+        Map<String, Object> region = toOne("Region", "Id");
+        Map<String, Object> customer =
+                entity("Customer", "Customers", property("Id", "INTEGER"), property("City", "VARCHAR"), country, region);
+        Map<String, Object> tool = new LinkedHashMap<>();
+        tool.put("name", "customers_by");
+        tool.put("description", "Counts customers.");
+        tool.put("kind", "aggregate");
+        tool.put("dimensions", List.of(dimension("City", "value"), dimension("Country", "relation"), dimension("Region", "relation")));
+        customer.put("tools", List.of(tool));
+        Map<String, Object> target = entity("Country", "Settings", property("Id", "INTEGER"), property("Name", "VARCHAR"));
+        target.put("roleRead", "crm.Country.ReadOnly");
+        target.put("roleWrite", "crm.Country.FullAccess");
+        target.put("perspectiveRole", "Geography");
+
+        ModelParameterProcessor.process(model(customer, target, entity("Region", "Settings", property("Id", "INTEGER"))), javaParameters());
+
+        assertEquals(
+                List.of(Map.of("name", "Country", "targetRepository", "countryRepository", "targetKey", "Id", "targetText", "Name",
+                        "readRolesJava", "crm.Country.ReadOnly,crm.Country.FullAccess", "perspectiveRoleJava", "Geography")),
+                customer.get("toolLabels"));
+        List<Map<String, Object>> dimensions = (List<Map<String, Object>>) tool.get("dimensions");
+        assertEquals(Boolean.TRUE, tool.get("hasLabels"));
+        assertFalse(dimensions.get(0)
+                              .containsKey("labelled"));
+        assertEquals(Boolean.TRUE, dimensions.get(1)
+                                             .get("labelled"));
+        assertEquals(Boolean.FALSE, dimensions.get(2)
+                                              .get("labelled"));
+    }
+
+    private static Map<String, Object> toOne(String target, String shown) {
+        Map<String, Object> relation = property(target, "INTEGER");
+        relation.put("widgetType", "DROPDOWN");
+        relation.put("relationshipEntityName", target);
+        relation.put("relationshipEntityPerspectiveName", "Settings");
+        relation.put("widgetDropDownKey", "Id");
+        relation.put("widgetDropDownValue", shown);
+        return relation;
     }
 
     @SafeVarargs
