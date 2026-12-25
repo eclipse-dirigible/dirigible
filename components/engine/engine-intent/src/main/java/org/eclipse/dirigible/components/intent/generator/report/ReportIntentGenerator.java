@@ -434,8 +434,9 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         String baseAlias = tableAlias(report.getSource() == null ? report.getName() : report.getSource());
         String baseTable;
         if (union != null) {
-            baseTable = union.view()
-                             .viewName();
+            baseTable = balance && report.hasCorrespondence() ? UNION_ROWS
+                    : union.view()
+                           .viewName();
         } else {
             baseTable = report.getSource() == null ? "" : IntentNaming.tableName(context, report.getSource());
         }
@@ -448,7 +449,9 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         Map<String, WidgetDimension> dimensionColumns = new LinkedHashMap<>();
         Map<String, Map<String, Object>> measureColumns = new LinkedHashMap<>();
         List<ViewArtifact> views = new ArrayList<>();
-        if (union != null) {
+        // A general ledger reads its union inside its own view (prepareCorrespondence), so no view hangs
+        // off another one - a view another reads cannot be replaced on a later publish.
+        if (union != null && !(balance && report.hasCorrespondence())) {
             views.add(union.view());
         }
 
@@ -463,7 +466,8 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         // structure becomes a named database object other reports and external tools can read.
         CorrespondencePrepared correspondence = null;
         if (balance && report.hasCorrespondence()) {
-            correspondence = prepareCorrespondence(context, model, source, baseAlias, baseTable, report, aggregated);
+            correspondence = prepareCorrespondence(context, model, source, baseAlias, baseTable, report, aggregated,
+                    union == null ? null : union.view());
         }
 
         StatementQuery statementQuery = null;
@@ -1624,10 +1628,22 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             columns.add(unionColumn(union, ReportUnion.OPENING, member.isOpening() ? "CAST(1 AS INTEGER)" : "CAST(0 AS INTEGER)"));
         }
         if (report.isLedgerKind()) {
-            columns.add(unionColumn(union, ReportUnion.DEBIT, signedSum(member.getDebit(), qualify)));
-            columns.add(unionColumn(union, ReportUnion.CREDIT, signedSum(member.getCredit(), qualify)));
+            String debit = signedSum(member.getDebit(), qualify);
+            String credit = signedSum(member.getCredit(), qualify);
+            if (report.isBalance() && report.hasCorrespondence()) {
+                // Exact in every arm, a double and another model's amount included: a document's total less
+                // one of its lines has to be the total of the others (isExact).
+                debit = "CAST(" + debit + " AS " + ALLOCATION_TYPE + ")";
+                credit = "CAST(" + credit + " AS " + ALLOCATION_TYPE + ")";
+            }
+            columns.add(unionColumn(union, ReportUnion.DEBIT, debit));
+            columns.add(unionColumn(union, ReportUnion.CREDIT, credit));
             if (report.isLedger()) {
-                columns.addAll(ledgerOrderColumns(report, member, entryKey, lineKey));
+                columns.add(unionColumn(union, ReportUnion.ORDINAL, String.valueOf(report.getUnion()
+                                                                                         .indexOf(member))));
+            }
+            if (ReportUnion.readsEntries(report)) {
+                columns.addAll(entryColumns(union, entryKey, lineKey));
             }
         } else {
             columns.add(unionColumn(union, ReportUnion.AMOUNT, signedSum(member.getAmount(), qualify)));
@@ -1636,17 +1652,12 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
-     * The ordering columns a union under {@code kind: ledger} carries (dirigible #9336), so its running
-     * balance has one deterministic order across the members: the member's position (the
-     * opening-register flag the view already carries sorts a register first), its document and its own
-     * key.
+     * The document and the own key of each union row: what {@code kind: ledger} orders its running
+     * balance by, after the member's position (dirigible #9336), and what finds a line's counter-side
+     * (dirigible #9567). A row of a member without a document has none.
      */
-    private static List<Map<String, Object>> ledgerOrderColumns(ReportIntent report, ReportUnionMemberIntent member, String entryKey,
-            String lineKey) {
-        String union = report.getName();
-        return List.of(unionColumn(union, ReportUnion.ORDINAL, String.valueOf(report.getUnion()
-                                                                                    .indexOf(member))),
-                unionColumn(union, ReportUnion.ENTRY, entryKey == null ? "CAST(NULL AS INTEGER)" : entryKey),
+    private static List<Map<String, Object>> entryColumns(String union, String entryKey, String lineKey) {
+        return List.of(unionColumn(union, ReportUnion.ENTRY, entryKey == null ? "CAST(NULL AS INTEGER)" : entryKey),
                 unionColumn(union, ReportUnion.LINE, lineKey));
     }
 
@@ -1926,7 +1937,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             return null;
         }
         String correspondent = source.getName() + CORRESPONDENT_SUFFIX;
-        String keyColumn = keyColumn(source);
+        String keyColumn = keyColumn(source, report);
         String baseDebit = "COALESCE(" + debit.qualified() + ", 0)";
         String baseCredit = "COALESCE(" + credit.qualified() + ", 0)";
         String counterDebit = "COALESCE(" + correspondent + "." + quote(debit.physicalColumn) + ", 0)";
@@ -1953,6 +1964,16 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
 
     /** The entry-date column every generated correspondence view exposes - the window's driver. */
     private static final String VIEW_ENTRY_DATE = "ENTRY_DATE";
+
+    /** The opening-register flag a correspondence view over such a union exposes (dirigible #9567). */
+    private static final String VIEW_OPENING_REGISTER = "OPENING_REGISTER";
+
+    /**
+     * The union's rows inside a correspondence view (dirigible #9567). Every generated table and view
+     * has an underscore in its name, so none can be this one: H2 reads an existing view rather than a
+     * WITH of the same name, and a report's earlier {@code _UNION} view stays in the database.
+     */
+    private static final String UNION_ROWS = "UnionRows";
 
     /** The allocated line-level amounts every generated correspondence view exposes. */
     private static final String VIEW_ALLOCATED_DEBIT = "ALLOCATED_DEBIT";
@@ -1991,11 +2012,18 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * query is built by the same {@link #buildQuery} as every plain report, so the editor's visual
      * builder still owns it.
      *
+     * <p>
+     * Over a union (dirigible #9567) the source is the union's rows, declared at the head of the view:
+     * the counter-side and the document totals are its rows of the same entry. A row without a document
+     * - an opening register's - finds neither, so it keeps its full amount in the empty bucket, like a
+     * line whose document has nothing on the counter side.
+     *
+     * @param unionView the union's rows when the report reads a union, or null
      * @return the prepared split, or null when the axis cannot resolve - the flat emission then runs
      *         and warns, exactly as before
      */
     private static CorrespondencePrepared prepareCorrespondence(IntentGenerationContext context, IntentModel model, EntityIntent source,
-            String baseAlias, String baseTable, ReportIntent report, boolean aggregated) {
+            String baseAlias, String baseTable, ReportIntent report, boolean aggregated, ViewArtifact unionView) {
         if (source == null || documentColumn(source, report) == null) {
             return null;
         }
@@ -2045,6 +2073,10 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         // The fixed structural columns claim their names first, so a dimension that happens to
         // humanize to one of them takes a suffixed name instead of colliding.
         Set<String> usedNames = new LinkedHashSet<>(List.of(VIEW_ENTRY_DATE, VIEW_ALLOCATED_DEBIT, VIEW_ALLOCATED_CREDIT));
+        String openingFlag = openingFlag(context, model, source, baseAlias, report, viewJoins);
+        if (openingFlag != null) {
+            usedNames.add(VIEW_OPENING_REGISTER);
+        }
 
         for (ResolvedDimension dimension : dimensions) {
             Map<String, Object> emitted = dimension.column();
@@ -2096,15 +2128,19 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         }
 
         viewSelects.add(date.qualified() + " as " + quote(VIEW_ENTRY_DATE));
+        if (openingFlag != null) {
+            viewSelects.add(openingFlag + " as " + quote(VIEW_OPENING_REGISTER));
+        }
         viewSelects.add(allocatedDebit + " as " + quote(VIEW_ALLOCATED_DEBIT));
         viewSelects.add(allocatedCredit + " as " + quote(VIEW_ALLOCATED_CREDIT));
 
         String dateColumn = baseAlias + "." + quote(VIEW_ENTRY_DATE);
         String debitColumn = baseAlias + "." + quote(VIEW_ALLOCATED_DEBIT);
         String creditColumn = baseAlias + "." + quote(VIEW_ALLOCATED_CREDIT);
-        String opening = dateColumn + " < :fromDate";
-        String period = dateColumn + " >= :fromDate AND " + dateColumn + " <= :toDate";
-        String closing = dateColumn + " <= :toDate";
+        String[] windows = balanceWindows(dateColumn, openingFlag == null ? null : baseAlias + "." + quote(VIEW_OPENING_REGISTER));
+        String opening = windows[0];
+        String period = windows[1];
+        String closing = windows[2];
         columns.add(windowColumn(baseAlias, VIEW_ALLOCATED_DEBIT, opening, debitColumn, "Opening Debit"));
         columns.add(windowColumn(baseAlias, VIEW_ALLOCATED_CREDIT, opening, creditColumn, "Opening Credit"));
         columns.add(windowColumn(baseAlias, VIEW_ALLOCATED_DEBIT, period, debitColumn, "Debit"));
@@ -2155,7 +2191,16 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         String viewWhere = staticConditions == null ? rawWhere(filter, scope, null)
                 : (staticConditions.isEmpty() ? null : predicate(staticConditions));
 
-        StringBuilder view = new StringBuilder("SELECT ").append(String.join(", ", viewSelects));
+        StringBuilder view = new StringBuilder();
+        if (unionView != null) {
+            view.append("WITH ")
+                .append(quote(baseTable))
+                .append(" AS (")
+                .append(unionView.query())
+                .append(")\n");
+        }
+        view.append("SELECT ")
+            .append(String.join(", ", viewSelects));
         view.append("\nFROM ")
             .append(quote(baseTable))
             .append(" as ")
@@ -2226,7 +2271,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     private static String documentTotal(EntityIntent source, String baseAlias, String baseTable, ReportIntent report, ColumnRef amount) {
         String alias = source.getName() + DOCUMENT_TOTAL_SUFFIX;
         String documentColumn = documentColumn(source, report);
-        String keyColumn = keyColumn(source);
+        String keyColumn = keyColumn(source, report);
         return "(SELECT SUM(COALESCE(" + alias + "." + quote(amount.physicalColumn) + ", 0)) FROM " + quote(baseTable) + " as " + alias
                 + " WHERE " + alias + "." + quote(documentColumn) + " = " + baseAlias + "." + quote(documentColumn) + " AND " + alias + "."
                 + quote(keyColumn) + " <> " + baseAlias + "." + quote(keyColumn) + ")";
@@ -2270,10 +2315,14 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
 
     /**
      * The FK column on the source that groups its lines into one document - the first hop of the
-     * balance {@code date}, which is the relation to the journal entry / voucher. Null when the date is
-     * not such a path (the parser rejects that combination; generation only has to stay quiet).
+     * balance {@code date}, which is the relation to the journal entry / voucher. A union exposes its
+     * members' as a column of its own. Null when the date is not such a path (the parser rejects that
+     * combination; generation only has to stay quiet).
      */
     private static String documentColumn(EntityIntent source, ReportIntent report) {
+        if (report.isUnion()) {
+            return column(source.getName(), ReportUnion.ENTRY);
+        }
         String date = report.getDate() == null ? ""
                 : report.getDate()
                         .trim();
@@ -2285,8 +2334,14 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         return relation == null ? null : column(source.getName(), relation.getName());
     }
 
-    /** The source's primary-key column - how a line is excluded from its own correspondent bucket. */
-    private static String keyColumn(EntityIntent source) {
+    /**
+     * The source's primary-key column - how a line is excluded from its own correspondent bucket - or
+     * the column a union exposes its members' keys as.
+     */
+    private static String keyColumn(EntityIntent source, ReportIntent report) {
+        if (report.isUnion()) {
+            return column(source.getName(), ReportUnion.LINE);
+        }
         FieldIntent primaryKey = primaryKeyOf(source);
         return column(source.getName(), primaryKey == null ? "id" : primaryKey.getName());
     }
@@ -2662,10 +2717,8 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         String dateColumn = date.qualified();
         String documentColumn = documentColumn(source, report);
         boolean union = report.isUnion();
-        String entryKey = union ? baseAlias + "." + quote(column(source.getName(), ReportUnion.ENTRY))
-                : documentColumn == null ? "CAST(NULL AS INTEGER)" : baseAlias + "." + quote(documentColumn);
-        String lineKey =
-                union ? baseAlias + "." + quote(column(source.getName(), ReportUnion.LINE)) : baseAlias + "." + quote(keyColumn(source));
+        String entryKey = documentColumn == null ? "CAST(NULL AS INTEGER)" : baseAlias + "." + quote(documentColumn);
+        String lineKey = baseAlias + "." + quote(keyColumn(source, report));
         // Under a union the rows are ordered by date, then the opening register's rows, then the members in
         // the order they are declared, then document and key (dirigible #9336).
         String rank = union
@@ -2689,8 +2742,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             // Over a union the sibling lines are the view's rows of the same entry - only the member whose
             // date hangs off a document has one, so a register row faces nothing (dirigible #9567).
             correspondents = correspondents(context, model, source, baseTable, report, debit, credit, entryKey, lineKey, periodLines,
-                    union ? column(source.getName(), ReportUnion.ENTRY) : documentColumn,
-                    union ? column(source.getName(), ReportUnion.LINE) : keyColumn(source));
+                    documentColumn, keyColumn(source, report));
         }
 
         List<String> aliases = new ArrayList<>();

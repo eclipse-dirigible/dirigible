@@ -17030,11 +17030,12 @@ public final class IntentParser {
             }
             if (ledger) {
                 validateLedgerUnionAmounts(model, entity, member, memberSubject, issues);
-                if (report.isLedger() && entity.getFields()
-                                               .stream()
-                                               .noneMatch(FieldIntent::isPrimaryKey)) {
-                    issues.add(memberSubject + " needs a primaryKey on [" + name
-                            + "] - the running balance orders a member's lines by their key");
+                if (ReportUnion.readsEntries(report) && entity.getFields()
+                                                              .stream()
+                                                              .noneMatch(FieldIntent::isPrimaryKey)) {
+                    issues.add(memberSubject + " needs a primaryKey on [" + name + "] - "
+                            + (report.isLedger() ? "the running balance orders a member's lines by their key"
+                                    : "correspondence tells a member's lines apart by their key"));
                 }
             }
             if (!isBlank(member.getDue())) {
@@ -17088,20 +17089,26 @@ public final class IntentParser {
     /**
      * A union under a ledger kind (dirigible #8298): the rows of an opening-balance register beside the
      * posted lines, so the opening columns read both. The report's own {@code date}/{@code debit}/
-     * {@code credit} are the union's logical columns and default to them; a statement's cash basis and
-     * a balance's correspondence read one document's sibling lines, and an account analysis needs a key
-     * to run its balance in - none of which a union has. An account analysis lists each line's
-     * counter-accounts from the union's own rows of the same entry (dirigible #9567).
+     * {@code credit} are the union's logical columns and default to them. {@code correspondence:} reads
+     * the counter-side of a line from the union's own rows of the same entry (dirigible #9567); a
+     * statement's cash basis still reads one source's document.
      */
     private static void validateLedgerUnion(IntentModel model, ReportIntent report, String subject, List<String> issues) {
         if (report.isLedger()) {
             validateLedgerUnionAccount(model, report, subject, issues);
         }
-        if (report.isLedger() && report.hasCorrespondence()) {
+        for (String name : ReportUnion.passThroughColumns(report)) {
+            // Compared as the physical column: Entry and entry are one column of the union.
+            String column = IntentNaming.upperSnake(name);
+            if (UNION_AMOUNT_COLUMNS.contains(column) || ReportUnion.readsEntries(report) && UNION_LEDGER_ORDER_COLUMNS.contains(column)) {
+                issues.add(subject + " column [" + name + "] is a name the union's own columns take - rename it");
+            }
+        }
+        if (report.hasCorrespondence()) {
             validateLedgerUnionCorrespondence(model, report, subject, issues);
-        } else if (report.hasCorrespondence() || !isBlank(report.getCashAccounts())) {
-            issues.add(subject + " cannot be combined with correspondence/cashAccounts - those read the sibling lines of one source's"
-                    + " document");
+        }
+        if (!isBlank(report.getCashAccounts())) {
+            issues.add(subject + " cannot be combined with cashAccounts - it reads the sibling lines of one source's document");
         }
         if (isBlank(report.getDate())) {
             report.setDate(ReportUnion.DATE);
@@ -17126,8 +17133,7 @@ public final class IntentParser {
 
     /**
      * An account analysis over a union (dirigible #9336): its {@code account} is a to-one column every
-     * member maps, and the ordering columns the view adds for the running balance are not a name a
-     * pass-through column may take.
+     * member maps.
      */
     private static void validateLedgerUnionAccount(IntentModel model, ReportIntent report, String subject, List<String> issues) {
         String account = isBlank(report.getAccount()) ? null
@@ -17138,18 +17144,13 @@ public final class IntentParser {
             issues.add(subject + " account [" + account + "] is not a to-one column of the union - pass it through on every member as"
                     + " columns: { " + account + ": <to-one relation> }");
         }
-        for (String name : ReportUnion.passThroughColumns(report)) {
-            if (UNION_LEDGER_ORDER_COLUMNS.contains(name)) {
-                issues.add(subject + " column [" + name + "] is a name the ledger's ordering columns take - rename it");
-            }
-        }
     }
 
     /**
-     * The counter-accounts of an account analysis over a union (dirigible #9567) are the union's rows
-     * of the line's entry, and only a member whose {@code date:} hangs off a document has one - the
-     * posted lines. Exactly one member may: two would number their entries independently, and one entry
-     * number would pair the lines of two documents.
+     * The counter-accounts of an account analysis or a general ledger over a union (dirigible #9567)
+     * are the union's rows of the line's entry, and only a member whose {@code date:} hangs off a
+     * document has one - the posted lines. Exactly one member may: two would number their entries
+     * independently, and one entry number would pair the lines of two documents.
      */
     private static void validateLedgerUnionCorrespondence(IntentModel model, ReportIntent report, String subject, List<String> issues) {
         List<String> documented = new ArrayList<>();
@@ -17171,14 +17172,22 @@ public final class IntentParser {
             }
         }
         if (documented.size() != 1) {
-            issues.add(subject + " correspondence lists the counter-accounts of a line's entry, so exactly one member's date: must hang"
-                    + " off its journal entry (<relation>.<field> over a to-one relation) - found " + documented);
+            issues.add(subject + " correspondence reads the counter-accounts of a line's entry, so exactly one member of this model"
+                    + " must take its date: off its journal entry (<relation>.<field> over a to-one relation) - found " + documented);
         }
     }
 
-    /** The columns a union under {@code kind: ledger} adds to order its running balance. */
+    /**
+     * The physical names of the columns a union adds to order a running balance and to find a line's
+     * document.
+     */
     private static final Set<String> UNION_LEDGER_ORDER_COLUMNS =
-            Set.of(ReportUnion.ENTRY, ReportUnion.LINE, ReportUnion.ORDINAL, ReportUnion.OPENING);
+            Set.of(IntentNaming.upperSnake(ReportUnion.ENTRY), IntentNaming.upperSnake(ReportUnion.LINE),
+                    IntentNaming.upperSnake(ReportUnion.ORDINAL), IntentNaming.upperSnake(ReportUnion.OPENING));
+
+    /** The physical names of the amounts every union under a ledger kind has. */
+    private static final Set<String> UNION_AMOUNT_COLUMNS =
+            Set.of(IntentNaming.upperSnake(ReportUnion.DEBIT), IntentNaming.upperSnake(ReportUnion.CREDIT));
 
     /** One member of a union under a ledger kind names its debit and credit, and no signed amount. */
     private static void validateLedgerUnionMember(ReportUnionMemberIntent member, String memberSubject, List<String> issues) {

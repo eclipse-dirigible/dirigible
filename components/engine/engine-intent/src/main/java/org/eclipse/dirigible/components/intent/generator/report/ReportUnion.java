@@ -49,9 +49,9 @@ public final class ReportUnion {
     public static final String DEBIT = "debit";
     /** The credit side, of a union under a ledger kind (dirigible #8298). */
     public static final String CREDIT = "credit";
-    /** The member's document key, of a union under {@code kind: ledger} (dirigible #9336). */
+    /** The member's document key, of a union that reads its entries ({@link #readsEntries}). */
     public static final String ENTRY = "entry";
-    /** The member's own primary key, of a union under {@code kind: ledger} (dirigible #9336). */
+    /** The member's own primary key, of a union that reads its entries ({@link #readsEntries}). */
     public static final String LINE = "line";
     /** The member's order among the union's members, of a union under {@code kind: ledger}. */
     public static final String ORDINAL = "ordinal";
@@ -341,6 +341,18 @@ public final class ReportUnion {
         return report.getUnion()
                      .stream()
                      .anyMatch(member -> member != null && member.isOpening());
+    }
+
+    /**
+     * Whether the report reads which document and line a union row is: an account analysis orders its
+     * running balance by them (dirigible #9336), and {@code correspondence:} finds the other lines of a
+     * line's document by them (dirigible #9567).
+     *
+     * @param report the union report
+     * @return whether the union carries the {@link #ENTRY} and {@link #LINE} columns
+     */
+    public static boolean readsEntries(ReportIntent report) {
+        return report.isLedger() || report.hasCorrespondence();
     }
 
     private static FieldIntent field(String name, String type, boolean required) {
