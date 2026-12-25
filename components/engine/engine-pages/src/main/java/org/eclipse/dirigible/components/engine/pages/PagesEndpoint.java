@@ -62,7 +62,9 @@ class PagesEndpoint {
     }
 
     /**
-     * Serves a page of a project's site to anyone.
+     * Serves a page of a project's site to anyone. A route the project's {@code .access} constraints
+     * reserve for a role is not among them: no one is asked who they are here, so it is answered as a
+     * page the site does not have, also to a caller who sent credentials.
      *
      * @param project the project
      * @param request the request
