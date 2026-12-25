@@ -413,7 +413,9 @@ public final class ToolSupport {
      * create and an update, proposes to write -, a search with the properties it is narrowed by and
      * looks for text in, and an aggregate with what {@link #aggregate} adds. A member kept out of tools
      * is in none of the lists. A read and a search name in {@code labels} the to-one relations among
-     * their properties that are answered with their target's label too (#9558).
+     * their properties that are answered with their target's label too (#9558); a create and an update
+     * the ones their review shows by it, and an update in {@code recordLabel} the property its review
+     * names the record by (#9728).
      *
      * @param entity the entity
      * @param model the intent
@@ -441,6 +443,13 @@ public final class ToolSupport {
                 // a tool that proposes writes what it names, never "every member"
                 entry.put("kind", tool.getCreate() != null ? Kind.CREATE.key() : Kind.UPDATE.key());
                 entry.put("fields", properties(tool.getFields(), members));
+                // the review names what a relation points at to the person who confirms - never to the
+                // assistant, so a label kept out of tools is shown there (#9728)
+                putLabels(entry, members, model, otherModels, true);
+                String label = IntentEntities.viewLabelFieldOf(entity, null);
+                if (tool.getUpdate() != null && !label.isEmpty()) {
+                    entry.put("recordLabel", label);
+                }
                 tools.add(entry);
                 continue;
             }
@@ -448,10 +457,7 @@ public final class ToolSupport {
             List<String> answered = tool.getFields()
                                         .isEmpty() ? offered(members) : properties(tool.getFields(), members);
             entry.put("fields", withKey(answered, entity, model));
-            List<Map<String, Object>> labels = labels((List<?>) entry.get("fields"), members, model, otherModels);
-            if (!labels.isEmpty()) {
-                entry.put("labels", labels);
-            }
+            putLabels(entry, members, model, otherModels, false);
             if (search) {
                 entry.put("by", properties(tool.getBy(), members));
                 entry.put("text", properties(tool.getText(), members));
@@ -765,13 +771,14 @@ public final class ToolSupport {
     }
 
     /**
-     * The to-one relations among the answered properties whose target may be named by its label
-     * (#9558): not a subset, whose value is a list of keys, and not one whose label is kept out of
-     * tools. A target of another model brings the roles that may read it, which this model does not
-     * hold.
+     * Puts the entry's {@code labels}: the to-one relations among its {@code fields} whose target may
+     * be named by its label (#9558) - not a subset, whose value is a list of keys, and, unless only the
+     * person reads it, not one whose label is kept out of tools. A target of another model brings the
+     * roles that may read it, which this model does not hold.
      */
-    private static List<Map<String, Object>> labels(List<?> answered, Map<String, Member> members, IntentModel model,
-            Function<RelationIntent, ReadRules> otherModels) {
+    private static void putLabels(Map<String, Object> entry, Map<String, Member> members, IntentModel model,
+            Function<RelationIntent, ReadRules> otherModels, boolean readByThePerson) {
+        List<?> answered = (List<?>) entry.get("fields");
         List<Map<String, Object>> labels = new ArrayList<>();
         Map<String, EntityIntent> byName = IntentEntities.byName(model);
         for (Member member : members.values()) {
@@ -783,7 +790,7 @@ public final class ToolSupport {
             label.put("name", member.property());
             if (relation.isCrossModel()) {
                 ReadRules rules = otherModels.apply(relation);
-                if (rules == null || rules.labelKeptOutOfTools()) {
+                if (rules == null || !readByThePerson && rules.labelKeptOutOfTools()) {
                     continue;
                 }
                 label.put("roleRead", rules.roleRead());
@@ -791,13 +798,15 @@ public final class ToolSupport {
                 label.put("perspectiveRole", rules.perspectiveRole());
             } else {
                 EntityIntent target = byName.get(relation.getTo());
-                if (target == null || viewLabelReadsKeptOut(target, relation, byName)) {
+                if (target == null || !readByThePerson && viewLabelReadsKeptOut(target, relation, byName)) {
                     continue;
                 }
             }
             labels.add(label);
         }
-        return labels;
+        if (!labels.isEmpty()) {
+            entry.put("labels", labels);
+        }
     }
 
     /**

@@ -737,7 +737,7 @@ public class ${controllerClass} {
 
     @org.eclipse.dirigible.sdk.http.Get("/tools/${tool.name}/{id}/review")
     @org.eclipse.dirigible.sdk.security.Roles({${tool.rolesJava}})
-    public org.eclipse.dirigible.sdk.mcp.ProposalReview tool${tool.javaName}Review(@org.eclipse.dirigible.sdk.http.PathParam("id") Integer id) {
+    public org.eclipse.dirigible.sdk.mcp.ProposalReview tool${tool.javaName}Review(@org.eclipse.dirigible.sdk.http.PathParam("id") Integer id#foreach($input in $tool.inputs)#if($input.labelled), @org.eclipse.dirigible.sdk.http.QueryParam("${input.prop}") ${input.keyClass} proposed${input.prop}#end#end) {
         if (!isInAnyRole("${writeRolesJavaLiteral}")) {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN);
         }
@@ -745,16 +745,53 @@ public class ${controllerClass} {
                 new gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository().findOne(id)
                         .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(
                                 org.springframework.http.HttpStatus.NOT_FOUND, "${entity} not found"));
-        // The move by the caption of its button, and what the record holds now for each input it asks for.
-        return org.eclipse.dirigible.sdk.mcp.ProposalReview.of(org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolActionLabelKeyJava}, ${toolActionLabelJava}))
-#foreach($input in $tool.inputs)
 #if($withholdsReads)
-                .with("${input.prop}", org.eclipse.dirigible.sdk.db.CheckMessages.message(${input.labelKeyJava}, ${input.labelJava}), null)
-#else
-                .with("${input.prop}", org.eclipse.dirigible.sdk.db.CheckMessages.message(${input.labelKeyJava}, ${input.labelJava}), entity.${input.prop})
+        WithheldFields.redact(entity);
 #end
+#foreach($input in $tool.inputs)
+#if($input.labelled)
+        java.util.Map<Object, String> labelsOf${input.prop} = toolLabelsOf${input.prop}(java.util.Arrays.asList(entity.${input.prop}, proposed${input.prop}));
+#end
+#end
+        // The move by the caption of its button and the record it moves, and what the record holds now for
+        // each input it asks for.
+        return org.eclipse.dirigible.sdk.mcp.ProposalReview.ofRecord(org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolActionLabelKeyJava}, ${toolActionLabelJava}), #if($tool.recordLabel)entity.${tool.recordLabel}#{else}null#end, id)
+#foreach($input in $tool.inputs)
+                .with("${input.prop}", org.eclipse.dirigible.sdk.db.CheckMessages.message(${input.labelKeyJava}, ${input.labelJava}), entity.${input.prop}#if($input.labelled), labelsOf${input.prop}.get(entity.${input.prop}), labelsOf${input.prop}.get(proposed${input.prop})#end)
 #end
         ;
+    }
+#end
+## A relation input is shown by its target's label (#9728), as the entity's own controller reads it: only
+## to a caller who may read the target, without what the target withholds from them.
+#foreach($toolLabel in $toolLabels)
+
+    /** The labels of the records {@code ${toolLabel.name}} points at, by key; none for a caller who may not read them. */
+    private static java.util.Map<Object, String> toolLabelsOf${toolLabel.name}(java.util.Collection<?> keys) {
+        java.util.Map<Object, String> labels = new java.util.HashMap<>();
+#if($toolLabel.perspectiveRoleJava != "")
+        if (!isInAnyRole("${toolLabel.perspectiveRoleJava}")) {
+            return labels;
+        }
+#end
+#if($toolLabel.readRolesJava != "")
+        if (!isInAnyRole("${toolLabel.readRolesJava}")) {
+            return labels;
+        }
+#end
+        java.util.Set<Object> targets = new java.util.HashSet<>(keys);
+        targets.remove(null);
+        if (targets.isEmpty()) {
+            return labels;
+        }
+        for (var target : new ${toolLabel.targetRepositoryClass}().findAll(
+                org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().in("${toolLabel.targetKey}", targets))) {
+            org.eclipse.dirigible.sdk.security.WithheldFields.redact(target);
+            if (target.${toolLabel.targetText} != null) {
+                labels.put(target.${toolLabel.targetKey}, String.valueOf(target.${toolLabel.targetText}));
+            }
+        }
+        return labels;
     }
 #end
 #end

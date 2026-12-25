@@ -147,12 +147,12 @@
                   <tr x-h-table-row :data-field="field.name" :data-changed="field.changed ? 'true' : 'false'">
                     <td x-h-table-cell class="font-medium wrap-anywhere" x-text="field.label"></td>
                     <td x-h-table-cell class="wrap-anywhere">
-                      <span x-h-text.muted class="whitespace-pre-wrap" x-text="$store.proposals.display(field.current, field.currentText)"></span>
+                      <span x-h-text.muted class="whitespace-pre-wrap" x-text="$store.proposals.sideOf(field, 'current')"></span>
                     </td>
                     <td x-h-table-cell class="wrap-anywhere">
                       <div class="hbox items-start gap-2">
                         <span class="whitespace-pre-wrap" :class="field.changed ? 'font-semibold' : ''"
-                              x-text="$store.proposals.display(field.proposed, field.proposedText)"></span>
+                              x-text="$store.proposals.sideOf(field, 'proposed')"></span>
                         <span x-h-badge data-size="sm" data-variant="warning" x-show="field.changed"
                               x-text="$store.proposals.t('shell.proposals.changed', 'Changes')"></span>
                       </div>

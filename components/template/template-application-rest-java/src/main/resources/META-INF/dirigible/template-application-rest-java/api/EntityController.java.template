@@ -358,13 +358,18 @@ public class ${name}Controller {
     @Roles({${tool.rolesJava}})
 #end
     @Documentation("What a proposal of the tool ${tool.nameJava} would write, as its person reviews it")
-    public org.eclipse.dirigible.sdk.mcp.ProposalReview tool${tool.javaName}Review() {
+    public org.eclipse.dirigible.sdk.mcp.ProposalReview tool${tool.javaName}Review(#set($toolComma = "")#foreach($toolField in $tool.fieldProperties)#if($toolField.labelName)${toolComma}@QueryParam("${toolField.name}") ${toolField.javaClass} proposed${toolField.name}#set($toolComma = ", ")#end#end) {
 #if($needsRoles)
         checkPermissions("write");
 #end
+#foreach($toolField in $tool.fieldProperties)
+#if($toolField.labelName)
+        Map<Object, String> labelsOf${toolField.name} = toolLabelsOf${toolField.name}(java.util.Arrays.asList(proposed${toolField.name}));
+#end
+#end
         return org.eclipse.dirigible.sdk.mcp.ProposalReview.of(org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolEntityLabelKey}, ${toolEntityLabel}))
 #foreach($toolField in $tool.fieldProperties)
-                .with("${toolField.name}", org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolField.labelKeyJava}, ${toolField.labelJava}), null)
+                .with("${toolField.name}", org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolField.labelKeyJava}, ${toolField.labelJava}), null#if($toolField.labelName), null, labelsOf${toolField.name}.get(proposed${toolField.name})#end)
 #end
         ;
     }
@@ -411,7 +416,7 @@ public class ${name}Controller {
     @Roles({${tool.rolesJava}})
 #end
     @Documentation("What a proposal of the tool ${tool.nameJava} would change of ${name} {id}, as its person reviews it")
-    public org.eclipse.dirigible.sdk.mcp.ProposalReview tool${tool.javaName}Review(@PathParam("id") @Documentation("The id of the ${name}") ${toolKeyClass} id) {
+    public org.eclipse.dirigible.sdk.mcp.ProposalReview tool${tool.javaName}Review(@PathParam("id") @Documentation("The id of the ${name}") ${toolKeyClass} id#foreach($toolField in $tool.fieldProperties)#if($toolField.labelName), @QueryParam("${toolField.name}") ${toolField.javaClass} proposed${toolField.name}#end#end) {
 #if($needsRoles)
         checkPermissions("read");
 #end
@@ -420,9 +425,14 @@ public class ${name}Controller {
 #if($isEntityPropertySecurityEnabled)
         redactRead(entity);
 #end
-        return org.eclipse.dirigible.sdk.mcp.ProposalReview.of(org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolEntityLabelKey}, ${toolEntityLabel}))
 #foreach($toolField in $tool.fieldProperties)
-                .with("${toolField.name}", org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolField.labelKeyJava}, ${toolField.labelJava}), entity.${toolField.name})
+#if($toolField.labelName)
+        Map<Object, String> labelsOf${toolField.name} = toolLabelsOf${toolField.name}(java.util.Arrays.asList(entity.${toolField.name}, proposed${toolField.name}));
+#end
+#end
+        return org.eclipse.dirigible.sdk.mcp.ProposalReview.ofRecord(org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolEntityLabelKey}, ${toolEntityLabel}), #if($tool.recordLabel)entity.${tool.recordLabel}#{else}null#end, id)
+#foreach($toolField in $tool.fieldProperties)
+                .with("${toolField.name}", org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolField.labelKeyJava}, ${toolField.labelJava}), entity.${toolField.name}#if($toolField.labelName), labelsOf${toolField.name}.get(entity.${toolField.name}), labelsOf${toolField.name}.get(proposed${toolField.name})#end)
 #end
         ;
     }

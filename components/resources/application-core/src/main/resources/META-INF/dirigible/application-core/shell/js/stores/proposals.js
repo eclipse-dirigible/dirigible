@@ -200,6 +200,16 @@ document.addEventListener('alpine:init', () => {
       return typeof value === 'object' ? JSON.stringify(value) : String(value);
     },
 
+    /**
+     * One side of a field, 'current' or 'proposed', as the person reads it. Two different records of one
+     * name carry their ids, or the change would read as none.
+     */
+    sideOf(field, side) {
+      const shown = this.display(field[side], field[side + 'Text']);
+      const alike = field.changed && field.currentText && field.currentText === field.proposedText;
+      return alike ? shown + ' (' + field[side] + ')' : shown;
+    },
+
     /** The record a proposal is about, as the values of the tool's path: "id 7". */
     targetOf(proposal) {
       const target = (proposal && proposal.target) || {};
