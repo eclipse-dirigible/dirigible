@@ -63,7 +63,7 @@ class ToolCallGuardTest {
 
     private final TenantContext tenantContext = mock(TenantContext.class);
 
-    private final ToolDefinition tool = new ToolDefinition("listOrders", "Lists the orders",
+    private final ToolDefinition tool = new ToolDefinition("listOrders", "List orders", "Lists the orders",
             new ControllerEntry("shop", "shop.Orders", "/services/java/shop/Orders", null, List.of()), null);
 
     private ToolCallGuard guard;

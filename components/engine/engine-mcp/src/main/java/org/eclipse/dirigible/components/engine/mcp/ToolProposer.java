@@ -454,7 +454,7 @@ class ToolProposer {
         String path = tool.suffix() + REVIEW_SUFFIX;
         for (Route route : tool.entry()
                                .routes()) {
-            ToolDefinition describing = new ToolDefinition(tool.name(), tool.description(), tool.entry(), route);
+            ToolDefinition describing = new ToolDefinition(tool.name(), tool.title(), tool.description(), tool.entry(), route);
             if (route.httpMethod() == HttpMethod.GET && path.equals(describing.suffix())) {
                 ObjectNode parameters = JsonNodeFactory.instance.objectNode();
                 for (Map.Entry<String, JsonNode> argument : arguments.properties()) {

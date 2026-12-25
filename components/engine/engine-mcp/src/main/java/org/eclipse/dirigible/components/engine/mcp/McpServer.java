@@ -220,11 +220,14 @@ class McpServer {
             }
             ObjectNode described = listed.addObject();
             described.put("name", tool.name());
+            described.put("title", tool.title());
             described.put("description", tool.proposes() ? ToolProposer.NOTICE + tool.description() : tool.description());
             described.set("inputSchema", ToolSchemas.inputOf(tool.route()));
             ToolSchemas.outputOf(tool.route(), modern)
                        .ifPresent(schema -> described.set("outputSchema", schema));
             ObjectNode annotations = described.putObject("annotations");
+            // where clients looked for it before a tool had a title of its own
+            annotations.put("title", tool.title());
             annotations.put("readOnlyHint", !tool.proposes());
             if (tool.proposes()) {
                 // a call stores a proposal in the platform and changes nothing in the application

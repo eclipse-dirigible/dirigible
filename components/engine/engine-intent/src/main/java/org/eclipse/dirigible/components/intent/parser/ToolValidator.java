@@ -45,6 +45,9 @@ final class ToolValidator {
 
     private static final String TRANSITION = "a transition";
 
+    /** What a {@code title:} that says nothing is refused with, after the tool's name. */
+    private static final String EMPTY_TITLE = " declares an empty `title` - write what a person reads for the tool, or remove the key";
+
     private static final String EMPTY_ROLES = " declares an empty `roles` - list the roles that may call the tool, or remove the key";
 
     private ToolValidator() {}
@@ -85,6 +88,10 @@ final class ToolValidator {
             if (tool.getDescription() == null || tool.getDescription()
                                                      .isBlank()) {
                 issues.add(subject + " has no description - the description is what an assistant chooses the tool by");
+            }
+            if (tool.getTitle() != null && tool.getTitle()
+                                               .isBlank()) {
+                issues.add(subject + EMPTY_TITLE);
             }
             List<Kind> kinds = ToolSupport.kinds(tool);
             if (kinds.size() != 1) {
@@ -429,18 +436,25 @@ final class ToolValidator {
     /**
      * A {@code roles:} key written without a value is refused on the raw tree: the typed mapping cannot
      * tell it from an absent key, so a tool its author meant to restrict would be generated open, and
-     * the key would be accepted on a tool of any kind.
+     * the key would be accepted on a tool of any kind. A {@code title:} without a value is refused as a
+     * blank one is.
      *
      * @param tree the raw YAML tree
      * @param issues the issues collected so far, appended to
      */
-    static void rejectValuelessRoles(Object tree, List<String> issues) {
+    static void rejectValuelessKeys(Object tree, List<String> issues) {
         if (!(tree instanceof Map<?, ?> root) || !(root.get("tools") instanceof List<?> tools)) {
             return;
         }
         for (Object node : tools) {
-            if (node instanceof Map<?, ?> tool && tool.containsKey("roles") && tool.get("roles") == null) {
+            if (!(node instanceof Map<?, ?> tool)) {
+                continue;
+            }
+            if (tool.containsKey("roles") && tool.get("roles") == null) {
                 issues.add("tool [" + tool.get("name") + "]" + EMPTY_ROLES);
+            }
+            if (tool.containsKey("title") && tool.get("title") == null) {
+                issues.add("tool [" + tool.get("name") + "]" + EMPTY_TITLE);
             }
         }
     }

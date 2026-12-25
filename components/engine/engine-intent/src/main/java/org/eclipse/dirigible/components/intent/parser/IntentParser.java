@@ -10517,11 +10517,12 @@ public final class IntentParser {
     }
 
     /**
-     * A tool's {@code roles:} written without a value - see {@link ToolValidator#rejectValuelessRoles}.
+     * A tool's {@code roles:} or {@code title:} written without a value - see
+     * {@link ToolValidator#rejectValuelessKeys}.
      */
     private static void rejectValuelessToolRoles(Object tree) {
         List<String> issues = new ArrayList<>();
-        ToolValidator.rejectValuelessRoles(tree, issues);
+        ToolValidator.rejectValuelessKeys(tree, issues);
         if (!issues.isEmpty()) {
             throw new IntentValidationException(issues);
         }

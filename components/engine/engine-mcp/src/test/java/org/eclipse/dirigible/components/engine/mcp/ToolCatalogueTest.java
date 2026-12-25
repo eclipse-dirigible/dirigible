@@ -127,6 +127,40 @@ class ToolCatalogueTest {
                                                              .toList());
     }
 
+    @Test
+    void aToolIsTitledAsDeclaredAndByItsNameOtherwise() {
+        publish("shop", Titled.class);
+
+        assertEquals(List.of("Titled find customers", "Read HTTP logs", "Поръчки за деня", "___", "Orders by city 2"),
+                List.of("Titled_findCustomers", "readHTTPLogs", "todays_orders", "___", "orders-by_city_2")
+                    .stream()
+                    .map(this::titleInTheShop)
+                    .toList());
+    }
+
+    @Test
+    void theGroupsTitlesNameTheProject() {
+        publish("my.shop", Titled.class);
+        publish("warehouse", Titled.class);
+
+        assertEquals(List.of("Поръчки за деня (my.shop)", "Поръчки за деня (warehouse)"), catalogue.ofGroup()
+                                                                                                   .stream()
+                                                                                                   .filter(tool -> tool.name()
+                                                                                                                       .endsWith(
+                                                                                                                               "__todays_orders"))
+                                                                                                   .map(ToolDefinition::title)
+                                                                                                   .toList());
+    }
+
+    private String titleInTheShop(String name) {
+        return catalogue.of("shop")
+                        .stream()
+                        .filter(tool -> name.equals(tool.name()))
+                        .findFirst()
+                        .orElseThrow()
+                        .title();
+    }
+
     private void publish(String project, Class<?> controller) {
         ComponentContainer container = new ComponentContainer(new ClientBeansHolder());
         LoadedClass loaded = new LoadedClass(project, controller.getName(), controller, controller.getClassLoader());
@@ -162,6 +196,40 @@ class ToolCatalogueTest {
         @Get("/misnamed")
         @Tool(value = "Lists the orders.", name = "orders.list")
         public String misnamed() {
+            return "";
+        }
+    }
+
+    @Controller
+    public static class Titled {
+
+        @Get("/customers")
+        @Tool("Finds the customers.")
+        public String findCustomers() {
+            return "";
+        }
+
+        @Get("/logs")
+        @Tool(value = "Reads the logs.", name = "readHTTPLogs", title = " ")
+        public String logs() {
+            return "";
+        }
+
+        @Get("/orders")
+        @Tool(value = "Lists the orders of today.", name = "todays_orders", title = " Поръчки за деня ")
+        public String orders() {
+            return "";
+        }
+
+        @Get("/nameless")
+        @Tool(value = "Reads.", name = "___")
+        public String nameless() {
+            return "";
+        }
+
+        @Get("/cities")
+        @Tool(value = "Counts the orders of each city.", name = "orders-by_city_2")
+        public String cities() {
             return "";
         }
     }

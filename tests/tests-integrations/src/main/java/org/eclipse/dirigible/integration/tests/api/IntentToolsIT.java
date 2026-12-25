@@ -126,18 +126,22 @@ class IntentToolsIT extends IntegrationTest {
 
             tools:
               - name: customer
+                title: Customer card
                 description: Reads one customer by its id.
                 read: Customer
               - name: find_customers
+                title: Find "our" customers
                 description: Finds customers by their city, their country or a part of their name.
                 search: Customer
                 by: [city, country, since]
                 text: [name, rating]
                 fields: [name, city, country]
               - name: customers_by_city
+                title: Customers by city
                 description: How many customers each city has, and the credit they are allowed together.
                 report: CustomersByCity
               - name: top_customers
+                title: Customers to call
                 description: The customers worth a call this week.
                 endpoint: custom.tools.TopCustomers
                 roles: [Finance]
@@ -179,7 +183,8 @@ class IntentToolsIT extends IntegrationTest {
         String scaffold = new String(repository.getResource(PROJECT_PATH + "/custom/tools/TopCustomers.java")
                                                .getContent(),
                 StandardCharsets.UTF_8);
-        assertThat(scaffold).contains("@Tool(name = \"top_customers\", value = \"The customers worth a call this week.\")")
+        assertThat(scaffold).contains(
+                "@Tool(name = \"top_customers\", title = \"Customers to call\", value = \"The customers worth a call this week.\")")
                             // and the roles the intent gives it
                             .contains("@Roles({\"Finance\"})");
         assertThat(generated("custom/tools/OpenCalls.java")).doesNotContain("@Roles(");
@@ -214,6 +219,15 @@ class IntentToolsIT extends IntegrationTest {
         McpSyncClient admin = assistant(ADMIN, ADMIN);
         Map<String, Tool> tools = toolsOf(admin);
         assertThat(tools).containsOnlyKeys("customer", "find_customers", "customers_by_city", "top_customers", "open_calls");
+        // each with a title for the person: the intent's, or the tool's name as words
+        tools.values()
+             .forEach(tool -> assertThat(tool.title())
+                                                      .isEqualTo(Map.of("customer", "Customer card", "find_customers",
+                                                              "Find \"our\" customers", "customers_by_city", "Customers by city",
+                                                              "top_customers", "Customers to call", "open_calls", "Open calls")
+                                                                    .get(tool.name()))
+                                                      .isEqualTo(tool.annotations()
+                                                                     .title()));
         assertThat(tools.get("find_customers")
                         .description()).isEqualTo("Finds customers by their city, their country or a part of their name.");
 

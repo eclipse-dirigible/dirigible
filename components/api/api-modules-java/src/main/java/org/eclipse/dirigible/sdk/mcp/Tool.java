@@ -80,4 +80,13 @@ public @interface Tool {
      */
     String name() default "";
 
+    /**
+     * What a person reads where their assistant lists the tool or asks to use it: a few words, such as
+     * {@code Find customers}. Empty stands for the tool's name written as words. At the endpoint of
+     * every application the title is followed by the project's name.
+     *
+     * @return the title of the tool
+     */
+    String title() default "";
+
 }

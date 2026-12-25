@@ -37,6 +37,12 @@ operations; nothing is generated and there is no per-application integration cod
   one rule: `ToolCatalogue` lists by it and `ToolClassConsumer` reports by it at publish, so a
   declaration that is not listed has a WARN and a Problems entry saying why.
   A name declared twice in a project is offered by neither declaration.
+- **Every tool is listed with a title for the person (#9838)**, both as the tool's `title` and as
+  `annotations.title`, where older clients look for it; assistants' public directories refuse a tool
+  without one. `ToolDeclarations.titleOf` is the rule: `@Tool(title = ...)`, else the name as words
+  (`find_customers` is "Find customers", `readHTTPLogs` is "Read HTTP logs"). At the group's endpoint
+  the title always ends with the project in parentheses, so it does not change when another application
+  offers a tool of the same title.
 - **Nothing is registered.** `ToolCatalogue` reads `ControllerRouter.snapshot()` on every request, so
   the tools follow a publish the moment the controllers do and there is no second state to keep in
   step. A project without a tool has no endpoint (404).

@@ -40,9 +40,10 @@ import org.springframework.stereotype.Component;
  * <p>
  * <b>Generate-once, never overwritten</b> - {@code custom/} is the tier the intent layer does not
  * own, so the class's own annotations are what the application offers from then on: an assistant is
- * shown the name and the description on its {@code @Tool}, never the intent's. A class that exists
- * is therefore compared with the intent and never rewritten: one that no longer declares the tool's
- * name, or declares it with another description than the intent's, is reported as an advisory.
+ * shown the name, the title and the description on its {@code @Tool}, never the intent's. A class
+ * that exists is therefore compared with the intent and never rewritten: one that no longer
+ * declares the tool's name, or declares it with another title or description than the intent's, is
+ * reported as an advisory.
  *
  * <p>
  * <b>Who may call it</b> (dirigible #9805) is the class's too: the {@code @Roles} of the tool's
@@ -79,11 +80,10 @@ public class ToolEndpointStubGenerator implements IntentTargetGenerator {
                     : null;
             if (existing != null && existing.exists()) {
                 // preserve the developer's implementation, and say where it no longer is what the intent says
-                differences(tool.getName(), tool.getDescription(), tool.getRoles(), endpoint,
-                        new String(existing.getContent(), StandardCharsets.UTF_8)).forEach(context::addAdvisory);
+                differences(tool, endpoint, new String(existing.getContent(), StandardCharsets.UTF_8)).forEach(context::addAdvisory);
                 continue;
             }
-            context.writeModelFile(fileName, stub(endpoint, tool.getName(), tool.getDescription(), tool.getRoles()));
+            context.writeModelFile(fileName, stub(tool));
             if (tool.getRoles() == null) {
                 context.addAdvisory(unrestricted(tool.getName(), endpoint));
             }
@@ -93,18 +93,19 @@ public class ToolEndpointStubGenerator implements IntentTargetGenerator {
 
     /**
      * What an existing endpoint class declares differently from the intent: no tool of the intent's
-     * name, that tool with another description, or that tool admitting other roles than the intent
-     * declares - and a tool no role restricts on either side. A name, a description or a role the class
-     * does not write as a string literal cannot be compared and is not reported.
+     * name, that tool with another title or description, or that tool admitting other roles than the
+     * intent declares - and a tool no role restricts on either side. A name, a title, a description or
+     * a role the class does not write as a string literal cannot be compared and is not reported, and
+     * neither is a title the intent does not declare.
      *
-     * @param tool the tool's name in the intent
-     * @param description the tool's description in the intent
-     * @param roles the roles the intent declares for the tool, {@code null} when it declares none
+     * @param declaration the tool in the intent
      * @param endpoint the qualified class name
      * @param source the class's source
      * @return the advisories, empty when the class declares the tool as the intent does
      */
-    static List<String> differences(String tool, String description, List<String> roles, String endpoint, String source) {
+    static List<String> differences(ToolIntent declaration, String endpoint, String source) {
+        String tool = declaration.getName();
+        List<String> roles = declaration.getRoles();
         Optional<DeclaredTools.Declared> declared = DeclaredTools.read(source)
                                                                  .stream()
                                                                  .filter(candidate -> tool.equals(candidate.name()))
@@ -122,16 +123,40 @@ public class ToolEndpointStubGenerator implements IntentTargetGenerator {
         List<String> differences = new ArrayList<>();
         String offered = declared.get()
                                  .description();
-        String authored = description == null ? "" : description.strip();
+        String authored = declaration.getDescription() == null ? ""
+                : declaration.getDescription()
+                             .strip();
         if (offered != null && !offered.strip()
                                        .equals(authored)) {
             differences.add("tool [" + tool + "] is described in the intent as [" + authored + "], but its endpoint [" + endpoint
                     + "] declares it as [" + offered.strip() + "] - the class is hand-written and never regenerated, and an assistant is"
                     + " shown the description on its @Tool annotation, so change it there");
         }
+        titleDifference(declaration, endpoint, declared.get()
+                                                       .title()).ifPresent(differences::add);
         rolesDifference(tool, roles, endpoint, declared.get()
                                                        .roles()).ifPresent(differences::add);
         return differences;
+    }
+
+    /**
+     * What the class's title says differently from the one the intent declares. A title only the class
+     * declares is the developer's own, and one it does not write as a string literal is unknown
+     * ({@code null}): neither is reported.
+     */
+    private static Optional<String> titleDifference(ToolIntent declaration, String endpoint, String offered) {
+        if (declaration.getTitle() == null || offered == null) {
+            return Optional.empty();
+        }
+        String authored = declaration.getTitle()
+                                     .strip();
+        if (authored.equals(offered.strip())) {
+            return Optional.empty();
+        }
+        return Optional.of("tool [" + declaration.getName() + "] is titled in the intent as [" + authored + "], but its endpoint ["
+                + endpoint + "] " + (offered.isBlank() ? "declares no title" : "titles it [" + offered.strip() + "]")
+                + " - the class is hand-written and never regenerated, and a person is shown the title on its @Tool annotation, so"
+                + " change it there");
     }
 
     /**
@@ -187,13 +212,14 @@ public class ToolEndpointStubGenerator implements IntentTargetGenerator {
     /**
      * The stub's source: a controller with one read operation offered as the tool.
      *
-     * @param endpoint the qualified class name, under {@code custom.}
-     * @param tool the tool's name
-     * @param description the tool's description
-     * @param roles the roles that may call the tool, {@code null} when the intent declares none
+     * @param tool the tool in the intent, its {@code endpoint} a qualified class name under
+     *        {@code custom.}
      * @return the Java source
      */
-    static String stub(String endpoint, String tool, String description, List<String> roles) {
+    static String stub(ToolIntent tool) {
+        String endpoint = tool.getEndpoint()
+                              .trim();
+        List<String> roles = tool.getRoles();
         String packageName = endpoint.substring(0, endpoint.lastIndexOf('.'));
         String className = endpoint.substring(endpoint.lastIndexOf('.') + 1);
         boolean restricted = roles != null && !roles.isEmpty();
@@ -202,6 +228,10 @@ public class ToolEndpointStubGenerator implements IntentTargetGenerator {
                                                                     .map(role -> "\"" + JavaLiterals.escape(role.trim()) + "\"")
                                                                     .collect(Collectors.joining(", "))
                 + "})\n" : "";
+        String title = tool.getTitle() == null ? ""
+                : "title = \"" + JavaLiterals.escape(tool.getTitle()
+                                                         .strip())
+                        + "\", ";
         String rolesAdvice = restricted ? "the\n * roles that may call it are the ones of its @Roles - the intent's when it was scaffolded."
                 : "and name the\n * roles that may call it with @Roles.";
         return """
@@ -226,7 +256,7 @@ public class ToolEndpointStubGenerator implements IntentTargetGenerator {
                 public class %s {
 
                     @Get
-                %s    @Tool(name = "%s", value = "%s")
+                %s    @Tool(name = "%s", %svalue = "%s")
                     public Result run() {
                         return new Result(List.of());
                     }
@@ -235,8 +265,9 @@ public class ToolEndpointStubGenerator implements IntentTargetGenerator {
                     public record Result(@Documentation("The rows the tool found") List<String> items) {
                     }
                 }
-                """.formatted(packageName, rolesImport, commentSafe(tool), rolesAdvice, className, rolesAnnotation, tool,
-                JavaLiterals.escape(description.strip()));
+                """.formatted(packageName, rolesImport, commentSafe(tool.getName()), rolesAdvice, className, rolesAnnotation,
+                tool.getName(), title, JavaLiterals.escape(tool.getDescription()
+                                                               .strip()));
     }
 
     /** An authored name as it may stand inside a Java comment: one that cannot close it. */

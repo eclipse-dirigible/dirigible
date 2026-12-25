@@ -14,12 +14,13 @@ import java.util.List;
 
 /**
  * One entry of the {@code tools:} block (dirigible #9351): something the application offers to an
- * assistant. A tool has a name, a description written for the model that chooses it, and exactly
- * one thing it offers:
+ * assistant. A tool has a name, a description written for the model that chooses it, optionally a
+ * {@code title} written for the person (dirigible #9838), and exactly one thing it offers:
  *
  * <pre>{@code
  * tools:
  *   - name: find_customers
+ *     title: Find customers
  *     description: Finds customers by city or by a part of their name.
  *     search: Customer
  *     by: [city]
@@ -47,6 +48,8 @@ import java.util.List;
 public class ToolIntent {
 
     private String name;
+    /** What a person reads for the tool; {@code null} when the application derives it from the name. */
+    private String title;
     private String description;
     private String read;
     private String search;
@@ -99,6 +102,14 @@ public class ToolIntent {
 
     public void setName(String name) {
         this.name = name;
+    }
+
+    public String getTitle() {
+        return title;
+    }
+
+    public void setTitle(String title) {
+        this.title = title;
     }
 
     public String getDescription() {
