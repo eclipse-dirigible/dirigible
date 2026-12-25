@@ -39,7 +39,7 @@ public class ${name}OnInvoice implements JavaDelegate {
         if (!(key instanceof Number)) {
             return;
         }
-        settle(((Number) key).intValue());
+        settle(((Number) key).${invoiceKeyPrimitive}Value());
     }
 
     /**
@@ -51,14 +51,14 @@ public class ${name}OnInvoice implements JavaDelegate {
      *
      * @param invoiceId the ${invoiceEntity} key
      */
-    static void settle(Integer invoiceId) {
+    static void settle(${invoiceKeyClass} invoiceId) {
         UnitOfWork.callRetryingDeadlock(() -> {
             settleLocked(invoiceId);
             return null;
         });
     }
 
-    private static void settleLocked(Integer invoiceId) {
+    private static void settleLocked(${invoiceKeyClass} invoiceId) {
         ${invoiceEntity}Repository invoices = new ${invoiceEntity}Repository();
         if (!invoices.lockForUpdate(invoiceId)) {
             return;
@@ -120,7 +120,7 @@ public class ${name}OnInvoice implements JavaDelegate {
                     .max(BigDecimal.ZERO);
     }
 
-    private static BigDecimal allocated(Integer paymentId) {
+    private static BigDecimal allocated(${paymentKeyClass} paymentId) {
         BigDecimal sum = BigDecimal.ZERO;
         for (${junctionEntity}Entity row : new ${junctionEntity}Repository().findAll(Criteria.create()
                                                                                             .eq("${junctionFkPayment}", paymentId))) {
@@ -131,7 +131,7 @@ public class ${name}OnInvoice implements JavaDelegate {
         return sum;
     }
 
-    private static void create(Integer invoiceId, Integer paymentId, BigDecimal amount) {
+    private static void create(${invoiceKeyClass} invoiceId, ${paymentKeyClass} paymentId, BigDecimal amount) {
         ${junctionEntity}Entity row = new ${junctionEntity}Entity();
         row.${junctionFkInvoice} = invoiceId;
         row.${junctionFkPayment} = paymentId;

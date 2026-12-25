@@ -97,7 +97,7 @@ public class ${controllerClass} {
     private static final String REFUSAL_CATALOG = ${refusalCatalogJava};
 
     public static class Request {
-        public Integer id;
+        public ${recordKeyClass} id;
 #if($promptFields.size() > 0)
         // The declared `prompt:` inputs (issue #7909), keyed by the record's PascalCase property names.
         public java.util.Map<String, Object> values;
@@ -718,7 +718,7 @@ public class ${controllerClass} {
     @Post("/tools/${tool.name}/{id}")
     @org.eclipse.dirigible.sdk.mcp.Tool(name = "${tool.nameJava}", value = "${tool.descriptionJava}")
     @org.eclipse.dirigible.sdk.security.Roles({${tool.rolesJava}})
-    public String tool${tool.javaName}(@org.eclipse.dirigible.sdk.http.PathParam("id") @org.eclipse.dirigible.sdk.platform.Documentation("The id of the ${entity}") Integer id#if($tool.inputs.size() > 0), @Body ${tool.javaName}Input input#end) {
+    public String tool${tool.javaName}(@org.eclipse.dirigible.sdk.http.PathParam("id") @org.eclipse.dirigible.sdk.platform.Documentation("The id of the ${entity}") ${recordKeyClass} id#if($tool.inputs.size() > 0), @Body ${tool.javaName}Input input#end) {
         // Reached only by the confirmation of the person the proposal waits for - never by the tool call.
         Request req = new Request();
         req.id = id;
@@ -737,7 +737,7 @@ public class ${controllerClass} {
 
     @org.eclipse.dirigible.sdk.http.Get("/tools/${tool.name}/{id}/review")
     @org.eclipse.dirigible.sdk.security.Roles({${tool.rolesJava}})
-    public org.eclipse.dirigible.sdk.mcp.ProposalReview tool${tool.javaName}Review(@org.eclipse.dirigible.sdk.http.PathParam("id") Integer id#foreach($input in $tool.inputs)#if($input.labelled), @org.eclipse.dirigible.sdk.http.QueryParam("${input.prop}") ${input.keyClass} proposed${input.prop}#end#end) {
+    public org.eclipse.dirigible.sdk.mcp.ProposalReview tool${tool.javaName}Review(@org.eclipse.dirigible.sdk.http.PathParam("id") ${recordKeyClass} id#foreach($input in $tool.inputs)#if($input.labelled), @org.eclipse.dirigible.sdk.http.QueryParam("${input.prop}") ${input.keyClass} proposed${input.prop}#end#end) {
         if (!isInAnyRole("${writeRolesJavaLiteral}")) {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN);
         }
