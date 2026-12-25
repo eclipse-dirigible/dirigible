@@ -88,7 +88,7 @@ class HarmoniaUnsavedChangesIT {
         assertTrue(app.contains("beforeunload"), "a reload / closed tab is not guarded");
 
         String base = read("/META-INF/dirigible/application-core/shell/js/components/pages/basePage.js");
-        assertTrue(base.contains("markPristine()") && base.contains("isDirty()"), "the shared page mixin carries no dirty state");
+        assertTrue(base.contains("markPristine(") && base.contains("isDirty()"), "the shared page mixin carries no dirty state");
     }
 
     private static String read(String resource) throws IOException {

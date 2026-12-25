@@ -19,6 +19,8 @@ import java.util.List;
  * share:
  *   when: "Status == ISSUED"     # required: only a record in this state can get a link
  *   copy: SalesInvoiceCopy       # required: the function: Snapshot child whose stored file is served
+ *   serves: created              # optional: created (default) = the copy the link was created with,
+ *                                #           latest = the record's newest stored copy, on every open
  *   roles: [SalesInvoiceShare]   # required: who may create and revoke links; [] admits nobody
  *   expiresAfterDays: 0          # optional, default 0 = permanent; a tenant can only shorten it
  *   expiry:                      # optional: the first entry whose when: the record meets sets the days
@@ -26,19 +28,28 @@ import java.util.List;
  * </pre>
  *
  * Without the block no link can exist for the entity - there is no switch anywhere that makes an
- * undeclared entity shareable. With it, a link still serves only the stored copy: never the live
- * record, never a re-render, never another file.
+ * undeclared entity shareable. With it, a link still serves only a stored copy of its own record:
+ * never the live record, never a re-render, never another document's file.
  */
 public class ShareIntent {
 
     /** The longest life a declaration may give a link - ten years, beyond which it is permanent. */
     public static final int MAX_EXPIRES_AFTER_DAYS = 3650;
 
+    /** {@code serves:} - a link serves the copy it was created with (the default). */
+    public static final String SERVES_CREATED = "created";
+
+    /** {@code serves:} - a link serves its record's newest stored copy, read on every open (#9566). */
+    public static final String SERVES_LATEST = "latest";
+
     /** The record condition a link can be created in - a comparison, or a list of them (ANDed). */
     private Object when;
 
     /** The {@code function: Snapshot} child whose stored file a link serves. */
     private String copy;
+
+    /** Which of the record's stored copies a link serves - {@link #SERVES_CREATED} when absent. */
+    private String serves;
 
     /** The link's life in days - {@code 0} or absent for a permanent link. */
     private Object expiresAfterDays;
@@ -63,6 +74,23 @@ public class ShareIntent {
 
     public void setCopy(String copy) {
         this.copy = copy;
+    }
+
+    public String getServes() {
+        return serves;
+    }
+
+    public void setServes(String serves) {
+        this.serves = serves;
+    }
+
+    /**
+     * Whether a link follows its record to the newest stored copy (#9566).
+     *
+     * @return {@code true} for {@code serves: latest}
+     */
+    public boolean servesLatest() {
+        return SERVES_LATEST.equals(serves);
     }
 
     public Object getExpiresAfterDays() {

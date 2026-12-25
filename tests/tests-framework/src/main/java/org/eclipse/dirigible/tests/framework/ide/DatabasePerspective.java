@@ -10,6 +10,9 @@
 package org.eclipse.dirigible.tests.framework.ide;
 
 import com.codeborne.selenide.Condition;
+import com.codeborne.selenide.Selenide;
+import com.codeborne.selenide.SelenideElement;
+import com.codeborne.selenide.WebElementCondition;
 import org.apache.commons.lang3.SystemUtils;
 import org.eclipse.dirigible.tests.framework.browser.Browser;
 import org.eclipse.dirigible.tests.framework.browser.HtmlAttribute;
@@ -19,49 +22,71 @@ import org.openqa.selenium.Keys;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 
-import java.util.Map;
+import java.time.Duration;
 
 @Lazy
 @Component
 public class DatabasePerspective {
+
+    private static final By EXPLORER_TREE = By.id("dgDatabases");
+    private static final String TREE_NODE = "#dgDatabases li.jstree-node";
+    private static final String TABLES = "Tables";
+    private static final WebElementCondition COLLAPSED = Condition.cssClass("jstree-closed");
+    private static final WebElementCondition EXPANDED = Condition.cssClass("jstree-open");
+    private static final Duration TREE_TIMEOUT = Duration.ofSeconds(60);
+
     private final Browser browser;
 
     protected DatabasePerspective(Browser browser) {
         this.browser = browser;
     }
 
+    /** Expands the schema's node in the Explorer tree; a node that is already expanded stays so. */
     public void expandSubmenu(String schemaName) {
-        browser.doubleClickOnElementContainingText(HtmlElementType.ANCHOR, schemaName);
+        focusExplorer();
+        expandNode(treeNode(schemaName));
+    }
+
+    /** Expands the schema and its "Tables" node, and waits for the table to appear there. */
+    public void expandTablesUntilVisible(String schemaName, String tableName) {
+        expandSubmenu(schemaName);
+        expandNode(treeNode(schemaName, TABLES));
+        treeNode(schemaName, TABLES, tableName).shouldBe(Condition.visible, TREE_TIMEOUT);
     }
 
     /**
-     * Expands the "Tables" tree node and waits for {@code tableName} to appear as a child entry.
-     *
-     * <p>
-     * A plain double-click (used by {@link #expandSubmenu}) can race against the tree's click-to-expand
-     * / click-to-collapse toggle: the first half of the double-click expands the node while the second
-     * half immediately collapses it, so the child entries never become visible. This method retries
-     * with a single click if the double-click does not produce the expected child within a short
-     * window.
+     * Makes the frame of the Explorer the current one: a tree node is then read in place, never by a
+     * page reload.
      */
-    public void expandTablesUntilVisible(String tableName) {
-        By anchorSelector = By.tagName(HtmlElementType.ANCHOR.getType());
+    private void focusExplorer() {
+        browser.findElementInAllFrames(EXPLORER_TREE, Condition.visible);
+    }
 
-        expandSubmenu("Tables");
-        if (browser.findOptionalElementInAllFrames(anchorSelector, 10, Condition.exist, Condition.exactText(tableName))
-                   .isPresent()) {
-            return;
+    /**
+     * The node at a path of the Explorer tree, each segment its exact text: a schema, "Tables", a
+     * table.
+     */
+    private static SelenideElement treeNode(String... path) {
+        StringBuilder xpath = new StringBuilder("//div[@id='dgDatabases']");
+        for (String text : path) {
+            xpath.append("/ul/li[a[normalize-space(.)='")
+                 .append(text)
+                 .append("']]");
         }
+        return Selenide.$x(xpath.toString());
+    }
 
-        // Double-click likely collapsed the node — fall back to single click.
-        browser.clickOnElementWithText(HtmlElementType.ANCHOR, "Tables");
-        if (browser.findOptionalElementInAllFrames(anchorSelector, 10, Condition.exist, Condition.exactText(tableName))
-                   .isPresent()) {
-            return;
+    /**
+     * Expands a node by its chevron, and only when it is collapsed. A double click on the label toggles
+     * the node, so it collapses one that is already expanded.
+     */
+    private static void expandNode(SelenideElement node) {
+        node.shouldBe(Condition.visible, TREE_TIMEOUT);
+        if (node.has(COLLAPSED)) {
+            node.$x("./i[contains(@class, 'jstree-ocl')]")
+                .click();
         }
-
-        // One more double-click attempt; the caller's own 60 s assertion will handle the rest.
-        expandSubmenu("Tables");
+        node.shouldHave(EXPANDED, TREE_TIMEOUT);
     }
 
     public void assertSubmenu(String submenu) {
@@ -87,9 +112,22 @@ public class DatabasePerspective {
         browser.assertElementExistByAttributePatternAndText(HtmlElementType.DIV, HtmlAttribute.CLASS, "tdSingleLine", content);
     }
 
+    /**
+     * Reloads the Explorer tree and waits for the reloaded one. The reload arrives a few requests after
+     * the click and draws every node anew, collapsed, so a node expanded before it is collapsed again.
+     */
     public void refreshTables() {
-        browser.clickElementByAttributes(HtmlElementType.BUTTON,
-                Map.of(HtmlAttribute.CLASS, "fd-button fd-button--transparent", HtmlAttribute.TITLE, "Refresh"));
+        focusExplorer();
+        Selenide.$(TREE_NODE)
+                .shouldBe(Condition.visible, TREE_TIMEOUT);
+        Selenide.executeJavaScript(
+                "document.querySelectorAll('" + TREE_NODE + "').forEach(node => node.setAttribute('data-before-refresh', ''));");
+        Selenide.$("button[title='Refresh']")
+                .click();
+        Selenide.$(TREE_NODE + "[data-before-refresh]")
+                .shouldNot(Condition.exist, TREE_TIMEOUT);
+        Selenide.$(TREE_NODE)
+                .shouldBe(Condition.visible, TREE_TIMEOUT);
     }
 
     public void executeSql(String sql) {

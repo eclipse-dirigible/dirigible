@@ -11,10 +11,9 @@ package org.eclipse.dirigible.components.tenants.users;
 
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
-import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.http.roles.ApplicationRoles;
 import org.eclipse.dirigible.components.base.http.roles.Roles;
 import org.eclipse.dirigible.components.base.refusal.Refusal;
@@ -43,8 +42,10 @@ class TenantUsersAccess {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(TenantUsersAccess.class);
 
-    /** The principals already warned about having no email, so each is warned about once. */
-    private static final Set<String> WARNED = ConcurrentHashMap.newKeySet();
+    /**
+     * Whether the warning about a principal without an email was written - once, and without its name.
+     */
+    private static final AtomicBoolean WARNED = new AtomicBoolean();
 
     /** The authority prefix of a role. */
     private static final String ROLE_PREFIX = "ROLE_";
@@ -133,9 +134,9 @@ class TenantUsersAccess {
                                                         .toLowerCase(Locale.ROOT))) {
             return TenantUserRules.normalize(name);
         }
-        if (name != null && WARNED.add(name)) {
-            LOGGER.warn("The principal [{}] carries no email address - change requests record its name as the requester",
-                    LogSanitizer.sanitize(name));
+        if (name != null && WARNED.compareAndSet(false, true)) {
+            // without the name: it is a person's, whatever its shape
+            LOGGER.warn("A principal carries no email address - change requests record such a principal's name as the requester");
         }
         return name;
     }

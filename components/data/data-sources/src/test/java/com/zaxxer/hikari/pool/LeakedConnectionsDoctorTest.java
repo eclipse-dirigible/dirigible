@@ -24,6 +24,8 @@ import static org.mockito.Mockito.when;
 
 class LeakedConnectionsDoctorTest {
 
+    private static final long MAX_IDLE_MILLIS = 180_000;
+
     @Test
     void checkSurvivesConnectionBorrowedOnAnotherThreadWhileItRuns() throws SQLException {
         Connection borrowedDuringCheck = mock(Connection.class);
@@ -41,9 +43,9 @@ class LeakedConnectionsDoctorTest {
             LeakedConnectionsDoctor.registerConnection(connection);
         }
 
-        assertDoesNotThrow(LeakedConnectionsDoctor::closeLeakedConnections);
+        assertDoesNotThrow(() -> LeakedConnectionsDoctor.closeLeakedConnections(MAX_IDLE_MILLIS));
 
-        LeakedConnectionsDoctor.closeLeakedConnections();
+        LeakedConnectionsDoctor.closeLeakedConnections(MAX_IDLE_MILLIS);
         for (Connection connection : inspected) {
             assertFalse(LeakedConnectionsDoctor.isRegistered(connection));
         }
@@ -56,7 +58,7 @@ class LeakedConnectionsDoctorTest {
         when(connection.isClosed()).thenReturn(true);
         LeakedConnectionsDoctor.registerConnection(connection);
 
-        LeakedConnectionsDoctor.closeLeakedConnections();
+        LeakedConnectionsDoctor.closeLeakedConnections(MAX_IDLE_MILLIS);
 
         assertFalse(LeakedConnectionsDoctor.isRegistered(connection));
     }

@@ -15,6 +15,7 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.parsers.document.renderer.ImageResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -96,7 +97,7 @@ class PrintImageResolver implements ImageResolver {
             return "data:" + mediaType + ";base64," + Base64.getEncoder()
                                                             .encodeToString(content.get()
                                                                                    .content());
-        } catch (IOException e) {
+        } catch (IOException | Refusal e) {
             logger.warn("Failed to read the print image [{}] - printing without it", LoggedPath.of(src), e);
             return null;
         }

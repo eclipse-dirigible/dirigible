@@ -47,6 +47,12 @@ public class McpCallLimits {
     /** The moments of the calls each person, and each tenant, made in the window, the oldest first. */
     private final Map<String, Deque<Long>> calls = new ConcurrentHashMap<>();
 
+    /**
+     * When the last refused call of each person, and refused confirmation of each proposal, was put on
+     * the record.
+     */
+    private final Map<String, Long> recordedRefusals = new ConcurrentHashMap<>();
+
     private final Clock clock;
 
     @Autowired
@@ -68,7 +74,7 @@ public class McpCallLimits {
     public Optional<Refusal> admit(String tenantId, String username) {
         int perPerson = DirigibleConfig.MCP_CALLS_PER_PERSON_PER_MINUTE.getIntValue();
         int perTenant = DirigibleConfig.MCP_CALLS_PER_TENANT_PER_MINUTE.getIntValue();
-        String personKey = "person\n" + tenantId + "\n" + username;
+        String personKey = personKey(tenantId, username);
         String tenantKey = "tenant\n" + tenantId;
         while (true) {
             long now = clock.millis();
@@ -106,6 +112,40 @@ public class McpCallLimits {
     }
 
     /**
+     * Whether a call a rate limit refused goes on the record. Refused calls are not counted, so nothing
+     * else bounds how many of them a person sends: the record takes one of a person within the window.
+     *
+     * @param tenantId the tenant
+     * @param username the person
+     * @return {@code true} for the first refused call of the person within the window
+     */
+    public boolean recordsRefusal(String tenantId, String username) {
+        return firstInWindow(personKey(tenantId, username));
+    }
+
+    /**
+     * Whether a refused confirmation of a proposal goes on the record. A proposal its person may not
+     * confirm keeps waiting, and nothing else bounds how often they try: the record takes one refused
+     * confirmation of a proposal within the window.
+     *
+     * @param proposalId the proposal
+     * @return {@code true} for the first refused confirmation of the proposal within the window
+     */
+    public boolean recordsRefusedConfirmation(long proposalId) {
+        return firstInWindow("proposal\n" + proposalId);
+    }
+
+    private boolean firstInWindow(String key) {
+        long now = clock.millis();
+        boolean[] first = new boolean[1];
+        recordedRefusals.compute(key, (kept, recorded) -> {
+            first[0] = recorded == null || recorded <= now - WINDOW.toMillis();
+            return first[0] ? Long.valueOf(now) : recorded;
+        });
+        return first[0];
+    }
+
+    /**
      * Refuses a result larger than a result may be.
      *
      * @param bytes the size of the result, in bytes of UTF-8
@@ -136,6 +176,8 @@ public class McpCallLimits {
                                  .isEmpty();
                  }
              });
+        recordedRefusals.values()
+                        .removeIf(recorded -> recorded <= now - WINDOW.toMillis());
     }
 
     /**
@@ -153,6 +195,10 @@ public class McpCallLimits {
             return 0;
         }
         return moments.peekFirst() + WINDOW.toMillis() - now;
+    }
+
+    private static String personKey(String tenantId, String username) {
+        return "person\n" + tenantId + "\n" + username;
     }
 
     private static void trim(Deque<Long> moments, long now) {

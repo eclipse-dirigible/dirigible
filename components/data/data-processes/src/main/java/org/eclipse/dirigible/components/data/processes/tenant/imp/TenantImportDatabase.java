@@ -45,10 +45,12 @@ import org.eclipse.dirigible.components.data.processes.tenant.export.TenantExpor
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.database.DatabaseSystem;
 import org.eclipse.dirigible.components.database.DirigibleDataSource;
+import org.eclipse.dirigible.components.database.TenantSchemaTable;
 import org.eclipse.dirigible.components.database.format.CsvTableLoader;
 import org.eclipse.dirigible.components.database.helpers.DatabaseResultSetHelper;
 import org.eclipse.dirigible.components.tenants.provisioning.external.TenantProvisioningApiEnabledCondition;
 import org.eclipse.dirigible.database.persistence.utils.DatabaseMetadataUtil;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Component;
 
@@ -57,9 +59,11 @@ import org.springframework.stereotype.Component;
  * sets the counters, writes a loaded table again as the export would, and puts this tenant's id
  * where the copy names its tenant.
  * <p>
- * The tenant's tables are the truth. Nothing here creates, alters or drops a table: a table is
- * emptied and filled, on a connection and in a transaction of its own, so that a table is loaded
- * whole or stays empty.
+ * The tenant's tables are the truth. Nothing here creates, alters or drops a table of the
+ * application: a table is emptied and filled, on a connection and in a transaction of its own, so
+ * that a table is loaded whole or stays empty. The one exception is a table of the platform's own
+ * that the archive carries and this tenant has not needed yet: its component makes it first
+ * ({@link TenantSchemaTable}), as it would at the tenant's first use.
  */
 @Component
 @Conditional({TenantProvisioningApiEnabledCondition.class, TenantExportEnabledCondition.class})
@@ -69,10 +73,13 @@ class TenantImportDatabase {
 
     private final DataSourcesManager dataSourcesManager;
     private final TenantExportCounters counters;
+    private final ObjectProvider<TenantSchemaTable> platformTables;
 
-    TenantImportDatabase(DataSourcesManager dataSourcesManager, TenantExportCounters counters) {
+    TenantImportDatabase(DataSourcesManager dataSourcesManager, TenantExportCounters counters,
+            ObjectProvider<TenantSchemaTable> platformTables) {
         this.dataSourcesManager = dataSourcesManager;
         this.counters = counters;
+        this.platformTables = platformTables;
     }
 
     /**
@@ -115,6 +122,33 @@ class TenantImportDatabase {
      */
     boolean hasCounters(Target target) {
         return counters.readable(target.dataSource());
+    }
+
+    /**
+     * Makes the platform's own tables that the archive carries, in their current shape, where the
+     * tenant has not needed them yet: a tenant made for the import has none of them, and the tenant the
+     * archive came from made each at its first use.
+     *
+     * @param target where the tenant's data is
+     * @param tables the archive's tables
+     * @return the platform's tables that were asked for
+     * @throws SQLException when a table is missing and cannot be made
+     */
+    Set<String> ensurePlatformTables(Target target, Collection<String> tables) throws SQLException {
+        Set<String> asked = new LinkedHashSet<>();
+        List<TenantSchemaTable> owners = platformTables.orderedStream()
+                                                       .filter(owner -> tables.contains(owner.tableName()))
+                                                       .toList();
+        if (owners.isEmpty()) {
+            return asked;
+        }
+        try (Connection connection = dataSource(target.dataSource()).getConnection()) {
+            for (TenantSchemaTable owner : owners) {
+                owner.ensureTable(connection);
+                asked.add(owner.tableName());
+            }
+        }
+        return asked;
     }
 
     /**

@@ -108,11 +108,13 @@ public final class ThreadLanguage {
     /**
      * Leaves the language as it is for the scope of a try-with-resources block and, when the block
      * ends, restores what was bound before it - a binding of no language included. For a scope that
-     * binds something else beside the language ({@link OriginatingUser#bind(String)}).
+     * binds something else beside the language ({@link OriginatingUser#bind(String)}), and for a unit
+     * of work on a pooled thread that runs client code, which may set a language and not clear it
+     * (#9693).
      *
      * @return the scope, whose {@code close} restores the language bound before it
      */
-    static Scope keep() {
+    public static Scope keep() {
         return new Scope(CURRENT.get());
     }
 

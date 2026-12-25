@@ -13,6 +13,7 @@ import org.apache.chemistry.opencmis.commons.enums.VersioningState;
 import org.eclipse.dirigible.components.engine.cms.CmisConstants;
 import org.eclipse.dirigible.components.engine.cms.CmisContentStream;
 import org.eclipse.dirigible.components.engine.cms.CmisFolder;
+import org.eclipse.dirigible.components.engine.cms.CmisPaths;
 import org.eclipse.dirigible.repository.api.ICollection;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IResource;
@@ -131,8 +132,9 @@ public class CmisInternalFolder extends CmisInternalObject implements CmisFolder
      */
     @Override
     public CmisInternalFolder createFolder(Map<String, String> properties) throws IOException {
-        String name = properties.get(CmisConstants.NAME);
-        return new CmisInternalFolder(this.session, this.internalFolder.createCollection(name));
+        String name = CmisPaths.requireInsideRoot(properties.get(CmisConstants.NAME));
+        StoredSpelling.requireFree(this.repository, this.internalFolder.getPath(), name);
+        return StoredSpelling.requireStoredAsAsked(new CmisInternalFolder(this.session, this.internalFolder.createCollection(name)), name);
     }
 
     /**
@@ -152,11 +154,12 @@ public class CmisInternalFolder extends CmisInternalObject implements CmisFolder
 
     @Override
     public CmisInternalDocument createDocument(Map<String, String> properties, CmisContentStream contentStream) throws IOException {
-        String name = properties.get(CmisConstants.NAME);
+        String name = CmisPaths.requireInsideRoot(properties.get(CmisConstants.NAME));
+        StoredSpelling.requireFree(this.repository, this.internalFolder.getPath(), name);
 
         InputStream contentInputStream = contentStream.getStream();
         IResource resource = this.internalFolder.createResource(name, contentInputStream, true, contentStream.getMimeType());
-        return new CmisInternalDocument(this.session, resource);
+        return StoredSpelling.requireStoredAsAsked(new CmisInternalDocument(this.session, resource), name);
     }
 
     /**

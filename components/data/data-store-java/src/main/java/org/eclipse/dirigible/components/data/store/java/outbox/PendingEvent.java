@@ -17,7 +17,7 @@ package org.eclipse.dirigible.components.data.store.java.outbox;
  * @param topic the topic to publish on
  * @param payload the message body
  * @param attempts how many delivery attempts the row has already survived; doubles as the
- *        optimistic lock the relay claims a row with
+ *        optimistic lock a row is claimed with
  * @param user the user whose action raised the event, or {@code null} when none was known (a job, a
  *        boot-time seed): the handlers' writes are attributed to it, see
  *        {@link org.eclipse.dirigible.components.base.context.OriginatingUser}
@@ -25,4 +25,9 @@ package org.eclipse.dirigible.components.data.store.java.outbox;
  *        known: the handlers resolve their messages and read multilingual rows in it (#8776)
  */
 record PendingEvent(String id, String topic, String payload, int attempts, String user, String language) {
+
+    /** @return this entry as its row reads once a delivery attempt has claimed it */
+    PendingEvent claimed() {
+        return new PendingEvent(id, topic, payload, attempts + 1, user, language);
+    }
 }

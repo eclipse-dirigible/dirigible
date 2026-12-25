@@ -243,7 +243,7 @@
                                         <div x-h-input-number :data-decrease-label="T('application-core:generated.defaults.decrease', 'Decrease')" :data-increase-label="T('application-core:generated.defaults.increase', 'Increase')" :data-invalid-label="T('application-core:generated.messages.invalidDecimalSeparator', 'The decimal separator you typed was not recognized.')"><input type="number" step="any" :id="'a_' + p.name" x-model.number="draft[p.name]" :disabled="p.readonly || (p.pk && mode !== 'create')" /></div>
                                     </template>
                                     <template x-if="!p.lookup && p.type !== 'boolean' && p.type !== 'number'">
-                                        <input autocomplete="off" x-h-input type="text" :id="'a_' + p.name" x-model="draft[p.name]" :maxlength="p.maxLength" :disabled="p.readonly || (p.pk && mode !== 'create')" />
+                                        <input autocomplete="off" :role="p.readonly || (p.pk && mode !== 'create') ? null : 'presentation'" x-h-input type="text" :id="'a_' + p.name" x-model="draft[p.name]" :maxlength="p.maxLength" :disabled="p.readonly || (p.pk && mode !== 'create')" />
                                     </template>
                                     <p x-h-field-description x-show="p.maxLength && !p.lookup && p.type === 'string' && String(draft[p.name] ?? '').length >= p.maxLength" x-text="t('shell.admin.maxLength', 'Maximum {{count}} characters', { count: p.maxLength })"></p>
                                 </div>
@@ -260,7 +260,6 @@
         <div x-h-dialog data-discard-dialog>
             <div x-h-dialog-header>
                 <h2 x-h-dialog-title x-text="T('application-core:generated.messages.unsavedChanges', 'Unsaved changes')"></h2>
-                <button type="button" x-h-dialog-close @click="discardOpen = false" :aria-label="T('application-core:generated.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
             </div>
             <div x-h-dialog-content>
                 <p x-text="T('application-core:generated.messages.unsavedChangesConfirm', 'This form has changes that have not been saved yet.')"></p>
@@ -277,7 +276,6 @@
         <div x-h-dialog role="alertdialog" data-delete-dialog>
             <div x-h-dialog-header>
                 <h2 x-h-dialog-title x-text="deleteTarget ? T('application-core:generated.defaults.deleteTitle', 'Delete {{name}}?', { name: deleteName() }) : ''"></h2>
-                <button type="button" x-h-dialog-close @click="deleteOpen = false" :disabled="deleteBusy" :aria-label="T('application-core:generated.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
             </div>
             <div x-h-dialog-content><p x-h-text.muted x-text="deleteTarget ? T('application-core:generated.messages.deleteConfirm', 'Are you sure you want to delete {{name}}? This action cannot be undone.', { name: deleteName() }) : ''"></p></div>
             <div x-h-dialog-footer>

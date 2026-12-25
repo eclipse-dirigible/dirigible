@@ -428,6 +428,7 @@ class AppTestIntentGeneratorTest {
                 entity: Language
                 rows:
                   - { id: 1, code: en, name: English }
+                  - { id: 2, code: bg, name: Bulgarian }
               - name: languages-bg
                 entity: Language
                 language: bg
@@ -454,7 +455,7 @@ class AppTestIntentGeneratorTest {
 
     @Test
     void reportsATranslationSampleThatCannotBeDerived() {
-        IntentModel languages = IntentParser.parse(LANGUAGES.formatted("{ id: 2, name: \"Английски\" }"));
+        IntentModel languages = IntentParser.parse(LANGUAGES.formatted("{ id: 2, name: \"Български\" }"));
         IntentGenerationContext context = TestContexts.context(languages);
 
         Map<String, Object> language =

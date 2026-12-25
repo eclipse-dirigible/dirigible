@@ -7,7 +7,7 @@ rides on — runs entirely in Java, in `components/ide/ide-template`
 **`POST /services/ide/generate/model/{workspace}/{project}?path=<model>`** with body
 `{template, parameters}`; the older JavaScript path (`generate.mjs` + `generateUtils.js` +
 `parameterUtils.js` under `service-generate`) was migrated and **deleted** — see
-[`GENERATION_UTILS_JAVA_PLAN.md`](GENERATION_UTILS_JAVA_PLAN.md) §6-§7. Things to know before touching it:
+[`GENERATION_UTILS_JAVA_PLAN.md`](../../GENERATION_UTILS_JAVA_PLAN.md) §6-§7. Things to know before touching it:
 
 - **Template descriptors are data, and a generation starts no script engine (#8007).** A template's
   descriptor (sources + parameters) is a `.json` file read by `TemplateDescriptors`; a composite takes
@@ -55,4 +55,3 @@ rides on — runs entirely in Java, in `components/ide/ide-template`
   as the plain layout (`ModelParameterProcessor.resolveDetailLayoutWithoutMaster`).
 - `ModelGenerationIT` is the regression harness (it replaced the JS-vs-Java parity harness): every
   template renders, twice, with the descriptor and the cross-project entity extension asserted.
-

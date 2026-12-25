@@ -15,6 +15,9 @@
 ## to - the page asked the controller which fields it withholds (canSee). Emits nothing for an
 ## unrestricted property. The redaction applied to every response stays the authoritative one; this
 ## only keeps a control that could never show or save a value off the page.
+## The required marker: always for a required property, and while the condition holds for one a check
+## requires (#9626, requiredByCheck).
+#macro(requiredMarker $p)#if($p.isRequiredProperty == "true") <span class="text-negative">*</span>#elseif($p.requiredByChecksJs) <span x-show="requiredByCheck(requiredChecks.${p.name}, form)" class="text-negative">*</span>#end#end
 ## Status-gated field (intent `visibleWhen:`, #7502): absent until the condition holds against the
 ## record the page shows (visibleWhenJs, rendered by ModelParameterProcessor). An element holds one
 ## x-show, so a field carrying both gates gets them ANDed in it. UI-only - the value is still served.
@@ -351,14 +354,14 @@
           <label x-h-label for="f_${property.name}"><span x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${label}')"></span></label>
         </div>
 #else
-        <label x-h-label for="f_${property.name}"><span x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${label}')"></span>#if($property.isRequiredProperty == "true") <span class="text-negative">*</span>#end</label>
+        <label x-h-label for="f_${property.name}"><span x-text="T('$projectName:${tprefix}.t.${property.dataName}', '${label}')"></span>#requiredMarker($property)</label>
 #if($property.widgetType == "DROPDOWN")
         <!-- A target the caller's role may not read (#8728): the stored value read-only, with a line
              saying why, instead of an empty picker and a New that is refused. -->
         <template x-if="readRefused('${property.widgetDropdownControllerUrl}')">
           <div class="vbox gap-1">
             <input x-h-input type="text" id="f_${property.name}" readonly :value="contextLabel(form.${property.name}, options${property.name})" />
-            <p x-h-field-description x-text="T('application-core:shell.related.unreadable', 'Your role cannot list these records, so the stored one is kept.')"></p>
+            <p x-h-field-description x-text="#if($property.followsKind)T('application-core:shell.related.unreadableFollowed', 'Your role cannot list these records. This one is updated on save when the field it depends on changes.')#{else}T('application-core:shell.related.unreadable', 'Your role cannot list these records, so the stored one is kept.')#end"></p>
           </div>
         </template>
         <template x-if="!readRefused('${property.widgetDropdownControllerUrl}')">
@@ -379,6 +382,7 @@
                   <div x-h-select-option="opt.text" :data-value="String(opt.value)"#if($property.widgetPickable) :aria-disabled="opt.disabled ? 'true' : null" :data-description="opt.description || null"#end></div>
                 </template>
               </div>
+              <p data-picker-hint x-show="pickerHint('${property.name}')" x-text="pickerHint('${property.name}')" class="shrink-0 border-t px-3 py-1.5 text-xs text-muted-foreground"></p>
             </div>
           </div>
           <button type="button" x-h-button data-variant="outline" class="shrink-0" x-show="!isPreview#if($fixed) &amp;&amp; !isEdit#end" @click="addRelated('${property.name}', '${property.widgetDropdownAppUrl}', '${property.relationshipEntityName}', T('${property.relationshipEntityLabelKeyJs}', '${property.relationshipEntityLabelJs}'))" :aria-label="T('$projectName:${tprefix}.defaults.newTitle', 'New {{name}}', { name: T('${property.relationshipEntityLabelKeyJs}', '${property.relationshipEntityLabelJs}') })"><svg role="presentation" x-h-lucide data-lucide="plus" class="size-4"></svg> <span x-text="T('$projectName:${tprefix}.defaults.new', 'New')"></span></button>
@@ -394,6 +398,7 @@
                 <div x-h-select-option="opt.text" :data-value="String(opt.value)"#if($property.widgetPickable) :aria-disabled="opt.disabled ? 'true' : null" :data-description="opt.description || null"#end></div>
               </template>
             </div>
+            <p data-picker-hint x-show="pickerHint('${property.name}')" x-text="pickerHint('${property.name}')" class="shrink-0 border-t px-3 py-1.5 text-xs text-muted-foreground"></p>
           </div>
         </div>
 #end
@@ -413,6 +418,7 @@
                   <div x-h-select-option="opt.text" :data-value="String(opt.value)"></div>
                 </template>
               </div>
+              <p data-picker-hint x-show="pickerHint('${property.name}')" x-text="pickerHint('${property.name}')" class="shrink-0 border-t px-3 py-1.5 text-xs text-muted-foreground"></p>
             </div>
           </div>
           <button type="button" x-h-button data-variant="transparent" class="shrink-0" data-size="icon" x-show="!isPreview" :aria-label="T('$projectName:${tprefix}.defaults.refresh', 'Refresh')" @click="loadOptions()"><svg x-h-lucide data-lucide="refresh-cw"></svg></button>
@@ -421,10 +427,10 @@
         <!-- step="any": without it the browser default step=1 rejects fractional input on DECIMAL fields. -->
         <div x-h-input-number :data-decrease-label="T('$projectName:${tprefix}.defaults.decrease', 'Decrease')" :data-increase-label="T('$projectName:${tprefix}.defaults.increase', 'Increase')" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidDecimalSeparator', 'The decimal separator you typed was not recognized.')"><input type="number" step="any" id="f_${property.name}" x-model.number="form.${property.name}"#emptyPlaceholder($property) :aria-invalid="!!errors.${property.name}"#if($readonly) readonly#{else}${fixedRo}#end /></div>
 #elseif($property.widgetType == "TEXTAREA")
-        <textarea autocomplete="off" x-h-textarea id="f_${property.name}" rows="3" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property) :aria-invalid="!!errors.${property.name}"#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end#if($readonly) readonly#{else}${fixedRo}#end></textarea>
+        <textarea autocomplete="off" role="presentation" x-h-textarea id="f_${property.name}" rows="3" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property) :aria-invalid="!!errors.${property.name}"#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end#if($readonly) readonly#{else}${fixedRo}#end></textarea>
 #elseif($property.widgetType == "DATE")
         <!-- Harmonia date picker: model is YYYY-MM-DD (same as the native date input it replaces). -->
-        <div x-h-date-picker>
+        <div x-h-date-picker data-picker="form.${property.name}">
           <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" id="f_${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#{else}${fixedDis}#end />
           <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
           <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="form.${property.name}" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
@@ -466,7 +472,7 @@
         </div>
 #elseif($property.widgetType == "MONTH")
         <!-- Harmonia month picker: model is a YYYY-MM string, so form.${property.name} round-trips unchanged. -->
-        <div x-h-month-picker>
+        <div x-h-month-picker data-picker="form.${property.name}">
           <input autocomplete="off" type="text" id="f_${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#{else}${fixedDis}#end />
           <button x-h-month-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseMonth', 'Choose month')"></button>
           <div x-h-month-picker-popup x-model="form.${property.name}" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidMonth', 'Enter a valid month.')"
@@ -475,7 +481,7 @@
         </div>
 #elseif($property.widgetType == "WEEK")
         <!-- Harmonia week picker: model is a YYYY-Www ISO-week string, so form.${property.name} round-trips unchanged. -->
-        <div x-h-week-picker>
+        <div x-h-week-picker data-picker="form.${property.name}">
           <input autocomplete="off" type="text" id="f_${property.name}" :aria-invalid="!!errors.${property.name}"#if($readonly) disabled#{else}${fixedDis}#end />
           <button x-h-week-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseWeek', 'Choose week')"></button>
           <div x-h-week-picker-popup x-model="form.${property.name}" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidWeek', 'Enter a valid week.')"
@@ -485,13 +491,16 @@
                :data-week-column-label="T('$projectName:${tprefix}.defaults.weekNumber', 'Week number')"></div>
         </div>
 #elseif($property.widgetType == "EMAIL")
-        <input autocomplete="off" x-h-input type="email" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property) :aria-invalid="!!errors.${property.name}"#if($readonly) readonly#{else}${fixedRo}#end#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end />
+        <input autocomplete="off" role="presentation" x-h-input type="email" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property) :aria-invalid="!!errors.${property.name}"#if($readonly) readonly#{else}${fixedRo}#end#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end />
 #else
-        <input autocomplete="off" x-h-input type="text" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property) :aria-invalid="!!errors.${property.name}"#if($readonly) readonly#{else}${fixedRo}#end#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end />
+        <input autocomplete="off" role="presentation" x-h-input type="text" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property) :aria-invalid="!!errors.${property.name}"#if($readonly) readonly#{else}${fixedRo}#end#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end />
 #end
 #end
         <p x-h-field-error x-show="errors.${property.name}" x-text="errors.${property.name}"></p>
 #maxLengthHint($property)
+#if($property.descriptionJs)
+        <p x-h-field-description data-hide-on-error="true" x-text="T('$projectName:${tprefix}.t.${property.dataName}_description', '${property.descriptionJs}')"></p>
+#end
           </div>
         </template>
       </div>
@@ -555,7 +564,7 @@
       <!-- Composer: Enter sends (the hint says so); the send button also submits. Hidden in preview. -->
       <div x-show="!isPreview">
         <div x-h-input-group>
-          <textarea autocomplete="off" x-h-textarea.group rows="2" x-model="chatDraft" @keydown.enter.prevent="sendMessage(chatDraft)" :disabled="chatSending" :aria-label="T('$projectName:${tprefix}.defaults.writeMessageLabel', 'Write a message')" :placeholder="T('$projectName:${tprefix}.defaults.writeMessage', 'Write a message...')"></textarea>
+          <textarea autocomplete="off" :role="chatSending ? null : 'presentation'" x-h-textarea.group rows="2" x-model="chatDraft" @keydown.enter.prevent="sendMessage(chatDraft)" :disabled="chatSending" :aria-label="T('$projectName:${tprefix}.defaults.writeMessageLabel', 'Write a message')" :placeholder="T('$projectName:${tprefix}.defaults.writeMessage', 'Write a message...')"></textarea>
           <div x-h-input-group-addon data-align="block-end" class="border-t">
 #if($chatInternalProperty)
             <label class="hbox items-center gap-2 text-sm">
@@ -587,7 +596,7 @@
         <button type="button" x-h-button data-variant="outline" data-size="sm" x-show="!isPreview && fillDateColumn()" @click="openFillDialog()"><svg role="presentation" x-h-lucide data-lucide="calendar-plus"></svg><span x-text="T('$projectName:${tprefix}.defaults.fillMonth', 'Fill Month')"></span></button>
       </div>
       <div x-show="itemsError" x-h-alert data-variant="negative" role="alert"><div x-h-alert-description x-text="itemsError"></div></div>
-      <div x-h-calendar="itemsCalCfg" style="height: 420px"
+      <div x-h-calendar="itemsCalCfg" class="border rounded-md" style="height: 420px"
            :aria-label="T('$projectName:${tprefix}.defaults.calendar', 'Calendar')"
            :data-today-label="T('$projectName:${tprefix}.defaults.today', 'Today')"
            :data-day-label="T('$projectName:${tprefix}.defaults.day', 'Day')"
@@ -622,11 +631,11 @@
 
       <!-- The container gives an over-wide table its OWN horizontal scrollbar (w-full overflow-x-auto),
            so it can never grow past the page column and render under the status stepper. -->
-      <div x-h-table-container>
+      <div x-h-table-container data-border="true">
       <table x-h-table data-borders="rows" class="w-full">
         <thead x-h-table-header>
           <tr x-h-table-row>
-            <template x-for="(col, ci) in tableColumns" :key="col.name"><th x-h-table-head scope="col" :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''" x-text="T(col.tkey, col.label)"></th></template>
+            <template x-for="(col, ci) in tableColumns" :key="col.name"><th x-h-table-head scope="col" :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="col.number ? 'text-right' : ''" x-text="T(col.tkey, col.label)"></th></template>
             <th x-h-table-head scope="col" data-col-actions data-sticky="end" x-show="!isPreview"></th>
           </tr>
         </thead>
@@ -640,7 +649,7 @@
                      (overflow-wrap:anywhere on the cell let the column collapse to ~one character
                      per line: it reduces the column's min-content to a single character. The block's
                      break-word keeps min-content = the longest word; max-width caps the paragraph.) -->
-                <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : 'whitespace-normal'">
+                <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="col.number ? 'text-right' : 'whitespace-normal'">
                   <template x-if="col.number"><span x-text="cellDisplay(col, row)"></span></template>
                   <template x-if="!col.number">
                     <div style="overflow-wrap: break-word; max-width: 28rem;"><a x-show="col.widget === 'URL' &amp;&amp; linkHref(row[col.name])" :href="linkHref(row[col.name])" target="_blank" rel="noopener noreferrer" class="underline" data-row-control x-text="linkHref(row[col.name])"></a><span x-show="!(col.widget === 'URL' &amp;&amp; linkHref(row[col.name]))" x-text="cellDisplay(col, row)"></span></div>
@@ -659,9 +668,11 @@
               </td>
             </tr>
           </template>
-          <tr x-h-table-row x-show="items.length === 0">
-            <td x-h-table-cell :colspan="tableColumns.length + (isPreview ? 0 : 1)" class="text-center" x-text="T('$projectName:${tprefix}.messages.noLineItemsYet', 'No line items yet.')"></td>
-          </tr>
+          <template x-if="items.length === 0">
+            <tr x-h-table-row>
+              <td x-h-table-cell :colspan="tableColumns.length + (isPreview ? 0 : 1)" class="text-center" x-text="T('$projectName:${tprefix}.messages.noLineItemsYet', 'No line items yet.')"></td>
+            </tr>
+          </template>
         </tbody>
       </table>
       </div>
@@ -714,7 +725,7 @@
                empty-day click creates one with the document FK + the clicked date preset. -->
           <template x-if="def.calendar">
             <div x-show="state === 'default'" style="min-height: 420px">
-              <div x-h-calendar="calCfg" style="height: 420px"
+              <div x-h-calendar="calCfg" class="border rounded-md" style="height: 420px"
                    :aria-label="T('$projectName:${tprefix}.defaults.calendar', 'Calendar')"
                    :data-today-label="T('$projectName:${tprefix}.defaults.today', 'Today')"
                    :data-day-label="T('$projectName:${tprefix}.defaults.day', 'Day')"
@@ -783,12 +794,12 @@
             </div>
           </template>
           <template x-if="!def.calendar &amp;&amp; !def.files">
-          <div x-show="state === 'default'" x-h-table-container.scroll style="max-height: 320px">
+          <div x-show="state === 'default'" x-h-table-container.scroll data-border="true" style="max-height: 320px">
             <table x-h-table data-borders="rows">
               <thead x-h-table-header>
                 <tr x-h-table-row>
                   <template x-for="(col, ci) in def.columns" :key="col.name">
-                    <th x-h-table-head scope="col" :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''" x-text="T(col.tkey, col.label || col.name)"></th>
+                    <th x-h-table-head scope="col" :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="col.number ? 'text-right' : ''" x-text="T(col.tkey, col.label || col.name)"></th>
                   </template>
                   <th x-h-table-head scope="col" data-col-actions data-sticky="end" x-show="((!isPreview || def.locksWithMaster === false) && !isForbidden('delete')) || rows.some(r => $store.processTasks.getTasks(r).length)"></th>
                 </tr>
@@ -797,7 +808,7 @@
                 <template x-for="row in rows" :key="row[def.primaryKey]">
                   <tr x-h-table-row data-hoverable="true">
                     <template x-for="(col, ci) in def.columns" :key="col.name">
-                      <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : 'whitespace-normal'">
+                      <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="col.number ? 'text-right' : 'whitespace-normal'">
 #if($rendersCollectionColumns)
                         <template x-if="col.list"><div class="hbox flex-wrap gap-1"><template x-for="(text, i) in (row[col.name] || [])" :key="i"><span x-h-chip x-text="text"></span></template></div></template>
 #end
@@ -833,7 +844,6 @@
           <div x-h-dialog>
             <div x-h-dialog-header>
               <h2 x-h-dialog-title x-text="T('$projectName:${tprefix}.defaults.deleteNamed', 'Delete {{name}}', { name: T(def.tkey, def.label) })"></h2>
-              <button x-h-dialog-close @click="deleteOpen = false" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
             </div>
             <div x-h-dialog-content><p x-text="T('$projectName:${tprefix}.messages.deleteItemsRecalc', 'Are you sure? This cannot be undone. The document totals will be recalculated.')"></p></div>
             <div x-h-dialog-footer>
@@ -857,12 +867,12 @@
           <div x-show="state === 'loading'"><div x-h-spinner :aria-label="T('$projectName:${tprefix}.defaults.loading', 'Loading')"></div></div>
           <div x-show="state === 'error'" x-h-text.muted x-text="error"></div>
           <div x-show="state === 'empty'" x-h-text.muted x-text="T('$projectName:${tprefix}.messages.noRecordsYet', 'No records yet.')"></div>
-          <div x-show="state === 'default'" x-h-table-container.scroll style="max-height: 320px">
+          <div x-show="state === 'default'" x-h-table-container.scroll data-border="true" style="max-height: 320px">
             <table x-h-table data-borders="rows">
               <thead x-h-table-header>
                 <tr x-h-table-row>
                   <template x-for="(col, ci) in def.columns" :key="col.name">
-                    <th x-h-table-head scope="col" :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : ''" x-text="columnHeader(col)"></th>
+                    <th x-h-table-head scope="col" :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="col.number ? 'text-right' : ''" x-text="columnHeader(col)"></th>
                   </template>
                   <th x-h-table-head scope="col" data-col-actions data-sticky="end"></th>
                 </tr>
@@ -871,7 +881,7 @@
                 <template x-for="row in rows" :key="row[def.primaryKey]">
                   <tr x-h-table-row data-hoverable="true">
                     <template x-for="(col, ci) in def.columns" :key="col.name">
-                      <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="col.number ? 'text-right' : 'whitespace-normal'">
+                      <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="col.number ? 'text-right' : 'whitespace-normal'">
 #if($rendersCollectionColumns)
                         <template x-if="col.list"><div class="hbox flex-wrap gap-1"><template x-for="(text, i) in (row[col.name] || [])" :key="i"><span x-h-chip x-text="text"></span></template></div></template>
 #end
@@ -1057,7 +1067,6 @@
             <div x-h-dialog>
               <div x-h-dialog-header>
                 <h2 x-h-dialog-title x-text="t('revokeTitle', 'Revoke link')"></h2>
-                <button type="button" x-h-dialog-close @click="revokeOpen = false" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
               </div>
               <div x-h-dialog-content>
                 <p x-text="t('revokeConfirm', 'Are you sure you want to revoke this link? Whoever has it will no longer be able to open the document. This action cannot be undone.')"></p>
@@ -1084,7 +1093,6 @@
     <div x-h-dialog>
       <div x-h-dialog-header>
         <h2 x-h-dialog-title x-text="draftMode === 'edit' ? T('$projectName:${tprefix}.defaults.editLine', 'Edit line') : (draftMode === 'fill' ? T('$projectName:${tprefix}.defaults.fillMonth', 'Fill Month') : T('$projectName:${tprefix}.defaults.addLine', 'Add line'))"></h2>
-        <button x-h-dialog-close @click="closeRowDialog()" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
       </div>
       <div x-h-dialog-content>
         <div x-show="draftError" x-h-alert data-variant="negative" role="alert"><div x-h-alert-description><div x-text="draftError"></div><div x-show="savedAlongside(draftInlineCreated)" x-text="savedAlongside(draftInlineCreated)"></div></div></div>
@@ -1101,13 +1109,13 @@
                    #8563: unticked is a valid false): the dialog is
                    where the value is entered, so hiding which ones are mandatory only defers the
                    rejection to the server. -->
-              <label x-h-label><span x-text="T(col.tkey, col.label)"></span><span x-show="col.required &amp;&amp; !col.readonly &amp;&amp; col.widget !== 'CHECKBOX'" class="text-negative"> *</span></label>
+              <label x-h-label><span x-text="T(col.tkey, col.label)"></span><span x-show="(col.required || requiredByCheck(col.requiredBy, draft)) &amp;&amp; !col.readonly &amp;&amp; col.widget !== 'CHECKBOX'" class="text-negative"> *</span></label>
               <!-- A line column whose target the caller's role may not read (#8728): the stored value and
                    why, as in the header form. -->
               <template x-if="!col.readonly && col.widget === 'DROPDOWN' && col.lookup && readRefused(col.lookup.url)">
                 <div class="vbox gap-1">
                   <div class="text-sm py-2 text-secondary-foreground" x-text="draft[col.name] == null || draft[col.name] === '' ? '&#8212;' : draft[col.name]"></div>
-                  <p x-h-field-description x-text="T('application-core:shell.related.unreadable', 'Your role cannot list these records, so the stored one is kept.')"></p>
+                  <p x-h-field-description x-text="isFollowed(itemsDef.follows, col.name) ? T('application-core:shell.related.unreadableFollowed', 'Your role cannot list these records. This one is updated on save when the field it depends on changes.') : T('application-core:shell.related.unreadable', 'Your role cannot list these records, so the stored one is kept.')"></p>
                 </div>
               </template>
               <template x-if="!col.readonly && col.widget === 'DROPDOWN' && !(col.lookup && readRefused(col.lookup.url))">
@@ -1123,6 +1131,7 @@
                           <div x-h-select-option="opt.text" :data-value="String(opt.value)" :aria-disabled="opt.disabled ? 'true' : null" :data-description="opt.description || null"></div>
                         </template>
                       </div>
+                      <p data-picker-hint x-show="itemPickerHint(col)" x-text="itemPickerHint(col)" class="shrink-0 border-t px-3 py-1.5 text-xs text-muted-foreground"></p>
                     </div>
                   </div>
                   <!-- Non-setting association: Add new (opens the target's create page in a dialog) + Refresh. -->
@@ -1145,6 +1154,7 @@
                         <div x-h-select-option="opt.text" :data-value="String(opt.value)"></div>
                       </template>
                     </div>
+                    <p data-picker-hint x-show="itemPickerHint(col)" x-text="itemPickerHint(col)" class="shrink-0 border-t px-3 py-1.5 text-xs text-muted-foreground"></p>
                   </div>
                 </div>
               </template>
@@ -1155,7 +1165,7 @@
                 <div class="hbox items-center"><span x-h-checkbox><input type="checkbox" x-model="draft[col.name]" :disabled="col.readonly" :aria-invalid="draftFieldError === col.name" /></span></div>
               </template>
               <template x-if="!col.readonly && col.widget === 'DATE' && !(draftMode === 'fill' && col.name === fillDateName())">
-                <div x-h-date-picker.table>
+                <div x-h-date-picker.table :data-picker="'draft.' + col.name" :data-picker-label="T(col.tkey, col.label)">
                   <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :disabled="col.readonly" :aria-invalid="draftFieldError === col.name" />
                   <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
                   <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="draft[col.name]" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
@@ -1169,7 +1179,7 @@
               </template>
               <!-- Fill Month: the fill-target date column picks the MONTH - every working day gets a line. -->
               <template x-if="!col.readonly && col.widget === 'DATE' && draftMode === 'fill' && col.name === fillDateName()">
-                <div x-h-month-picker>
+                <div x-h-month-picker :data-picker="'draft.' + col.name" :data-picker-label="T(col.tkey, col.label)">
                   <input autocomplete="off" type="text" :aria-invalid="draftFieldError === col.name" />
                   <button x-h-month-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseMonth', 'Choose month')"></button>
                   <div x-h-month-picker-popup x-model="draft[col.name]" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidMonth', 'Enter a valid month.')"
@@ -1197,9 +1207,10 @@
                 </div>
               </template>
               <template x-if="!col.readonly && !['DROPDOWN','MULTISELECT','NUMBER','CHECKBOX','DATE','DATETIME-LOCAL'].includes(col.widget)">
-                <input autocomplete="off" x-h-input type="text" x-model="draft[col.name]" :maxlength="col.maxLength" :pattern="col.pattern" :title="col.patternTkey ? T(col.patternTkey, col.patternMessage) : null" @blur="if (col.normalize) draft[col.name] = col.normalize(draft[col.name])" :aria-invalid="draftFieldError === col.name" />
+                <input autocomplete="off" role="presentation" x-h-input type="text" x-model="draft[col.name]" :maxlength="col.maxLength" :pattern="col.pattern" :title="col.patternTkey ? T(col.patternTkey, col.patternMessage) : null" @blur="if (col.normalize) draft[col.name] = col.normalize(draft[col.name])" :aria-invalid="draftFieldError === col.name" />
               </template>
               <p x-h-field-description x-show="col.maxLength && String(draft[col.name] ?? '').length >= col.maxLength" x-text="T('$projectName:${tprefix}.messages.maxLengthReached', col.maxLength === 1 ? 'Maximum {{count}} character' : 'Maximum {{count}} characters', { count: col.maxLength })"></p>
+              <p x-h-field-description x-show="col.description" x-text="col.description ? T(col.descriptionTkey, col.description) : ''"></p>
               <!-- A read-only column (calculated / intent readOnly) is a VALUE, not a control: the
                    save path already ignores it - rendering an input only faked editability. Live
                    recalculated previews still update (the text binds the same draft slot). -->
@@ -1231,7 +1242,6 @@
       <div x-h-dialog-header>
         <h2 x-h-dialog-title x-text="T('$projectName:${tprefix}.defaults.deleteLine', 'Delete line')"></h2>
         <p x-h-dialog-description x-text="T('$projectName:${tprefix}.messages.deleteLineConfirm', 'Delete this line item? This cannot be undone.')"></p>
-        <button x-h-dialog-close @click="deleteOpen = false" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
       </div>
       <div x-h-dialog-footer>
         <button x-h-button data-variant="transparent" @click="deleteOpen = false" x-text="T('$projectName:${tprefix}.defaults.cancel', 'Cancel')"></button>
@@ -1248,7 +1258,6 @@
       <div x-h-dialog-header>
         <h2 x-h-dialog-title x-text="T('$projectName:${tprefix}.defaults.print', 'Print')"></h2>
         <p x-h-dialog-description x-text="printLanguages.length > 1 ? T('$projectName:${tprefix}.messages.printLanguage', 'Choose the template language.') : T('$projectName:${tprefix}.messages.printLayout', 'Choose the layout.')"></p>
-        <button x-h-dialog-close @click="printLangOpen = false" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
       </div>
       <div x-h-dialog-content>
         <div class="vbox gap-2">
@@ -1284,7 +1293,6 @@
     <div x-h-dialog>
       <div x-h-dialog-header>
         <h2 x-h-dialog-title x-text="T('$projectName:${tprefix}.messages.unsavedChanges', 'Unsaved changes')"></h2>
-        <button x-h-dialog-close @click="leaveKeepEditing()" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
       </div>
       <div x-h-dialog-content>
         <p x-text="T('$projectName:${tprefix}.messages.unsavedChangesConfirm', 'This form has changes that have not been saved yet.')"></p>

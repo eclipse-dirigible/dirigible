@@ -13,10 +13,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Map;
 
 import org.eclipse.dirigible.sdk.db.GenerateRefusals.Label;
 import org.junit.jupiter.api.Test;
+import org.slf4j.MDC;
 
 /**
  * dirigible #8775: a refusal about a record as a whole - an action from the wrong status, a status
@@ -93,15 +95,59 @@ class RecordRefusalsTest {
         assertEquals("StartDate", refusal.getField());
     }
 
+    /**
+     * dirigible #9544: a refusal built without a catalog - by hand-written code - reads the platform's
+     * shared sentence and carries its key.
+     */
     @Test
-    void withoutACatalogTheRefusalKeepsTheDefaultTextAndCarriesNoKey() {
+    void withoutACatalogTheRefusalReadsTheSharedSentenceAndCarriesItsKey() {
+        CheckMessages.CatalogReader shared =
+                (language, key) -> "bg".equals(language) && "application-core:generated.checks.shareSwitchedOff".equals(key)
+                        ? "Споделянето на документи чрез връзка е изключено"
+                        : null;
         ValidationException refusal =
-                RecordRefusals.refusal("bg", CATALOGS, null, RecordRefusals.SHARING_OFF_KEY, RecordRefusals.SHARING_OFF_TEXT, null);
+                RecordRefusals.refusal("bg", shared, null, RecordRefusals.SHARING_OFF_KEY, RecordRefusals.SHARING_OFF_TEXT, null);
 
-        assertEquals("Sharing documents through a link is switched off", refusal.getMessage());
-        assertNull(refusal.getMessageKey());
+        assertEquals("Споделянето на документи чрез връзка е изключено", refusal.getMessage());
+        assertEquals("application-core:generated.checks.shareSwitchedOff", refusal.getMessageKey());
+        assertEquals("Sharing documents through a link is switched off",
+                RecordRefusals.refusal(null, shared, null, RecordRefusals.SHARING_OFF_KEY, RecordRefusals.SHARING_OFF_TEXT, null)
+                              .getMessage());
     }
 
+    /**
+     * dirigible #9547: a hand-written generated endpoint answers the platform's one refusal body - the
+     * status, the HTTP phrase in {@code error}, and the request id when one is bound.
+     */
+    @Test
+    void theBodyIsThePlatformsOneRefusalBody() {
+        ValidationException refusal =
+                new ValidationException("Записът не може да премине", CATALOG + ".checks.lifecycleMove", Map.of("to", "Платена"), "Status");
+
+        MDC.put("requestId", "req-9547");
+        try {
+            Map<String, Object> body = RecordRefusals.body(409, refusal);
+            assertEquals(List.of("status", "error", "message", "messageKey", "messageParams", "field", "requestId"),
+                    List.copyOf(body.keySet()));
+            assertEquals(409, body.get("status"));
+            assertEquals("Conflict", body.get("error"));
+            assertEquals("Записът не може да премине", body.get("message"));
+            assertEquals(CATALOG + ".checks.lifecycleMove", body.get("messageKey"));
+            assertEquals(Map.of("to", "Платена"), body.get("messageParams"));
+            assertEquals("Status", body.get("field"));
+            assertEquals("req-9547", body.get("requestId"));
+        } finally {
+            MDC.remove("requestId");
+        }
+        assertEquals("Bad Request", RecordRefusals.body(400, refusal)
+                                                  .get("error"));
+        assertNull(RecordRefusals.body(400, refusal)
+                                 .get("requestId"),
+                "no request id where none is bound");
+    }
+
+    /** An application generated before #9547 still compiles and answers its older body. */
+    @SuppressWarnings("deprecation")
     @Test
     void theBodyCarriesTheMessageItsKeyAndFieldAndKeepsTheOlderErrorKey() {
         ValidationException refusal =

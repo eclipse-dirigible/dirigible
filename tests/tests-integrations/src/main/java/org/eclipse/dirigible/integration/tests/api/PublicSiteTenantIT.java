@@ -10,8 +10,11 @@
 package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
+import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
+
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.tests.base.IntegrationTest;
@@ -50,6 +53,15 @@ class PublicSiteTenantIT extends IntegrationTest {
      * callers by the fixture's {@code security/public-js.access}.
      */
     private static final String SCRIPT = "/public/js/" + PROJECT + "/js/tenant.mjs";
+
+    /**
+     * A route the fixture's {@code security/staff.access} reserves for a role the default tenant's user
+     * holds.
+     */
+    private static final String RESERVED_PAGE = SITE + "staff";
+
+    /** How long the access verifier may take to pick up the project's constraints. */
+    private static final long ACCESS_SYNC_SECONDS = 60;
 
     private static final String DEFAULT_TENANT_ID = DirigibleTestTenant.createDefaultTenant()
                                                                        .getId();
@@ -106,6 +118,30 @@ class PublicSiteTenantIT extends IntegrationTest {
                                                  .then()
                                                  .statusCode(200)
                                                  .body(containsString("<p id=\"tenant\">" + DEFAULT_TENANT_ID + "</p>")),
+                "localhost");
+    }
+
+    @Test
+    void aRouteReservedForARoleIsNoPageOfATenantsPublicSite() {
+        // The route exists: the secured prefix serves it to a user with the role, so the 404s below are the
+        // constraint's.
+        DirigibleTestTenant defaultTenant = DirigibleTestTenant.createDefaultTenant();
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get("/services/pages/" + PROJECT + "/staff")
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body(containsString("<p id=\"tenant\">" + DEFAULT_TENANT_ID + "</p>")),
+                "localhost", defaultTenant.getUsername(), defaultTenant.getPassword());
+        await().atMost(ACCESS_SYNC_SECONDS, TimeUnit.SECONDS)
+               .untilAsserted(() -> restAssuredExecutor.execute(() -> given().when()
+                                                                             .get(RESERVED_PAGE)
+                                                                             .then()
+                                                                             .statusCode(404),
+                       provisionedTenant.getHost()));
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(RESERVED_PAGE)
+                                                 .then()
+                                                 .statusCode(404),
                 "localhost");
     }
 

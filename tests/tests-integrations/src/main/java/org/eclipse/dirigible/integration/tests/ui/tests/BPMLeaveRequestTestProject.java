@@ -15,6 +15,7 @@ import jakarta.mail.internet.MimeMessage;
 import org.eclipse.dirigible.tests.base.BaseTestProject;
 import org.eclipse.dirigible.tests.base.ProjectUtil;
 import org.eclipse.dirigible.tests.framework.browser.Browser;
+import org.eclipse.dirigible.tests.framework.browser.HtmlAttribute;
 import org.eclipse.dirigible.tests.framework.browser.HtmlElementType;
 import org.eclipse.dirigible.tests.framework.ide.EdmView;
 import org.eclipse.dirigible.tests.framework.ide.IDE;
@@ -25,8 +26,6 @@ import org.eclipse.dirigible.tests.framework.mail.EmailAssertionBuilder;
 import org.eclipse.dirigible.tests.framework.security.SecurityUtil;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
-
-import java.util.regex.Pattern;
 
 @Lazy
 @Component
@@ -40,6 +39,9 @@ abstract class BPMLeaveRequestTestProject extends BaseTestProject {
 
     private static final String PROCESS_LEAVE_REQUEST_FORM_FILENAME = "process-leave-request.form";
     private static final String SUBMIT_LEAVE_REQUEST_FORM_FILENAME = "submit-leave-request.form";
+
+    private static final String FROM_DATE = "2002-02-02";
+    private static final String TO_DATE = "2002-03-03";
 
     private final GreenMail greenMail;
     private final SecurityUtil securityUtil;
@@ -84,6 +86,7 @@ abstract class BPMLeaveRequestTestProject extends BaseTestProject {
 
         employeeIde.openPath(
                 "/services/web/" + getProjectResourcesFolder() + "/gen/submit-leave-request/forms/submit-leave-request/index.html");
+        assertRefusedDateIsNotSubmitted(employeeIde.getBrowser());
         fillLeaveRequestForm(employeeIde.getBrowser());
 
         employeeIde.getBrowser()
@@ -92,9 +95,23 @@ abstract class BPMLeaveRequestTestProject extends BaseTestProject {
         employeeIde.close();
     }
 
-    private void fillLeaveRequestForm(Browser browser) {
+    /**
+     * The form starts with today in both fields. A text the date picker refuses must not submit that
+     * day unnoticed: the form says how to enter the date, although this form's code ignores a failed
+     * send.
+     */
+    private void assertRefusedDateIsNotSubmitted(Browser browser) {
         browser.enterTextInElementById("fromId", "02/02/2002");
-        browser.enterTextInElementById("toId", "03/03/2002");
+
+        browser.clickOnElementContainingText(HtmlElementType.BUTTON, "Submit");
+
+        browser.assertElementExistByAttributePatternAndText(HtmlElementType.DIV, HtmlAttribute.ROLE, "status",
+                "From: Enter the date as yyyy-mm-dd.");
+    }
+
+    private void fillLeaveRequestForm(Browser browser) {
+        browser.enterTextInElementById("fromId", FROM_DATE);
+        browser.enterTextInElementById("toId", TO_DATE);
 
         browser.clickOnElementContainingText(HtmlElementType.BUTTON, "Submit");
     }
@@ -154,17 +171,13 @@ abstract class BPMLeaveRequestTestProject extends BaseTestProject {
         MimeMessage receivedEmail = getLatestReceivedEmailMessage();
 
         String decision = shouldApproveRequest() ? "approved" : "declined";
-        // The dates are the ones typed into the form. Harmonia's date picker holds a date-only model
-        // value (YYYY-MM-DD by its contract), where the retired AngularJS form bound a JS Date and so
-        // serialized a full ISO instant - hence the optional time part.
-        String isoDate = "\\d{4}-\\d{2}-\\d{2}(?:T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z)?";
-        String bodyRegex = "<h4>Your leave request from \\[" + isoDate + "] to " + "\\[" + isoDate + "] has been " + decision + " by \\["
-                + Pattern.quote(EMPLOYEE_MANAGER_USERNAME) + "]</h4>";
+        String body = "<h4>Your leave request from [" + FROM_DATE + "] to [" + TO_DATE + "] has been " + decision + " by ["
+                + EMPLOYEE_MANAGER_USERNAME + "]</h4>";
 
         EmailAssertion emailAssertion = new EmailAssertionBuilder().expectedFrom("leave-request-app@example.com")
                                                                    .expectedTo(EMPLOYEE_USERNAME)
                                                                    .expectedSubject("Your leave request has been " + decision)
-                                                                   .expectedBodyRegex(bodyRegex)
+                                                                   .expectedToContainBody(body)
                                                                    .build();
         EmailAsserter.assertEmail(receivedEmail, emailAssertion);
     }

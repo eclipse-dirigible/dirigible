@@ -210,4 +210,39 @@ class ModelTemplateAdaptersTest {
         assertEquals("Owner\\'s \\\\ amount", ((List<Map<String, Object>>) drill.get("columns")).get(0)
                                                                                                 .get("aliasJs"));
     }
+
+    /**
+     * #9542: the generated report repository names a refused value's column and parameter by the label
+     * the page shows, under the report's catalog.
+     */
+    @Test
+    void aReportsColumnsAndParametersCarryTheLabelsARefusalNamesThemBy() {
+        String report = """
+                { "name": "Sales", "query": "SELECT 1",
+                  "columns": [ { "alias": "Total Qty", "type": "INTEGER", "label": "Quantity" },
+                               { "alias": "Amount", "type": "DECIMAL" } ],
+                  "parameters": [ { "name": "fromId", "type": "BIGINT" },
+                                  { "name": "toDate", "type": "DATE", "tId": "periodEnd", "label": "Until" } ] }
+                """;
+        Map<String, Object> parameters = new java.util.HashMap<>();
+        parameters.put("projectName", "shop");
+        parameters.put("filePath", "Sales.report");
+        Map<String, Object> model = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE, report, parameters)
+                                                         .model();
+
+        assertEquals("shop:Sales-report", model.get("catalogJava"));
+        List<?> columns = (List<?>) model.get("columns");
+        Map<?, ?> quantity = (Map<?, ?>) columns.get(0);
+        assertEquals("Quantity", quantity.get("labelJava"));
+        assertEquals("TotalQty", quantity.get("tIdJava"));
+        assertEquals(Boolean.TRUE, quantity.get("whole"));
+        assertEquals(Boolean.FALSE, ((Map<?, ?>) columns.get(1)).get("whole"));
+        Map<?, ?> fromId = (Map<?, ?>) ((List<?>) model.get("parameters")).get(0);
+        assertEquals("From Id", fromId.get("labelJava"));
+        assertEquals("paramFromId", fromId.get("tIdJava"), "keyed as the page and the catalog key it (#9617)");
+        Map<?, ?> authored = (Map<?, ?>) ((List<?>) model.get("parameters")).get(1);
+        assertEquals("Until", authored.get("labelJava"));
+        assertEquals("periodEnd", authored.get("tIdJava"), "an authored id is kept");
+        assertEquals(Boolean.TRUE, fromId.get("whole"));
+    }
 }

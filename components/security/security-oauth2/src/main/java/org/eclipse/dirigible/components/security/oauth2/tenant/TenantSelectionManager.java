@@ -194,7 +194,7 @@ public class TenantSelectionManager {
         Set<String> roles = rolesOf(assignments, tenantId);
         reauthenticate(oauth2Authentication, roles, request, response);
 
-        LOGGER.info("User [{}] selected tenant [{}] and has roles [{}].", authentication.getName(), tenantId, roles);
+        LOGGER.debug("User [{}] selected tenant [{}] and has roles [{}].", authentication.getName(), tenantId, roles);
         // The one place both the picker and the auto-selection of a user's only tenant go through, so it
         // is where a sign-in into a tenant is announced. A listener's failure must not undo the selection,
         // which is why listeners catch their own.

@@ -57,9 +57,9 @@ class IntentSoftWarningsIT extends IntegrationTest {
     private static final String INVOICES = API + "/invoice/InvoiceController";
     private static final String ITEMS = API + "/invoice/InvoiceItemController";
     private static final String CONFIRM = "X-Confirm-Warnings";
-    private static final String DUPLICATE = "Customer.duplicate.0";
-    private static final String DISCOUNT = "Customer.compare.1";
-    private static final String ZERO_LINES = "Invoice.itemsCompare.0";
+    private static final String DUPLICATE = "Customer_duplicate_name";
+    private static final String DISCOUNT = "Customer_compare_discount_le";
+    private static final String ZERO_LINES = "Invoice_itemsCompare_price_gt";
     private static final long TIMEOUT_SECONDS = 90;
 
     private static final String INTENT_YAML = """

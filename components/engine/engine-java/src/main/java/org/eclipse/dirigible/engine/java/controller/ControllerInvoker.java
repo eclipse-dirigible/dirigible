@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.base.http.request.RequestIds;
@@ -149,9 +150,91 @@ public class ControllerInvoker {
     public void invoke(RouteMatch match, HttpServletRequest request, HttpServletResponse response) {
         try {
             invokeInternal(match, request, response);
-        } catch (ConfirmationRequiredException e) {
-            writeConfirmationRequired(response, e);
-        } catch (Refusal refusal) {
+        } catch (ConfirmationRequiredException | Refusal | ResponseStatusException answer) {
+            write(answer, request, response);
+        }
+    }
+
+    /**
+     * Answers what a hand-written client call threw - a {@code JavaHandler}'s, dispatched outside the
+     * controller routes - exactly as a controller method's (#9545): a refusal with its status, key and
+     * sentence, logged at DEBUG; anything else a 500 without its text, logged at ERROR with its
+     * throwable.
+     *
+     * @param source what threw, for the log - {@code Java handler [<project>/<class>]}
+     * @param failure what it threw
+     * @param request the request it answers
+     * @param response the response to write
+     */
+    public void answerFailure(String source, Throwable failure, HttpServletRequest request, HttpServletResponse response) {
+        write(answerOf(source, failure), request, response);
+    }
+
+    /**
+     * The answer to what a client call threw: a refusal the platform or the SDK raised is answered as
+     * one - a {@link Refusal} as it is, an SDK refusal as the 400 / 409 {@link #writeError} renders
+     * with its key - and anything else is a fault.
+     */
+    private static RuntimeException answerOf(String source, Throwable cause) {
+        if (cause instanceof ResponseStatusException || cause instanceof ConfirmationRequiredException) {
+            // A soft `severity: warn` check (#7466) is neither a fault nor a refusal: it is answered on its
+            // own status.
+            return (RuntimeException) cause;
+        }
+        // The source names a request's path and the message may quote its input: neither is written to
+        // the log as it is (log forging).
+        String where = LogSanitizer.sanitize(source);
+        String reason = LogSanitizer.sanitize(cause.getMessage());
+        if (cause instanceof Refusal refusal) {
+            // A platform refusal raised in the call's body (#9545), answered like one raised in binding.
+            LOGGER.debug("{} was refused: {}", where, reason);
+            return refusal;
+        }
+        if (cause instanceof DuplicateKeyException) {
+            // A write that collided with a business key (#8661): well-formed, refused only because
+            // another record holds the same key right now - a conflict with current state, answered
+            // with the key's authored message, whichever endpoint made the write. Its cause is the
+            // driver's violation, which quotes the refused value: it stays out of the log (#9198).
+            LOGGER.debug("{} collided with a business key: {}", where, reason);
+            return new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), cause);
+        }
+        if (cause instanceof ConflictException) {
+            // A write the record's current state refuses (#8775) - a locked record, a fixed field, a
+            // workflow-owned status: well-formed, refused only because of what the record is now.
+            LOGGER.debug("{} refused the write in the record's current state: {}", where, reason);
+            return new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), cause);
+        }
+        if (cause instanceof ValidationException) {
+            // A client-side domain validation (a generated repository's checks: gate or capacity
+            // guard, or hand-written validation) is a user-fixable client error, not a server
+            // fault - surface it as 400 with the authored message instead of a 500.
+            LOGGER.debug("{} rejected the request: {}", where, reason);
+            return new ResponseStatusException(HttpStatus.BAD_REQUEST, cause.getMessage(), cause);
+        }
+        if (cause instanceof DeleteRestrictionException) {
+            // whenTargetDeleted: restrict - the row still exists, the request is well-formed, and the
+            // only reason it is refused is other rows that reference it RIGHT NOW - a conflict with
+            // current state, not a malformed request.
+            LOGGER.debug("{} refused the delete: {}", where, reason);
+            return new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), cause);
+        }
+        if (cause instanceof ConcurrentWriteException) {
+            // Another writer changed the same rows while this write was in progress, and the write was
+            // rolled back whole - a conflict with current state the caller can repeat, as for a
+            // restricted delete, not a server fault (dirigible #7716).
+            LOGGER.debug("{} collided with a concurrent write: {}", where, reason, cause);
+            return new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), cause);
+        }
+        // A fault, not a refusal: logged with its stack trace, its text never reaches the body (#8856).
+        LOGGER.error("{} threw: {}", where, reason, cause);
+        return new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, null, cause);
+    }
+
+    /** Writes an answer: a confirmation request, a platform refusal, or a status with its reason. */
+    private void write(RuntimeException answer, HttpServletRequest request, HttpServletResponse response) {
+        if (answer instanceof ConfirmationRequiredException confirmation) {
+            writeConfirmationRequired(response, confirmation);
+        } else if (answer instanceof Refusal refusal) {
             RefusalMessages messages = refusalMessages.getIfAvailable();
             writeBody(response, refusal.getStatus()
                                        .value(),
@@ -159,8 +242,8 @@ public class ControllerInvoker {
                             ? RefusalBody.of(refusal.getStatus(), refusal.getMessage(), refusal.getMessageKey(), refusal.getMessageParams(),
                                     refusal.getField())
                             : messages.body(refusal, request));
-        } catch (ResponseStatusException e) {
-            writeError(response, e);
+        } else {
+            writeError(response, (ResponseStatusException) answer);
         }
     }
 
@@ -197,64 +280,9 @@ public class ControllerInvoker {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, null, e);
         } catch (InvocationTargetException e) {
             Throwable cause = e.getCause() != null ? e.getCause() : e;
-            if (cause instanceof ResponseStatusException rse) {
-                throw rse;
-            }
-            if (cause instanceof ConfirmationRequiredException confirmation) {
-                // A soft `severity: warn` check (#7466): the write is legitimate but must be confirmed
-                // first - neither a fault nor a refusal, so it is answered on its own status below.
-                throw confirmation;
-            }
-            if (cause instanceof DuplicateKeyException) {
-                // A write that collided with a business key (#8661): well-formed, refused only because
-                // another record holds the same key right now - a conflict with current state, answered
-                // with the key's authored message, whichever endpoint made the write. Its cause is the
-                // driver's violation, which quotes the refused value: it stays out of the log (#9198).
-                LOGGER.debug("Controller [{}#{}] collided with a business key: {}", match.entry()
-                                                                                         .fqn(),
-                        method.getName(), cause.getMessage());
-                throw new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), cause);
-            }
-            if (cause instanceof ConflictException) {
-                // A write the record's current state refuses (#8775) - a locked record, a fixed field, a
-                // workflow-owned status: well-formed, refused only because of what the record is now.
-                LOGGER.debug("Controller [{}#{}] refused the write in the record's current state: {}", match.entry()
-                                                                                                            .fqn(),
-                        method.getName(), cause.getMessage());
-                throw new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), cause);
-            }
-            if (cause instanceof ValidationException) {
-                // A client-side domain validation (a generated repository's checks: gate or capacity
-                // guard, or hand-written validation) is a user-fixable client error, not a server
-                // fault - surface it as 400 with the authored message instead of a 500.
-                LOGGER.debug("Controller [{}#{}] rejected the request: {}", match.entry()
-                                                                                 .fqn(),
-                        method.getName(), cause.getMessage());
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, cause.getMessage(), cause);
-            }
-            if (cause instanceof DeleteRestrictionException) {
-                // whenTargetDeleted: restrict - the row still exists, the request is well-formed, and the
-                // only reason it is refused is other rows that reference it RIGHT NOW - a conflict with
-                // current state, not a malformed request.
-                LOGGER.debug("Controller [{}#{}] refused the delete: {}", match.entry()
-                                                                               .fqn(),
-                        method.getName(), cause.getMessage());
-                throw new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), cause);
-            }
-            if (cause instanceof ConcurrentWriteException) {
-                // Another writer changed the same rows while this write was in progress, and the write was
-                // rolled back whole - a conflict with current state the caller can repeat, as for a
-                // restricted delete, not a server fault (dirigible #7716).
-                LOGGER.debug("Controller [{}#{}] collided with a concurrent write: {}", match.entry()
-                                                                                             .fqn(),
-                        method.getName(), cause.getMessage(), cause);
-                throw new ResponseStatusException(HttpStatus.CONFLICT, cause.getMessage(), cause);
-            }
-            // A fault, not a refusal: logged with its stack trace, its text never reaches the body (#8856).
-            LOGGER.error("Controller [{}#{}] threw: {}", match.entry()
-                                                              .fqn(),
-                    method.getName(), cause.getMessage(), cause);
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, null, cause);
+            throw answerOf("Controller [" + match.entry()
+                                                 .fqn()
+                    + "#" + method.getName() + "]", cause);
         }
 
         writeResponse(response, method, returnValue);
@@ -436,6 +464,10 @@ public class ControllerInvoker {
             // A translated delete refusal (#8569), carried the same way.
             messageKey = restriction.getMessageKey();
             messageParams = restriction.getMessageParams();
+        } else if (e.getCause() instanceof ConcurrentWriteException collision) {
+            // A write another write collided with (#9539), carried the same way.
+            messageKey = collision.getMessageKey();
+            messageParams = collision.getMessageParams();
         }
         writeBody(response, e.getStatusCode()
                              .value(),
@@ -499,7 +531,7 @@ public class ControllerInvoker {
             response.getOutputStream()
                     .flush();
         } catch (IOException writeFailure) {
-            LOGGER.warn("Could not write the confirmation body: {}", writeFailure.getMessage());
+            LOGGER.warn("Could not write the confirmation body: {}", writeFailure.getMessage(), writeFailure);
         }
     }
 

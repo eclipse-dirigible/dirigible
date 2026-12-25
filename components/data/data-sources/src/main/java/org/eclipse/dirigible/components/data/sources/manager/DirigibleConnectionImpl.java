@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.components.data.sources.manager;
 
+import com.zaxxer.hikari.pool.ConnectionActivity;
 import com.zaxxer.hikari.pool.LeakedConnectionsDoctor;
 import org.eclipse.dirigible.components.database.DatabaseSystem;
 import org.eclipse.dirigible.components.database.DirigibleConnection;
@@ -25,6 +26,8 @@ class DirigibleConnectionImpl implements DirigibleConnection {
     private static final Logger logger = LoggerFactory.getLogger(DirigibleConnectionImpl.class);
 
     private final String dataSourceName;
+    private final Connection pooledConnection;
+    /** The pooled connection, reporting its use to the leaked-connection check. */
     private final Connection connection;
     private final DatabaseSystem databaseSystem;
 
@@ -33,9 +36,11 @@ class DirigibleConnectionImpl implements DirigibleConnection {
      */
     private String schemaToRestore;
 
-    DirigibleConnectionImpl(String dataSourceName, Connection connection, DatabaseSystem databaseSystem) {
+    DirigibleConnectionImpl(String dataSourceName, Connection pooledConnection, DatabaseSystem databaseSystem,
+            ConnectionActivity activity) {
         this.dataSourceName = dataSourceName;
-        this.connection = connection;
+        this.pooledConnection = pooledConnection;
+        this.connection = TrackedJdbc.track(pooledConnection, activity);
         this.databaseSystem = databaseSystem;
     }
 
@@ -83,7 +88,7 @@ class DirigibleConnectionImpl implements DirigibleConnection {
     public void close() throws SQLException {
         restoreSchema();
         connection.close();
-        LeakedConnectionsDoctor.unregisterConnection(connection);
+        LeakedConnectionsDoctor.unregisterConnection(pooledConnection);
     }
 
     @Override

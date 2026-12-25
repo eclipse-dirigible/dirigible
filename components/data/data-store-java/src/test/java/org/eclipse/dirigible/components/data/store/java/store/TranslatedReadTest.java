@@ -42,11 +42,23 @@ class TranslatedReadTest {
         assertEquals("e.Code", read.expression("Code"));
     }
 
+    /**
+     * #9614: a value the platform issues (a uuid, a document number, a process id) is not marked
+     * {@code @Translatable} by the generated entity, so a lookup by it in a request with a language
+     * compares the base column - the one its index covers - and joins nothing into the condition.
+     */
+    @Test
+    void aLookupByAnUntranslatedValueComparesTheBaseColumn() {
+        TranslatedRead read = new TranslatedRead(COUNTRY, "bg", null);
+
+        assertEquals("e.Uuid = :p0", read.where("e.Uuid = :p0"));
+    }
+
     @Test
     void ordersTheTranslationByTheLanguagesCollation() {
         TranslatedRead read = new TranslatedRead(COUNTRY, "bg", "\"bg-x-icu\"");
 
-        assertEquals("sql('? collate \"bg-x-icu\"', coalesce(translation.Name, e.Name)) desc, e.Code asc",
+        assertEquals("cast(sql('? collate \"bg-x-icu\"', coalesce(translation.Name, e.Name)) as String) desc, e.Code asc",
                 read.orderBy("e.Name desc, e.Code asc"));
         assertEquals("coalesce(translation.Name, e.Name)", new TranslatedRead(COUNTRY, "bg", null).orderExpression("Name"));
     }
@@ -63,5 +75,7 @@ class TranslatedReadTest {
         public String Code;
 
         public String Names;
+
+        public String Uuid;
     }
 }

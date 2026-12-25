@@ -28,9 +28,9 @@ The whole project is a multi-module Maven build at the root. The Maven coordinat
 | Coverage report (JaCoCo)            | `mvn clean -B package -P coverage`                                 |
 | Update license headers              | `mvn license:format -P license -DskipExistingHeaders=false`        |
 
-The Java formatter profile is `dirigible-formatter.xml` at the repo root — CI fails the build on formatter violations, so run `mvn formatter:format` (or rely on the IDE save action configured per `CONTRIBUTING.md`) before pushing.
+The Java formatter profile is `dirigible-formatter.xml` at the repo root. CI fails the build on a formatter violation, so run `mvn formatter:format` before pushing, or rely on the IDE save action configured per `CONTRIBUTING.md`. The rule is in [`conventions.md`](conventions.md).
 
-Tests follow Maven's surefire/failsafe split: `*Test` runs under surefire (unit), `*IT` runs under failsafe (integration). Integration tests are Selenide-based UI tests living in `tests/tests-integrations/src/main/java/.../tests/`. The build profile `integration-tests` disables surefire and only runs failsafe.
+Tests follow Maven's surefire/failsafe split: `*Test` runs under surefire (unit) and `*IT` under failsafe (integration). The integration tests are Selenide-based UI tests in `tests/tests-integrations/src/main/java/.../tests/`. The `integration-tests` build profile disables surefire and runs only failsafe.
 
 ## Run
 
@@ -51,9 +51,15 @@ UI at `http://localhost:8080`, default credentials `admin`/`admin`. Useful URLs 
 - `/odata/v2/...` — OData services (CXF base path)
 - `/websockets/...` — WebSocket endpoints
 
-Default DB is **file-backed** H2 at `jdbc:h2:file:./target/dirigible/h2/DefaultDB;LOCK_TIMEOUT=10000` (see `components/data/data-sources/src/main/resources/META-INF/dirigible/datasources/DefaultDB.datasource` — this is also why `mvn clean` is required when switching DBs, the old H2 files survive otherwise). Switch by exporting `DIRIGIBLE_DATASOURCE_DEFAULT_DRIVER/URL/USERNAME/PASSWORD`. Server port is overridable via `DIRIGIBLE_SERVER_PORT` (default 8080). The in-IDE terminal launches `ttyd` on 9000. The default edition's Dockerfile additionally exposes 8081, the JavaScript debugger's port (`DIRIGIBLE_GRAALIUM_DEBUG_PORT`; `DIRIGIBLE_JAVASCRIPT_GRAALVM_DEBUGGER_PORT` is catalogued but read by nothing). The debugger is switched by `DIRIGIBLE_GRAALIUM_ENABLE_DEBUG`: its catalogue default is `false`, but `dirigible-commons.properties` (`commons-resources`) sets it to `true`, so it is on unless overridden.
+Defaults, and how to change them:
 
-The on-disk Dirigible repository ("registry") defaults to `./target/` relative to the working directory (`DIRIGIBLE_REPOSITORY_LOCAL_ROOT_FOLDER`). Inside it the canonical layout is `/registry/public/<project>/...` for published artefacts and `/users/<user>/workspace/<project>/...` for in-IDE workspaces (see `IRepositoryStructure`). Multi-tenancy is on by default (`DIRIGIBLE_MULTI_TENANT_MODE=true`).
+- **Database:** file-backed H2 at `jdbc:h2:file:./target/dirigible/h2/DefaultDB;LOCK_TIMEOUT=10000`, defined in `components/data/data-sources/src/main/resources/META-INF/dirigible/datasources/DefaultDB.datasource`. Switch by exporting `DIRIGIBLE_DATASOURCE_DEFAULT_DRIVER/URL/USERNAME/PASSWORD`. `mvn clean` is required when switching databases: the old H2 files survive otherwise.
+- **Server port:** 8080, overridable through `DIRIGIBLE_SERVER_PORT`.
+- **Response compression:** a JSON answer of 2 KB or more is gzipped for a client that sends `Accept-Encoding: gzip` (#9484, `application-common.properties`); `DIRIGIBLE_SERVER_COMPRESSION=false` turns it off. An unpaged list of 10 900 generated entities is 10.5 MB plain and 1.1 MB gzipped, and the gzip costs the server about 80 ms of CPU on it: it pays on a link of a few hundred Mbit/s or less and costs on a faster one. `GeneratedListPagingIT` holds it, and that such a list is one statement whatever its size.
+- **Terminal:** the in-IDE terminal launches `ttyd` on 9000.
+- **JavaScript debugger:** port 8081 (`DIRIGIBLE_GRAALIUM_DEBUG_PORT`), which the default edition's Dockerfile also exposes. `DIRIGIBLE_JAVASCRIPT_GRAALVM_DEBUGGER_PORT` is catalogued but read by nothing. The debugger is switched by `DIRIGIBLE_GRAALIUM_ENABLE_DEBUG`: its catalogue default is `false`, but `dirigible-commons.properties` (`commons-resources`) sets it to `true`, so it is on unless overridden.
+- **Repository ("registry"):** `./target/` relative to the working directory (`DIRIGIBLE_REPOSITORY_LOCAL_ROOT_FOLDER`). Inside it, the canonical layout is `/registry/public/<project>/...` for published artefacts and `/users/<user>/workspace/<project>/...` for in-IDE workspaces (see `IRepositoryStructure`).
+- **Multi-tenancy:** on by default (`DIRIGIBLE_MULTI_TENANT_MODE=true`).
 
 For remote debugging:
 
@@ -63,5 +69,4 @@ java -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=8000 -jar bui
 
 ## Local dev-loop automation (`.claude/` commands + script)
 
-The repo ships Claude Code slash commands (`/dirigible-start`, `/dirigible-stop`, `/dirigible-logs`, `/dirigible-test`, `/dirigible-pr` in `.claude/commands/`) wrapping one cross-platform Node.js driver (`.claude/scripts/dirigible.mjs`) for the local build/run/log/test/PR loop. Prefer these over hand-running `mvn`/`java`. **Maintainer reference (read before changing the commands or driver): [`.claude/scripts/README.md`](.claude/scripts/README.md)** — driver subcommands, cross-platform mechanics, the background-task log-tail rationale, and the team-wide permission whitelist in `.claude/settings.json`. The user-facing guide is the "Claude Code Commands" section of the root `README.md`.
-
+The repo ships Claude Code slash commands (`/dirigible-start`, `/dirigible-stop`, `/dirigible-logs`, `/dirigible-test`, `/dirigible-pr` in `.claude/commands/`) wrapping one cross-platform Node.js driver (`.claude/scripts/dirigible.mjs`) for the local build/run/log/test/PR loop. Prefer these over hand-running `mvn`/`java`. **Maintainer reference (read before changing the commands or driver): [`.claude/scripts/README.md`](../scripts/README.md)** — driver subcommands, cross-platform mechanics, the background-task log-tail rationale, and the team-wide permission whitelist in `.claude/settings.json`. The user-facing guide is the "Claude Code Commands" section of the root `README.md`.

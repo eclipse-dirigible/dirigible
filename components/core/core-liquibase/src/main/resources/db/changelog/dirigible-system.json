@@ -15334,6 +15334,117 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "add-DIRIGIBLE_CSV_FILE_CSV_FILE_KEY_COLUMNS",
+        "author": "dirigible",
+        "comment": "The columns a CSV file's rows are matched by, in place of the primary key (#9595).",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "columnExists": {
+                  "tableName": "DIRIGIBLE_CSV_FILE",
+                  "columnName": "CSV_FILE_KEY_COLUMNS"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addColumn": {
+              "tableName": "DIRIGIBLE_CSV_FILE",
+              "columns": [
+                {
+                  "column": {
+                    "name": "CSV_FILE_KEY_COLUMNS",
+                    "type": "VARCHAR(2000)"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "add-DIRIGIBLE_CSVIM_IMPORT_GUARDS_CSVGUARD_IMPORTED_CHECKSUM",
+        "author": "dirigible",
+        "comment": "What the last completed import of a guarded csvim brought the tenant; null until one completed (#9570).",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "columnExists": {
+                  "tableName": "DIRIGIBLE_CSVIM_IMPORT_GUARDS",
+                  "columnName": "CSVGUARD_IMPORTED_CHECKSUM"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addColumn": {
+              "tableName": "DIRIGIBLE_CSVIM_IMPORT_GUARDS",
+              "columns": [
+                {
+                  "column": {
+                    "name": "CSVGUARD_IMPORTED_CHECKSUM",
+                    "type": "VARCHAR(64)"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "changeSet": {
+        "id": "add-DIRIGIBLE_MCP_PROPOSALS_MCPPROPOSAL_CONFIRMATION_STARTED_AT",
+        "author": "dirigible",
+        "comment": "When the confirmation of a proposal was started, kept before the application makes the change; null while the proposal waits (#9729).",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "columnExists": {
+                  "tableName": "DIRIGIBLE_MCP_PROPOSALS",
+                  "columnName": "MCPPROPOSAL_CONFIRMATION_STARTED_AT"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addColumn": {
+              "tableName": "DIRIGIBLE_MCP_PROPOSALS",
+              "columns": [
+                {
+                  "column": {
+                    "name": "MCPPROPOSAL_CONFIRMATION_STARTED_AT",
+                    "type": "TIMESTAMP"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
     }
   ]
 }

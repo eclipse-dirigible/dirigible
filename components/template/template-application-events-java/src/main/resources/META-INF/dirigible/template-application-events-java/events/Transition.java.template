@@ -316,7 +316,7 @@ public class ${controllerClass} {
         java.util.List<gen.${javaGenFolderName}.data.${javaForEachPerspective}.${forEach}Entity> rows =
                 new gen.${javaGenFolderName}.data.${javaForEachPerspective}.${forEach}Repository().findAll(
                         org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
-                                                                                           .eq("${forEachFkProperty}", source.${keyProperty}));
+                                                                                           .eq("${forEachFkProperty}", source.${recordKeyProperty}));
 #if($attach == "recordPrint")
         // The document belongs to the RECORD, not to the row, so it is rendered ONCE for the whole
         // fan-out - and not at all when there is nobody to mail it to. A render failure means nobody
@@ -360,7 +360,7 @@ public class ${controllerClass} {
             }
         }
         LOG.info("Transition ${name}: mailed [{}] of [{}] ${forEach} recipient(s) for ${entity} [{}], no recipient [{}], failed [{}]", sent,
-                rows.size(), source.${keyProperty}, skipped, failed);
+                rows.size(), source.${recordKeyProperty}, skipped, failed);
         // The aggregate the caller reports: a fan-out is fail-soft per row, so what the acting user
         // needs is "how many, and what went wrong with the first one that did" - not one row's story.
         java.util.Map<String, Object> aggregate = outcome(failed > 0 ? FAILED : sent > 0 ? SENT : SKIPPED, firstFailure);
@@ -409,147 +409,164 @@ public class ${controllerClass} {
 #end
         try {
 #end
-#foreach($load in $notifyRelationLoads)
-            gen.${load.javaGenFolder}.data.${load.javaTargetPerspective}.${load.targetEntity}Entity ${load.local} =
-#if($load.source)
-                    ${load.source} == null || ${load.source}.${load.fkProperty} == null ? null
-                            : new gen.${load.javaGenFolder}.data.${load.javaTargetPerspective}.${load.targetEntity}Repository().findById(${load.source}.${load.fkProperty});
-#else
-                    entity.${load.fkProperty} == null ? null
-                            : new gen.${load.javaGenFolder}.data.${load.javaTargetPerspective}.${load.targetEntity}Repository().findById(entity.${load.fkProperty});
-#end
-#end
-#if($usesRecordUrl == "true")
-            // {recordUrl} - the deep link to the record this message is about (the ROW in a fan-out).
-            // The ROUTE is composed HERE, in the layer that knows the generated application's URL
-            // layout; the intent layer contributes only the entity and its key, which is what keeps it
-            // path-agnostic.
-            String recordUrl = org.eclipse.dirigible.sdk.core.Configurations.appBaseUrl()
-                    + "/services/web/${projectName}/gen/${genFolderName}/index.html#/${recordUrlEntity}/" + entity.${recordUrlKeyProperty}
-                    + "/edit";
-#end
-#if($usesInboxUrl == "true")
-            // {inboxUrl} - the deep link to the recipient's process Inbox.
-            String inboxUrl = org.eclipse.dirigible.sdk.core.Configurations.appBaseUrl()
-                    + "/services/web/${projectName}/gen/${genFolderName}/index.html#/inbox";
-#end
-            String to = ${notifyToExpression};
-#if($notifyCopies)
-            String cc = #if($notifyCcExpression)${notifyCcExpression}#{else}null#end;
-            String bcc = #if($notifyBccExpression)${notifyBccExpression}#{else}null#end;
-            // A message goes out when ANY recipient key names someone - a copy to an archive mailbox needs
-            // no addressee of its own.
-            if (isBlank(to) && isBlank(cc) && isBlank(bcc)) {
-#else
-            if (to == null || to.isBlank()) {
-#end
-#if($notifyOutcomeProperty != "")
-                stampNotifySkipped(entity.${notifyOutcomeKeyProperty});
-#end
-#if($forEach != "")
-                return SKIPPED;
-#else
-                LOG.info("Transition ${name}: no recipient on the record - nothing sent");
-                return outcome(SKIPPED, org.eclipse.dirigible.sdk.db.EventMessages.notifyNoRecipient());
-#end
-            }
-#if($attachLanguageExpression != "" && $attach != "recordPrint")
+#if($attach != "recordPrint")
 #if($attachLanguageFkProperty != "")
             gen.${attachLanguageJavaGenFolder}.data.${attachLanguageJavaTargetPerspective}.${attachLanguageTargetEntity}Entity attachLanguageSource =
                     entity.${attachLanguageFkProperty} == null ? null
                             : new gen.${attachLanguageJavaGenFolder}.data.${attachLanguageJavaTargetPerspective}.${attachLanguageTargetEntity}Repository().findById(entity.${attachLanguageFkProperty});
 #end
             // The language the mail is delivered in (#8787) - the recipient's, as language: / languageFrom:
-            // declare it, else the application's: the subject and the body are resolved in it, and an
-            // attachment renders in it.
-            String language = ${attachLanguageExpression};
+            // declare it, else the application's. A language code is not translated, so it is read first.
+            String language = #if($attachLanguageExpression != "")${attachLanguageExpression}#{else}null#end;
 #end
-            java.util.Map part = new java.util.HashMap();
-            part.put("type", "text");
-            part.put("contentType", "text/plain");
+#if($forEach == "")
+            // What the person who moved the record is told when there is nobody to mail: in their own
+            // language, so resolved before the mail's is bound.
+            String noRecipient = org.eclipse.dirigible.sdk.db.EventMessages.notifyNoRecipient();
+#end
+            // Everything the message says is read in that language (#9663) - its subject and body, the values
+            // in them and the attachment - not in the language of whoever moved the record: the record is
+            // read again, then its relations. Bound for the block only: the request's language comes back after.
+            try (org.eclipse.dirigible.sdk.security.User.LanguageBinding binding = org.eclipse.dirigible.sdk.security.User.bindLanguage(language)) {
+#if($forEach != "")
+                gen.${javaGenFolderName}.data.${javaForEachPerspective}.${forEach}Entity currentRow =
+                        new gen.${javaGenFolderName}.data.${javaForEachPerspective}.${forEach}Repository().findById(entity.${forEachKeyProperty});
+                if (currentRow != null) {
+                    entity = currentRow;
+                }
+#if($notifyRecordScoped == "true" && $recordKeyProperty)
+                gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Entity currentSource =
+                        new gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository().findById(source.${recordKeyProperty});
+                if (currentSource != null) {
+                    source = currentSource;
+                }
+#end
+#elseif($recordKeyProperty)
+                gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Entity current =
+                        new gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository().findById(entity.${recordKeyProperty});
+                if (current != null) {
+                    entity = current;
+                }
+#end
+#foreach($load in $notifyRelationLoads)
+                gen.${load.javaGenFolder}.data.${load.javaTargetPerspective}.${load.targetEntity}Entity ${load.local} =
+#if($load.source)
+                        ${load.source} == null || ${load.source}.${load.fkProperty} == null ? null
+                                : new gen.${load.javaGenFolder}.data.${load.javaTargetPerspective}.${load.targetEntity}Repository().findById(${load.source}.${load.fkProperty});
+#else
+                        entity.${load.fkProperty} == null ? null
+                                : new gen.${load.javaGenFolder}.data.${load.javaTargetPerspective}.${load.targetEntity}Repository().findById(entity.${load.fkProperty});
+#end
+#end
+#if($usesRecordUrl == "true")
+                // {recordUrl} - the deep link to the record this message is about (the ROW in a fan-out).
+                // The ROUTE is composed HERE, in the layer that knows the generated application's URL
+                // layout; the intent layer contributes only the entity and its key, which is what keeps it
+                // path-agnostic.
+                String recordUrl = org.eclipse.dirigible.sdk.core.Configurations.appBaseUrl()
+                        + "/services/web/${projectName}/gen/${genFolderName}/index.html#/${recordUrlEntity}/" + entity.${recordUrlKeyProperty}
+                        + "/edit";
+#end
+#if($usesInboxUrl == "true")
+                // {inboxUrl} - the deep link to the recipient's process Inbox.
+                String inboxUrl = org.eclipse.dirigible.sdk.core.Configurations.appBaseUrl()
+                        + "/services/web/${projectName}/gen/${genFolderName}/index.html#/inbox";
+#end
+                String to = ${notifyToExpression};
+#if($notifyCopies)
+                String cc = #if($notifyCcExpression)${notifyCcExpression}#{else}null#end;
+                String bcc = #if($notifyBccExpression)${notifyBccExpression}#{else}null#end;
+                // A message goes out when ANY recipient key names someone - a copy to an archive mailbox needs
+                // no addressee of its own.
+                if (isBlank(to) && isBlank(cc) && isBlank(bcc)) {
+#else
+                if (to == null || to.isBlank()) {
+#end
+#if($notifyOutcomeProperty != "")
+                    stampNotifySkipped(entity.${notifyOutcomeKeyProperty});
+#end
+#if($forEach != "")
+                    return SKIPPED;
+#else
+                    LOG.info("Transition ${name}: no recipient on the record - nothing sent");
+                    return outcome(SKIPPED, noRecipient);
+#end
+                }
+                java.util.Map part = new java.util.HashMap();
+                part.put("type", "text");
+                part.put("contentType", "text/plain");
 #if($usesShareUrl == "true")
-            // {shareUrl} (#8616) - a share link to the issued copy of the record this message is about, minted
-            // HERE: once per message, after the recipient is known, so a record with nobody to mail gets none.
-            // The generated repository applies the entity's share: exactly as the Share action does; a record it
-            // refuses fails this send like an unreachable mailbox - never a mail without its link. The URL is
-            // built on the configured base URL and is never logged.
-            shareLink = gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository.createShareLink(entity,
-                    "system (notify ${name})");
-            String shareUrl = shareLink.url();
+                // {shareUrl} (#8616) - a share link to the issued copy of the record this message is about, minted
+                // HERE: once per message, after the recipient is known, so a record with nobody to mail gets none.
+                // The generated repository applies the entity's share: exactly as the Share action does; a record it
+                // refuses fails this send like an unreachable mailbox - never a mail without its link. The URL is
+                // built on the configured base URL and is never logged.
+                shareLink = gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository.createShareLink(entity,
+                        "system (notify ${name})");
+                String shareUrl = shareLink.url();
 #end
-            part.put("text", ${notifyBodyExpression});
-            java.util.List<java.util.Map> parts = new java.util.ArrayList<>();
-            parts.add(part);
+                part.put("text", ${notifyBodyExpression});
+                java.util.List<java.util.Map> parts = new java.util.ArrayList<>();
+                parts.add(part);
 #if($notifyHtmlExpression)
-            java.util.Map htmlPart = new java.util.HashMap();
-            htmlPart.put("type", "text");
-            htmlPart.put("contentType", "text/html");
-            htmlPart.put("text", ${notifyHtmlExpression});
-            parts.add(htmlPart);
+                java.util.Map htmlPart = new java.util.HashMap();
+                htmlPart.put("type", "text");
+                htmlPart.put("contentType", "text/html");
+                htmlPart.put("text", ${notifyHtmlExpression});
+                parts.add(htmlPart);
 #end
 #if($attach == "print")
-            // attach: print - the record's own print template rendered to PDF server-side, so the
-            // counterparty receives the document (the voided invoice itself), not just a notice.
-            java.util.Map document = new java.util.HashMap();
-            document.put("type", "attachment");
-            document.put("contentType", "application/pdf");
-            document.put("fileName", ${attachFileNameExpression});
-            // Bind the render language to the thread so the feeder's multilingual overlay resolves nomenclature
-            // values in the SAME language as the template - there is no request here to carry Accept-Language
-            // (dirigible #6947). Bound for the block only: the language bound before it (an event handler's) comes back after.
-            byte[] data;
-            try (org.eclipse.dirigible.sdk.security.User.LanguageBinding binding = org.eclipse.dirigible.sdk.security.User.bindLanguage(language)) {
-                data = org.eclipse.dirigible.sdk.print.Print.render("${attachEntity}", language,
-                        new ${attachEntity}PrintFeeder().feed(entity.${attachKeyProperty}));
-            }
-            document.put("data", data);
-            parts.add(document);
+                // attach: print - the record's own print template rendered to PDF server-side, so the
+                // counterparty receives the document (the voided invoice itself), not just a notice.
+                java.util.Map document = new java.util.HashMap();
+                document.put("type", "attachment");
+                document.put("contentType", "application/pdf");
+                document.put("fileName", ${attachFileNameExpression});
+                // The feeder's multilingual overlay reads in the bound language, the template's (dirigible #6947).
+                document.put("data", org.eclipse.dirigible.sdk.print.Print.render("${attachEntity}", language,
+                        new ${attachEntity}PrintFeeder().feed(entity.${attachKeyProperty})));
+                parts.add(document);
 #elseif($attach == "recordPrint")
-            // attach: recordPrint - the transitioned record's own document, rendered once above and
-            // attached to every row's message: one document, many recipients.
-            parts.add(document);
+                // attach: recordPrint - the transitioned record's own document, rendered once above and
+                // attached to every row's message: one document, many recipients.
+                parts.add(document);
 #elseif($attach == "report")
-            // attach: { report, bind } - run the declared report scoped to THIS recipient and attach the
-            // rendered PDF. The bindings ARE the report's parameters, which is what makes the rows this
-            // recipient's own: a customer statement is a period of rows, not one record's document.
-            java.util.Map<String, Object> reportFilter = new java.util.HashMap<>();
+                // attach: { report, bind } - run the declared report scoped to THIS recipient and attach the
+                // rendered PDF. The bindings ARE the report's parameters, which is what makes the rows this
+                // recipient's own: a customer statement is a period of rows, not one record's document.
+                java.util.Map<String, Object> reportFilter = new java.util.HashMap<>();
 #foreach($binding in $attachReportBindings)
-            reportFilter.put("${binding.parameter}", reportValue(${binding.expression}));
+                reportFilter.put("${binding.parameter}", reportValue(${binding.expression}));
 #end
-            java.util.Map document = new java.util.HashMap();
-            document.put("type", "attachment");
-            document.put("contentType", "application/pdf");
-            document.put("fileName", ${attachFileNameExpression});
-            // Bind the render language to the thread so the report query's :language overlay resolves the
-            // translatable dimensions in the SAME language as the template - there is no request here to carry
-            // Accept-Language (dirigible #6947). Bound for the block only: the language bound before it (an event handler's) comes back after.
-            byte[] data;
-            try (org.eclipse.dirigible.sdk.security.User.LanguageBinding binding = org.eclipse.dirigible.sdk.security.User.bindLanguage(language)) {
+                java.util.Map document = new java.util.HashMap();
+                document.put("type", "attachment");
+                document.put("contentType", "application/pdf");
+                document.put("fileName", ${attachFileNameExpression});
+                // The report query's :language overlay reads in the bound language, the template's (dirigible #6947).
                 java.util.Map<String, Object> reportData = new java.util.HashMap<>();
                 // The bound values double as the rendered header, so the PDF states which slice it is - a
                 // table of rows never does.
                 reportData.put("document", reportFilter);
                 reportData.put("items", new gen.${attachReportGenFolder}.data.${attachReportPerspective}.${attachReport}Repository()
                         .findAll(null, null, reportFilter));
-                data = org.eclipse.dirigible.sdk.print.Print.render("${attachReport}", language,
-                        org.eclipse.dirigible.sdk.utils.Json.stringify(reportData));
-            }
-            document.put("data", data);
-            parts.add(document);
+                document.put("data", org.eclipse.dirigible.sdk.print.Print.render("${attachReport}", language,
+                        org.eclipse.dirigible.sdk.utils.Json.stringify(reportData)));
+                parts.add(document);
 #end
 #if($notifyCopies)
-            org.eclipse.dirigible.sdk.mail.Mail.sendAsApplication(recipients(to), recipients(cc), recipients(bcc),
-                    ${notifySubjectExpression}, parts);
+                org.eclipse.dirigible.sdk.mail.Mail.sendAsApplication(recipients(to), recipients(cc), recipients(bcc),
+                        ${notifySubjectExpression}, parts);
 #else
-            org.eclipse.dirigible.sdk.mail.Mail.sendAsApplication(new String[] {to}, new String[0], new String[0],
-                    ${notifySubjectExpression}, parts);
+                org.eclipse.dirigible.sdk.mail.Mail.sendAsApplication(new String[] {to}, new String[0], new String[0],
+                        ${notifySubjectExpression}, parts);
 #end
 #if($usesShareUrl == "true")
-            shareLink = null;
+                shareLink = null;
 #end
 #if($notifyOutcomeProperty != "")
-            stampNotifyOutcome(entity.${notifyOutcomeKeyProperty}, null);
+                stampNotifyOutcome(entity.${notifyOutcomeKeyProperty}, null);
 #end
+            }
 #if($forEach != "")
             return SENT;
         } catch (Exception ex) {
@@ -720,7 +737,7 @@ public class ${controllerClass} {
 
     @org.eclipse.dirigible.sdk.http.Get("/tools/${tool.name}/{id}/review")
     @org.eclipse.dirigible.sdk.security.Roles({${tool.rolesJava}})
-    public org.eclipse.dirigible.sdk.mcp.ProposalReview tool${tool.javaName}Review(@org.eclipse.dirigible.sdk.http.PathParam("id") Integer id) {
+    public org.eclipse.dirigible.sdk.mcp.ProposalReview tool${tool.javaName}Review(@org.eclipse.dirigible.sdk.http.PathParam("id") Integer id#foreach($input in $tool.inputs)#if($input.labelled), @org.eclipse.dirigible.sdk.http.QueryParam("${input.prop}") ${input.keyClass} proposed${input.prop}#end#end) {
         if (!isInAnyRole("${writeRolesJavaLiteral}")) {
             throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.FORBIDDEN);
         }
@@ -728,16 +745,53 @@ public class ${controllerClass} {
                 new gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository().findOne(id)
                         .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(
                                 org.springframework.http.HttpStatus.NOT_FOUND, "${entity} not found"));
-        // The move by the caption of its button, and what the record holds now for each input it asks for.
-        return org.eclipse.dirigible.sdk.mcp.ProposalReview.of(org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolActionLabelKeyJava}, ${toolActionLabelJava}))
-#foreach($input in $tool.inputs)
 #if($withholdsReads)
-                .with("${input.prop}", org.eclipse.dirigible.sdk.db.CheckMessages.message(${input.labelKeyJava}, ${input.labelJava}), null)
-#else
-                .with("${input.prop}", org.eclipse.dirigible.sdk.db.CheckMessages.message(${input.labelKeyJava}, ${input.labelJava}), entity.${input.prop})
+        WithheldFields.redact(entity);
 #end
+#foreach($input in $tool.inputs)
+#if($input.labelled)
+        java.util.Map<Object, String> labelsOf${input.prop} = toolLabelsOf${input.prop}(java.util.Arrays.asList(entity.${input.prop}, proposed${input.prop}));
+#end
+#end
+        // The move by the caption of its button and the record it moves, and what the record holds now for
+        // each input it asks for.
+        return org.eclipse.dirigible.sdk.mcp.ProposalReview.ofRecord(org.eclipse.dirigible.sdk.db.CheckMessages.message(${toolActionLabelKeyJava}, ${toolActionLabelJava}), #if($tool.recordLabel)entity.${tool.recordLabel}#{else}null#end, id)
+#foreach($input in $tool.inputs)
+                .with("${input.prop}", org.eclipse.dirigible.sdk.db.CheckMessages.message(${input.labelKeyJava}, ${input.labelJava}), entity.${input.prop}#if($input.labelled), labelsOf${input.prop}.get(entity.${input.prop}), labelsOf${input.prop}.get(proposed${input.prop})#end)
 #end
         ;
+    }
+#end
+## A relation input is shown by its target's label (#9728), as the entity's own controller reads it: only
+## to a caller who may read the target, without what the target withholds from them.
+#foreach($toolLabel in $toolLabels)
+
+    /** The labels of the records {@code ${toolLabel.name}} points at, by key; none for a caller who may not read them. */
+    private static java.util.Map<Object, String> toolLabelsOf${toolLabel.name}(java.util.Collection<?> keys) {
+        java.util.Map<Object, String> labels = new java.util.HashMap<>();
+#if($toolLabel.perspectiveRoleJava != "")
+        if (!isInAnyRole("${toolLabel.perspectiveRoleJava}")) {
+            return labels;
+        }
+#end
+#if($toolLabel.readRolesJava != "")
+        if (!isInAnyRole("${toolLabel.readRolesJava}")) {
+            return labels;
+        }
+#end
+        java.util.Set<Object> targets = new java.util.HashSet<>(keys);
+        targets.remove(null);
+        if (targets.isEmpty()) {
+            return labels;
+        }
+        for (var target : new ${toolLabel.targetRepositoryClass}().findAll(
+                org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().in("${toolLabel.targetKey}", targets))) {
+            org.eclipse.dirigible.sdk.security.WithheldFields.redact(target);
+            if (target.${toolLabel.targetText} != null) {
+                labels.put(target.${toolLabel.targetKey}, String.valueOf(target.${toolLabel.targetText}));
+            }
+        }
+        return labels;
     }
 #end
 #end
@@ -772,6 +826,6 @@ public class ${controllerClass} {
     /** Answers a refused move with 409 and the refusal's body - its message, key, parameters and field. */
     private static String refused(org.eclipse.dirigible.sdk.db.ValidationException refusal) {
         Response.setStatus(409);
-        return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(refusal));
+        return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(409, refusal));
     }
 }

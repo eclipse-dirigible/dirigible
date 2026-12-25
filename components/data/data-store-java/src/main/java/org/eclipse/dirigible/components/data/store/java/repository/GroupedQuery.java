@@ -22,8 +22,8 @@ import java.util.regex.Pattern;
  * The rows of an entity counted, summed and averaged by group, in the database (dirigible #9352):
  * what {@link JavaRepository#groups(GroupedQuery)} reads. A group is the rows sharing the value of
  * up to a few properties - a property as it is, or a date reduced to the period it falls in - and a
- * group of fewer rows than {@link #minimumGroupSize(long)} is not answered, so that an aggregate
- * cannot be read as the value of one record.
+ * group of fewer rows than {@link #minimumGroupSize(long)} is not answered, nor is a sum or an
+ * average of fewer values, so that an aggregate cannot be read as the value of one record.
  *
  * <pre>{@code
  * Groups revenue = repository.groups(GroupedQuery.create()
@@ -240,7 +240,8 @@ public final class GroupedQuery {
     }
 
     /**
-     * Leaves out every group of fewer rows than this.
+     * Leaves out every group of fewer rows than this, and every sum or average of an answered group
+     * that fewer rows than this have a value for.
      *
      * @param size the fewest rows a group answered has; less than one means one
      * @return this query

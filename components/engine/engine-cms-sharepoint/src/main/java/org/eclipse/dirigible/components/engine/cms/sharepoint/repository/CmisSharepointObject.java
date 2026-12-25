@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.engine.cms.sharepoint.repository;
 
 import org.eclipse.dirigible.components.api.sharepoint.SharepointFacade;
 import org.eclipse.dirigible.components.engine.cms.CmisObject;
+import org.eclipse.dirigible.components.engine.cms.CmisPaths;
 import org.eclipse.dirigible.components.engine.cms.ObjectType;
 
 import java.io.IOException;
@@ -62,6 +63,7 @@ public class CmisSharepointObject implements CmisObject {
 
     @Override
     public void delete() {
+        CmisPaths.requireNotRoot(this.id);
         if (this.typeCollection) {
             SharepointFacade.deleteFolder(this.id);
         } else {

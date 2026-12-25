@@ -178,184 +178,193 @@ public class ${className} implements JavaDelegate {
             return;
         }
 #end
-#foreach($load in $notifyRelationLoads)
-#if($load.source)
-        ${load.targetEntity}Entity ${load.local} = ${load.source} == null || ${load.source}.${load.fkProperty} == null ? null : new ${load.targetEntity}Repository().findById(${load.source}.${load.fkProperty});
-#else
-        ${load.targetEntity}Entity ${load.local} = entity.${load.fkProperty} == null ? null : new ${load.targetEntity}Repository().findById(entity.${load.fkProperty});
-#end
-#end
-#if($usesRecordUrl == "true")
-        // {recordUrl} - the deep link to the record this message is about (the ROW in a fan-out). The
-        // ROUTE is composed HERE, in the layer that knows the generated application's URL layout; the
-        // intent layer contributes only the entity and its key, which is what keeps it path-agnostic.
-        String recordUrl = Configurations.appBaseUrl()
-                + "/services/web/${projectName}/gen/${genFolderName}/index.html#/${recordUrlEntity}/" + entity.${recordUrlKeyProperty}
-                + "/edit";
-#end
-#if($usesInboxUrl == "true")
-        // {inboxUrl} - the deep link to the recipient's process Inbox.
-        String inboxUrl = Configurations.appBaseUrl()
-                + "/services/web/${projectName}/gen/${genFolderName}/index.html#/inbox";
-#end
-        String to = ${notifyToExpression};
-#if($notifyCopies)
-        String cc = #if($notifyCcExpression)${notifyCcExpression}#{else}null#end;
-        String bcc = #if($notifyBccExpression)${notifyBccExpression}#{else}null#end;
-        // A message goes out when ANY recipient key names someone - a copy to an archive mailbox needs
-        // no addressee of its own.
-        if (isBlank(to) && isBlank(cc) && isBlank(bcc)) {
-#else
-        if (to == null || to.isBlank()) {
-#end
-#if($notifyOutcomeProperty != "")
-            stampNotifySkipped(entity.${notifyOutcomeKeyProperty});
-#end
-#if($forEach != "")
-            return false;
-#else
-            LOG.info("No recipient on ${entity} [{}] - nothing sent", id);
-            return;
-#end
-        }
-#if($attachLanguageExpression != "" && $attach != "recordPrint")
+#if($attach != "recordPrint")
 #if($attachLanguageFkProperty != "")
         ${attachLanguageTargetEntity}Entity attachLanguageSource = entity.${attachLanguageFkProperty} == null ? null
                 : new ${attachLanguageTargetEntity}Repository().findById(entity.${attachLanguageFkProperty});
 #end
         // The language the mail is delivered in (#8787) - the recipient's, as language: / languageFrom:
-        // declare it, else the application's: the subject and the body are resolved in it, and an
-        // attachment renders in it.
-        String language = ${attachLanguageExpression};
+        // declare it, else the application's. A language code is not translated, so it is read first.
+        String language = #if($attachLanguageExpression != "")${attachLanguageExpression}#{else}null#end;
 #end
-        Map part = new HashMap();
-        part.put("type", "text");
-        part.put("contentType", "text/plain");
-#if($usesShareUrl == "true")
-        // {shareUrl} (#8616) - a share link to the issued copy of the record this message is about, minted
-        // HERE: once per message, after the recipient is known, so a record with nobody to mail gets none.
-        // The generated repository applies the entity's share: exactly as the Share action does; a record it
-        // refuses fails this send like an unreachable mailbox - never a mail without its link. The URL is
-        // built on the configured base URL and is never logged.
-        org.eclipse.dirigible.sdk.share.ShareLinks.Created shareLink;
-        try {
-            shareLink = ${entity}Repository.createShareLink(entity, "system (notify ${process}.${step})");
-        } catch (RuntimeException ex) {
+        // Everything the message says is read in that language (#9663) - its subject and body, the values in
+        // them and the attachment - not in the language of the user the step acts for: the record is read
+        // again, then its relations. Bound for the block only: the language bound before it comes back after.
+        try (org.eclipse.dirigible.sdk.security.User.LanguageBinding binding = org.eclipse.dirigible.sdk.security.User.bindLanguage(language)) {
+#if($forEach != "")
+            ${forEach}Entity currentRow = new ${forEach}Repository().findById(entity.${forEachKeyProperty});
+            if (currentRow != null) {
+                entity = currentRow;
+            }
+#if($notifyRecordScoped == "true" && $recordKeyProperty)
+            ${entity}Entity currentSource = new ${entity}Repository().findById(source.${recordKeyProperty});
+            if (currentSource != null) {
+                source = currentSource;
+            }
+#end
+#else
+            ${entity}Entity current = new ${entity}Repository().findById(id);
+            if (current != null) {
+                entity = current;
+            }
+#end
+#foreach($load in $notifyRelationLoads)
+#if($load.source)
+            ${load.targetEntity}Entity ${load.local} = ${load.source} == null || ${load.source}.${load.fkProperty} == null ? null : new ${load.targetEntity}Repository().findById(${load.source}.${load.fkProperty});
+#else
+            ${load.targetEntity}Entity ${load.local} = entity.${load.fkProperty} == null ? null : new ${load.targetEntity}Repository().findById(entity.${load.fkProperty});
+#end
+#end
+#if($usesRecordUrl == "true")
+            // {recordUrl} - the deep link to the record this message is about (the ROW in a fan-out). The
+            // ROUTE is composed HERE, in the layer that knows the generated application's URL layout; the
+            // intent layer contributes only the entity and its key, which is what keeps it path-agnostic.
+            String recordUrl = Configurations.appBaseUrl()
+                    + "/services/web/${projectName}/gen/${genFolderName}/index.html#/${recordUrlEntity}/" + entity.${recordUrlKeyProperty}
+                    + "/edit";
+#end
+#if($usesInboxUrl == "true")
+            // {inboxUrl} - the deep link to the recipient's process Inbox.
+            String inboxUrl = Configurations.appBaseUrl()
+                    + "/services/web/${projectName}/gen/${genFolderName}/index.html#/inbox";
+#end
+            String to = ${notifyToExpression};
+#if($notifyCopies)
+            String cc = #if($notifyCcExpression)${notifyCcExpression}#{else}null#end;
+            String bcc = #if($notifyBccExpression)${notifyBccExpression}#{else}null#end;
+            // A message goes out when ANY recipient key names someone - a copy to an archive mailbox needs
+            // no addressee of its own.
+            if (isBlank(to) && isBlank(cc) && isBlank(bcc)) {
+#else
+            if (to == null || to.isBlank()) {
+#end
 #if($notifyOutcomeProperty != "")
-            stampNotifyOutcome(entity.${notifyOutcomeKeyProperty}, ex);
+                stampNotifySkipped(entity.${notifyOutcomeKeyProperty});
 #end
-            throw new RuntimeException("Failed to send the ${step} mail of the ${process} process: " + ex.getMessage(), ex);
-        }
-        String shareUrl = shareLink.url();
-        // From here to the send the link belongs to THIS attempt (#9028): when the message does not go
-        // out - the body, an attachment or the delivery fails - the catch at the end revokes it, so each
-        // retry of the step mints its own link instead of leaving one more live link nobody received. A
-        // delivered message keeps its link: nothing after the send throws.
-        try {
+#if($forEach != "")
+                return false;
+#else
+                LOG.info("No recipient on ${entity} [{}] - nothing sent", id);
+                return;
 #end
-        part.put("text", ${notifyBodyExpression});
-        List<Map> parts = new ArrayList<>();
-        parts.add(part);
+            }
+            Map part = new HashMap();
+            part.put("type", "text");
+            part.put("contentType", "text/plain");
+#if($usesShareUrl == "true")
+            // {shareUrl} (#8616) - a share link to the issued copy of the record this message is about, minted
+            // HERE: once per message, after the recipient is known, so a record with nobody to mail gets none.
+            // The generated repository applies the entity's share: exactly as the Share action does; a record it
+            // refuses fails this send like an unreachable mailbox - never a mail without its link. The URL is
+            // built on the configured base URL and is never logged.
+            org.eclipse.dirigible.sdk.share.ShareLinks.Created shareLink;
+            try {
+                shareLink = ${entity}Repository.createShareLink(entity, "system (notify ${process}.${step})");
+            } catch (RuntimeException ex) {
+#if($notifyOutcomeProperty != "")
+                stampNotifyOutcome(entity.${notifyOutcomeKeyProperty}, ex);
+#end
+                throw new RuntimeException("Failed to send the ${step} mail of the ${process} process: " + ex.getMessage(), ex);
+            }
+            String shareUrl = shareLink.url();
+            // From here to the send the link belongs to THIS attempt (#9028): when the message does not go
+            // out - the body, an attachment or the delivery fails - the catch at the end revokes it, so each
+            // retry of the step mints its own link instead of leaving one more live link nobody received. A
+            // delivered message keeps its link: nothing after the send throws.
+            try {
+#end
+            part.put("text", ${notifyBodyExpression});
+            List<Map> parts = new ArrayList<>();
+            parts.add(part);
 #if($notifyHtmlExpression)
-        Map htmlPart = new HashMap();
-        htmlPart.put("type", "text");
-        htmlPart.put("contentType", "text/html");
-        htmlPart.put("text", ${notifyHtmlExpression});
-        parts.add(htmlPart);
+            Map htmlPart = new HashMap();
+            htmlPart.put("type", "text");
+            htmlPart.put("contentType", "text/html");
+            htmlPart.put("text", ${notifyHtmlExpression});
+            parts.add(htmlPart);
 #end
 #if($attach == "print")
-        Map document = new HashMap();
-        document.put("type", "attachment");
-        document.put("contentType", "application/pdf");
-        document.put("fileName", ${attachFileNameExpression});
-        // Bind the render language to the thread so the feeder's multilingual overlay resolves nomenclature
-        // values in the SAME language as the template - there is no request here to carry Accept-Language
-        // (dirigible #6947). Bound for the block only: the language bound before it (an event handler's) comes back after.
-        byte[] data;
-        try (org.eclipse.dirigible.sdk.security.User.LanguageBinding binding = org.eclipse.dirigible.sdk.security.User.bindLanguage(language)) {
-            data = org.eclipse.dirigible.sdk.print.Print.render("${attachEntity}", language,
-                    new ${attachEntity}PrintFeeder().feed(entity.${attachKeyProperty}));
-        }
-        document.put("data", data);
-        parts.add(document);
+            Map document = new HashMap();
+            document.put("type", "attachment");
+            document.put("contentType", "application/pdf");
+            document.put("fileName", ${attachFileNameExpression});
+            // The feeder's multilingual overlay reads in the bound language, the template's (dirigible #6947).
+            document.put("data", org.eclipse.dirigible.sdk.print.Print.render("${attachEntity}", language,
+                    new ${attachEntity}PrintFeeder().feed(entity.${attachKeyProperty})));
+            parts.add(document);
 #elseif($attach == "recordPrint")
-        // The record's document, rendered once for every recipient of this fan-out.
-        parts.add(document);
+            // The record's document, rendered once for every recipient of this fan-out.
+            parts.add(document);
 #elseif($attach == "report")
-        // attach: { report, bind } - run the declared report scoped to THIS recipient and attach the
-        // rendered PDF. The bindings ARE the report's parameters, which is what makes the rows this
-        // recipient's own: a customer statement is a period of rows, not one record's document.
-        Map<String, Object> reportFilter = new HashMap<>();
+            // attach: { report, bind } - run the declared report scoped to THIS recipient and attach the
+            // rendered PDF. The bindings ARE the report's parameters, which is what makes the rows this
+            // recipient's own: a customer statement is a period of rows, not one record's document.
+            Map<String, Object> reportFilter = new HashMap<>();
 #foreach($binding in $attachReportBindings)
-        reportFilter.put("${binding.parameter}", reportValue(${binding.expression}));
+            reportFilter.put("${binding.parameter}", reportValue(${binding.expression}));
 #end
-        Map document = new HashMap();
-        document.put("type", "attachment");
-        document.put("contentType", "application/pdf");
-        document.put("fileName", ${attachFileNameExpression});
-        // Bind the render language to the thread so the report query's :language overlay resolves the
-        // translatable dimensions in the SAME language as the template - there is no request here to carry
-        // Accept-Language (dirigible #6947). Bound for the block only: the language bound before it (an event handler's) comes back after.
-        byte[] data;
-        try (org.eclipse.dirigible.sdk.security.User.LanguageBinding binding = org.eclipse.dirigible.sdk.security.User.bindLanguage(language)) {
+            Map document = new HashMap();
+            document.put("type", "attachment");
+            document.put("contentType", "application/pdf");
+            document.put("fileName", ${attachFileNameExpression});
+            // The report query's :language overlay reads in the bound language, the template's (dirigible #6947).
             Map<String, Object> reportData = new HashMap<>();
             // The bound values double as the rendered header, so the PDF states which slice it is - a
             // table of rows never does.
             reportData.put("document", reportFilter);
             reportData.put("items", new gen.${attachReportGenFolder}.data.${attachReportPerspective}.${attachReport}Repository()
                     .findAll(null, null, reportFilter));
-            data = org.eclipse.dirigible.sdk.print.Print.render("${attachReport}", language,
-                    org.eclipse.dirigible.sdk.utils.Json.stringify(reportData));
-        }
-        document.put("data", data);
-        parts.add(document);
+            document.put("data", org.eclipse.dirigible.sdk.print.Print.render("${attachReport}", language,
+                    org.eclipse.dirigible.sdk.utils.Json.stringify(reportData)));
+            parts.add(document);
 #end
 #if($forEach != "")
-        try {
+            try {
 #if($notifyCopies)
-            Mail.sendAsApplication(recipients(to), recipients(cc), recipients(bcc), ${notifySubjectExpression}, parts);
+                Mail.sendAsApplication(recipients(to), recipients(cc), recipients(bcc), ${notifySubjectExpression}, parts);
 #else
-            Mail.sendAsApplication(new String[] {to}, new String[0], new String[0], ${notifySubjectExpression}, parts);
+                Mail.sendAsApplication(new String[] {to}, new String[0], new String[0], ${notifySubjectExpression}, parts);
 #end
 #if($notifyOutcomeProperty != "")
-            stampNotifyOutcome(entity.${notifyOutcomeKeyProperty}, null);
+                stampNotifyOutcome(entity.${notifyOutcomeKeyProperty}, null);
 #end
-        } catch (Exception ex) {
+            } catch (Exception ex) {
 #if($notifyOutcomeProperty != "")
-            stampNotifyOutcome(entity.${notifyOutcomeKeyProperty}, ex);
+                stampNotifyOutcome(entity.${notifyOutcomeKeyProperty}, ex);
 #end
-            // Rethrown for the per-row counter above; the fan-out never fails the task (see the note).
-            throw new RuntimeException(ex.getMessage(), ex);
-        }
-        return true;
+                // Rethrown for the per-row counter above; the fan-out never fails the task (see the note).
+                throw new RuntimeException(ex.getMessage(), ex);
+            }
+            return true;
 #else
-        try {
+            try {
 #if($notifyCopies)
-            Mail.sendAsApplication(recipients(to), recipients(cc), recipients(bcc), ${notifySubjectExpression}, parts);
+                Mail.sendAsApplication(recipients(to), recipients(cc), recipients(bcc), ${notifySubjectExpression}, parts);
 #else
-            Mail.sendAsApplication(new String[] {to}, new String[0], new String[0], ${notifySubjectExpression}, parts);
+                Mail.sendAsApplication(new String[] {to}, new String[0], new String[0], ${notifySubjectExpression}, parts);
 #end
 #if($notifyOutcomeProperty != "")
-            stampNotifyOutcome(entity.${notifyOutcomeKeyProperty}, null);
+                stampNotifyOutcome(entity.${notifyOutcomeKeyProperty}, null);
 #end
-        } catch (Exception ex) {
+            } catch (Exception ex) {
 #if($notifyOutcomeProperty != "")
-            // Stamped BEFORE the rethrow: a sending step FAILS the task on purpose (the message is its
-            // whole work, so the engine retries it), and the record must carry the reason meanwhile -
-            // a retry that finally succeeds overwrites it with `sent`.
-            stampNotifyOutcome(entity.${notifyOutcomeKeyProperty}, ex);
+                // Stamped BEFORE the rethrow: a sending step FAILS the task on purpose (the message is its
+                // whole work, so the engine retries it), and the record must carry the reason meanwhile -
+                // a retry that finally succeeds overwrites it with `sent`.
+                stampNotifyOutcome(entity.${notifyOutcomeKeyProperty}, ex);
 #end
-            // The message is what an `onError:` route records through {error}, so it names the cause: a
-            // fixed sentence would put "the mail failed" on the record and nothing an operator can act on.
-            throw new RuntimeException("Failed to send the ${step} mail of the ${process} process: " + ex.getMessage(), ex);
-        }
+                // The message is what an `onError:` route records through {error}, so it names the cause: a
+                // fixed sentence would put "the mail failed" on the record and nothing an operator can act on.
+                throw new RuntimeException("Failed to send the ${step} mail of the ${process} process: " + ex.getMessage(), ex);
+            }
 #end
 #if($usesShareUrl == "true")
-        } catch (RuntimeException ex) {
-            ${entity}Repository.revokeShareLink(entity, shareLink, "system (notify ${process}.${step})");
-            throw ex;
-        }
+            } catch (RuntimeException ex) {
+                ${entity}Repository.revokeShareLink(entity, shareLink, "system (notify ${process}.${step})");
+                throw ex;
+            }
 #end
+        }
     }
 #if($notifyCopies)
 

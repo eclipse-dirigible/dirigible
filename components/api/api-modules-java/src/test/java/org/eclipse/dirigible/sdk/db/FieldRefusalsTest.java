@@ -156,6 +156,21 @@ class FieldRefusalsTest {
         assertEquals("Sprint", week.getField());
     }
 
+    /**
+     * A proposal that sets a value its person may not write is refused naming the property by its
+     * label, with the key the catalogs carry and the property as its field.
+     */
+    @Test
+    void aProposalOfAValueItsPersonMayNotWriteNamesTheProperty() {
+        ValidationException refusal = FieldRefusals.refusal("bg", CATALOGS, CATALOG, FieldRefusals.PROPOSAL_NOT_ALLOWED_KEY,
+                FieldRefusals.PROPOSAL_NOT_ALLOWED_TEXT, "Sap", "SAP Code", SAP_LABEL_KEY);
+
+        assertEquals("This proposal sets 'САП код', which you are not allowed to change, so nothing of it was written",
+                refusal.getMessage());
+        assertEquals(CATALOG + ".checks.fieldProposalNotAllowed", refusal.getMessageKey());
+        assertEquals("Sap", refusal.getField());
+    }
+
     /** A sentence the language's catalog does not carry keeps its default-language text. */
     @Test
     void anUntranslatedSentenceFallsBackToTheDefaultText() {
@@ -189,15 +204,25 @@ class FieldRefusalsTest {
         assertEquals("Sap", refusal.getField());
     }
 
-    /** A controller generated without a catalog refuses in the default text, still naming the field. */
+    /**
+     * dirigible #9544: a refusal built without a catalog - by hand-written code - reads the platform's
+     * shared sentence and carries its key; the label it was given without a key stays as given.
+     */
     @Test
-    void withoutACatalogTheRefusalCarriesNoKeyButItsField() {
-        ValidationException refusal = FieldRefusals.refusal("bg", CATALOGS, null, FieldRefusals.REQUIRED_KEY, FieldRefusals.REQUIRED_TEXT,
-                "Sap", "SAP Code", null);
+    void withoutACatalogTheRefusalReadsTheSharedSentenceAndCarriesItsKey() {
+        CheckMessages.CatalogReader shared =
+                (language, key) -> "bg".equals(language) && "application-core:generated.checks.fieldRequired".equals(key)
+                        ? "Полето „{label}“ е задължително"
+                        : null;
+        ValidationException refusal =
+                FieldRefusals.refusal("bg", shared, null, FieldRefusals.REQUIRED_KEY, FieldRefusals.REQUIRED_TEXT, "Sap", "SAP Code", null);
 
-        assertEquals("The 'SAP Code' property is required", refusal.getMessage());
-        assertNull(refusal.getMessageKey());
+        assertEquals("Полето „SAP Code“ е задължително", refusal.getMessage());
+        assertEquals("application-core:generated.checks.fieldRequired", refusal.getMessageKey());
         assertEquals("Sap", refusal.getField());
+        assertEquals("The 'SAP Code' property is required",
+                FieldRefusals.refusal(null, shared, null, FieldRefusals.REQUIRED_KEY, FieldRefusals.REQUIRED_TEXT, "Sap", "SAP Code", null)
+                             .getMessage());
     }
 
     /**

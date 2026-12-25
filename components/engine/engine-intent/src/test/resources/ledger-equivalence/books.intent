@@ -1,0 +1,92 @@
+name: books
+entities:
+  - name: Account
+    multilingual: true
+    hierarchy: parent
+    fields:
+      - { name: id, type: integer, primaryKey: true, generated: true }
+      - { name: code, type: string, translatable: false }
+      - { name: name, type: string }
+    relations:
+      - { name: parent, kind: manyToOne, to: Account }
+  - name: Partner
+    fields:
+      - { name: id, type: integer, primaryKey: true, generated: true }
+      - { name: name, type: string }
+  - name: JournalEntry
+    fields:
+      - { name: id, type: integer, primaryKey: true, generated: true }
+      - { name: entryDate, type: date, required: true }
+      - { name: reference, type: string }
+      - { name: posted, type: integer }
+  - name: JournalEntryItem
+    fields:
+      - { name: id, type: integer, primaryKey: true, generated: true }
+      - { name: debit, type: decimal }
+      - { name: credit, type: decimal }
+      - { name: note, type: string }
+    relations:
+      - { name: journalEntry, kind: manyToOne, to: JournalEntry, composition: true, required: true }
+      - { name: account, kind: manyToOne, to: Account, required: true }
+      - { name: customer, kind: manyToOne, to: Partner }
+      - { name: supplier, kind: manyToOne, to: Partner }
+  - name: OpeningBalance
+    fields:
+      - { name: id, type: integer, primaryKey: true, generated: true }
+      - { name: year, type: integer, required: true }
+      - { name: debit, type: decimal }
+      - { name: credit, type: decimal }
+    relations:
+      - { name: account, kind: manyToOne, to: Account, required: true }
+reports:
+  - name: AccountAnalysis
+    kind: ledger
+    source: JournalEntryItem
+    date: journalEntry.entryDate
+    debit: debit
+    credit: credit
+    account: account
+    columns: [journalEntry.reference, note, account.code, account.name, customer.name, supplier.name]
+    correspondence: account.code
+    filter: "journalEntry.posted == 1"
+  - name: PartnerAnalysis
+    kind: ledger
+    source: JournalEntryItem
+    date: journalEntry.entryDate
+    debit: debit
+    credit: credit
+    account: customer
+    columns: [journalEntry.reference, note, supplier.name]
+    correspondence: account.code
+    filter: "journalEntry.posted == 1"
+    parameters:
+      - { name: supplierName, target: supplier.name, op: like }
+      - { name: accountCode, target: account.code, op: like }
+  - name: AccountCard
+    kind: ledger
+    union:
+      - { source: JournalEntryItem, date: journalEntry.entryDate, debit: debit, credit: credit,
+          columns: { account: account }, filter: "journalEntry.posted == 1" }
+      - { source: OpeningBalance, date: "startOfYear(year)", opening: true, debit: debit, credit: credit,
+          columns: { account: account } }
+    account: account
+    columns: [source, account.code]
+  - name: NamedAccountAnalysis
+    kind: ledger
+    source: JournalEntryItem
+    date: journalEntry.entryDate
+    debit: debit
+    credit: credit
+    account: customer
+    columns: [account.name]
+    parameters:
+      - { name: accountName, target: account.name, op: like }
+  - name: EitherStateAnalysis
+    kind: ledger
+    source: JournalEntryItem
+    date: journalEntry.entryDate
+    debit: debit
+    credit: credit
+    account: account
+    columns: [journalEntry.reference]
+    filter: "journalEntry.posted == 1 OR journalEntry.posted == 0"

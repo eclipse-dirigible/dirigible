@@ -52,6 +52,11 @@ import org.springframework.test.annotation.DirtiesContext;
  * default window, with an explicit one, counted and searched - on the database the suite runs on. A
  * period over a column that is no date, and one over a property the owner does not declare, are
  * refused at generation by name.
+ *
+ * <p>
+ * The same report with a forward default (dirigible #9479) - {@code next30Days} - reads the
+ * payments dated ahead of today, and only the ones inside the window: what a dashboard tile over
+ * booked leave or planned deliveries reads without a parameter.
  */
 // One Dirigible boot for the whole class: each method cleans up after itself.
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -79,6 +84,10 @@ class IntentReportCrossModelPeriodIT extends IntegrationTest {
             """;
 
     private static String consumerIntent(String periodTarget) {
+        return consumerIntent(periodTarget, "last30Days");
+    }
+
+    private static String consumerIntent(String periodTarget, String defaultPreset) {
         return """
                 name: xrpsales
                 description: cross-model report period fixture - allocations read for the payment's period
@@ -101,9 +110,9 @@ class IntentReportCrossModelPeriodIT extends IntegrationTest {
                     measures: ["sum(amount)"]
                     period:
                       target: %s
-                      default: last30Days
-                      presets: [last30Days, currentMonth, previousMonth, lastQuarter, yearToDate]
-                """.formatted(periodTarget);
+                      default: %s
+                      presets: [last30Days, next30Days, currentMonth, previousMonth, lastQuarter, yearToDate]
+                """.formatted(periodTarget, defaultPreset);
     }
 
     @Autowired
@@ -174,6 +183,47 @@ class IntentReportCrossModelPeriodIT extends IntegrationTest {
                                                  .then()
                                                  .statusCode(200)
                                                  .body("$", hasSize(2)));
+    }
+
+    @Test
+    void a_forward_default_window_reads_the_rows_dated_ahead_and_no_further() {
+        generateProject(OWNER, OWNER_INTENT);
+        generateProject(CONSUMER, consumerIntent("CustomerPayment.date", "next30Days"));
+        publishProject(OWNER);
+        publishProject(CONSUMER);
+        synchronizationProcessor.forceProcessSynchronizers();
+
+        LocalDate today = LocalDate.now();
+        int ahead = createRecord(PAYMENTS, "{\"Reference\":\"AHEAD-9479\",\"Date\":\"" + today.plusDays(5) + "\",\"Amount\":70}");
+        int later = createRecord(PAYMENTS, "{\"Reference\":\"LATER-9479\",\"Date\":\"" + today.plusDays(45) + "\",\"Amount\":80}");
+        int past = createRecord(PAYMENTS, "{\"Reference\":\"PAST-9479\",\"Date\":\"" + today.minusDays(3) + "\",\"Amount\":90}");
+        createRecord(ALLOCATIONS, "{\"CustomerPayment\":" + ahead + ",\"Amount\":70}");
+        createRecord(ALLOCATIONS, "{\"CustomerPayment\":" + later + ",\"Amount\":80}");
+        createRecord(ALLOCATIONS, "{\"CustomerPayment\":" + past + ",\"Amount\":90}");
+
+        // The tile's reads, without a parameter: today .. today+29 - the booked-ahead row, not the one
+        // after the window, not the past one.
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(REPORT)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("$", hasSize(1))
+                                                 .body("toString()",
+                                                         both(containsString("AHEAD-9479")).and(not(containsString("LATER-9479")))
+                                                                                           .and(not(containsString("PAST-9479")))),
+                TIMEOUT_SECONDS);
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(REPORT + "/count")
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("count", equalTo(1)));
+        restAssuredExecutor.execute(() -> given().contentType("application/json")
+                                                 .body("{}")
+                                                 .when()
+                                                 .post(REPORT + "/search")
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("$", hasSize(1)));
     }
 
     @Test

@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.engine.mcp.administration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.time.Clock;
 import java.time.Instant;
@@ -170,5 +171,39 @@ class McpCallLimitsTest {
 
         assertTrue(limits.admit("acme", "ada")
                          .isEmpty());
+    }
+
+    @Test
+    void oneRefusedCallOfAPersonAMinuteGoesOnTheRecord() {
+        assertTrue(limits.recordsRefusal("acme", "ada"));
+        assertFalse(limits.recordsRefusal("acme", "ada"));
+        now = now.plusSeconds(59);
+        assertFalse(limits.recordsRefusal("acme", "ada"));
+        // another person's, and the same name in another tenant, are their own
+        assertTrue(limits.recordsRefusal("acme", "bob"));
+        assertTrue(limits.recordsRefusal("other", "ada"));
+
+        now = now.plusSeconds(1);
+        assertTrue(limits.recordsRefusal("acme", "ada"));
+        assertFalse(limits.recordsRefusal("acme", "ada"));
+    }
+
+    @Test
+    void oneRefusedConfirmationOfAProposalAMinuteGoesOnTheRecord() {
+        assertTrue(limits.recordsRefusedConfirmation(7));
+        assertFalse(limits.recordsRefusedConfirmation(7));
+        assertTrue(limits.recordsRefusedConfirmation(8));
+
+        now = now.plusSeconds(60);
+        assertTrue(limits.recordsRefusedConfirmation(7));
+    }
+
+    @Test
+    void aRecordedRefusalIsNotForgottenWithinItsMinute() {
+        assertTrue(limits.recordsRefusal("acme", "ada"));
+        now = now.plusSeconds(30);
+        limits.forgetIdle();
+
+        assertFalse(limits.recordsRefusal("acme", "ada"));
     }
 }

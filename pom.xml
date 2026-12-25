@@ -118,7 +118,7 @@
         <maven-javadoc-plugin.version>3.12.0</maven-javadoc-plugin.version>
         <maven-surefire-plugin.version>3.6.1</maven-surefire-plugin.version>
         <maven-failsafe-plugin.version>3.6.1</maven-failsafe-plugin.version>
-        <maven-source-plugin.version>3.4.0</maven-source-plugin.version>
+        <maven-source-plugin.version>3.5.0</maven-source-plugin.version>
         <maven-gpg-plugin.version>3.2.8</maven-gpg-plugin.version>
         <maven-jacoco-plugin.version>0.8.16</maven-jacoco-plugin.version>
         <maven-spotbugs-plugin.version>4.10.5.0</maven-spotbugs-plugin.version>
@@ -182,10 +182,10 @@
         <ftpserver.version>1.2.1</ftpserver.version>
 
         <!-- ActiveMQ -->
-        <activemq.version>6.4.0</activemq.version>
+        <activemq.version>6.4.1</activemq.version>
 
         <!-- RabbitMQ Java client: ahead of the version Spring Boot manages (5.30.0), for its security fixes -->
-        <amqp-client.version>5.38.0</amqp-client.version>
+        <amqp-client.version>5.39.0</amqp-client.version>
 
         <!-- Maven Artifact Resolver (embedded for dynamic dependency resolution);
              maven-resolver-maven.version is the Maven line the resolver release pairs with -->
@@ -210,14 +210,14 @@
         <flexmark.version>0.64.8</flexmark.version>
 
         <!-- JDBC -->
-        <ngdbc.version>2.30.12</ngdbc.version>
+        <ngdbc.version>2.31.8</ngdbc.version>
         <snowflake.version>4.4.2</snowflake.version>
         <mssql.version>13.6.3.jre11</mssql.version>
         <mysql.version>8.4.0</mysql.version>
 
         <!-- AWS SDK v2 - the single line every software.amazon.awssdk artifact in the fat jar
              carries, imported as a BOM below so no consumer pins its own. -->
-        <awssdk.version>2.61.0</awssdk.version>
+        <awssdk.version>2.61.5</awssdk.version>
 
         <!-- QLDB -->
         <qldb.driver.version>2.3.1</qldb.driver.version>
@@ -258,9 +258,9 @@
         <bpmn-visualization.version>0.47.0</bpmn-visualization.version>
         <i18next.version>26.3.6</i18next.version>
         <alpinejs.version>3.17.6</alpinejs.version>
-        <harmonia.version>3.8.3</harmonia.version>
+        <harmonia.version>3.10.0</harmonia.version>
         <opensans.version>5.3.0</opensans.version>
-        <lucide.version>1.66.0</lucide.version>
+        <lucide.version>1.94.0</lucide.version>
         <pinecone-router.version>7.6.0</pinecone-router.version>
         <!-- Tests -->
         <testcontainers.version>2.0.5</testcontainers.version>
@@ -1096,7 +1096,7 @@
             <dependency>
                 <groupId>org.apache.groovy</groupId>
                 <artifactId>groovy-bom</artifactId>
-                <version>6.0.1</version>
+                <version>6.0.2</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
@@ -1223,28 +1223,28 @@
             <dependency>
                 <groupId>org.webjars.npm</groupId>
                 <artifactId>vue__reactivity</artifactId>
-                <version>3.5.47</version>
+                <version>3.5.48</version>
             </dependency>
             <dependency>
                 <groupId>org.webjars.npm</groupId>
                 <artifactId>vue__shared</artifactId>
-                <version>3.5.47</version>
+                <version>3.5.48</version>
             </dependency>
-            <!-- via codbex__harmonia (${harmonia.version}): [1.8.0,2.0.0-0) -->
+            <!-- via codbex__harmonia (${harmonia.version}): [1.8.1,2.0.0-0) -->
             <dependency>
                 <groupId>org.webjars.npm</groupId>
                 <artifactId>floating-ui__dom</artifactId>
-                <version>1.8.0</version>
+                <version>1.8.1</version>
             </dependency>
             <dependency>
                 <groupId>org.webjars.npm</groupId>
                 <artifactId>floating-ui__core</artifactId>
-                <version>1.8.0</version>
+                <version>1.8.1</version>
             </dependency>
             <dependency>
                 <groupId>org.webjars.npm</groupId>
                 <artifactId>floating-ui__utils</artifactId>
-                <version>0.2.12</version>
+                <version>0.2.13</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

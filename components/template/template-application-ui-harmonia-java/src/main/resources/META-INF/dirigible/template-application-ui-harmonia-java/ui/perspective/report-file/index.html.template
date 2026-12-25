@@ -15,7 +15,7 @@
 ## has taken the typed day, so a date is applied with the Apply button.
 #macro(reportFilterEditor $dismiss)
             <template x-if="editedFilterColumn && editedFilterColumn.kind === 'date'">
-              <div class="vbox gap-3">
+              <div class="vbox gap-3" @change="filterPickError = ''">
                 <div class="hbox flex-wrap gap-1">
                   <template x-for="preset in datePresets" :key="preset.key">
                     <button x-h-button data-variant="outline" data-size="sm" @click="applyDatePreset(preset.key)"
@@ -24,7 +24,7 @@
                 </div>
                 <div class="vbox gap-1">
                   <span class="text-xs text-muted-foreground" x-text="T('application-core:shell.list.dateFrom', 'From')"></span>
-                  <div x-h-date-picker>
+                  <div x-h-date-picker data-picker="filter.from" :data-picker-label="T('application-core:shell.list.dateFrom', 'From')">
                     <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-label="T('application-core:shell.list.dateFrom', 'From')" />
                     <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
                     <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.from" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
@@ -38,7 +38,7 @@
                 </div>
                 <div class="vbox gap-1">
                   <span class="text-xs text-muted-foreground" x-text="T('application-core:shell.list.dateTo', 'To')"></span>
-                  <div x-h-date-picker>
+                  <div x-h-date-picker data-picker="filter.to" :data-picker-label="T('application-core:shell.list.dateTo', 'To')">
                     <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" :aria-label="T('application-core:shell.list.dateTo', 'To')" />
                     <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
                     <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="filterDraft.to" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
@@ -50,6 +50,7 @@
                          :data-aria-choose-year="T('$projectName:${tprefix}.defaults.chooseYearHint', 'choose year')"></div>
                   </div>
                 </div>
+                <p data-filter-pick-error role="alert" x-show="filterPickError" x-text="filterPickError" class="text-xs text-negative" style="max-width: 18rem"></p>
               </div>
             </template>
             <!-- A number filters by a range, either end left empty for an open one. -->
@@ -57,12 +58,12 @@
               <div class="vbox gap-3">
                 <div class="vbox gap-1">
                   <span class="text-xs text-muted-foreground" x-text="T('application-core:shell.report.minimum', 'Minimum')"></span>
-                  <div x-h-input-number :data-decrease-label="T('$projectName:${tprefix}.defaults.decrease', 'Decrease')" :data-increase-label="T('$projectName:${tprefix}.defaults.increase', 'Increase')" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidDecimalSeparator', 'The decimal separator you typed was not recognized.')"><input type="number" step="any" :aria-label="T('application-core:shell.report.minimum', 'Minimum')"
+                  <div x-h-input-number :data-decrease-label="T('$projectName:${tprefix}.defaults.decrease', 'Decrease')" :data-increase-label="T('$projectName:${tprefix}.defaults.increase', 'Increase')" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidDecimalSeparator', 'The decimal separator you typed was not recognized.')"><input type="number" :step="editedFilterColumn.whole ? '1' : 'any'" :aria-label="T('application-core:shell.report.minimum', 'Minimum')"
                                                x-model.number="filterDraft.min" @keydown.enter="${dismiss}applyFilterDraft()" /></div>
                 </div>
                 <div class="vbox gap-1">
                   <span class="text-xs text-muted-foreground" x-text="T('application-core:shell.report.maximum', 'Maximum')"></span>
-                  <div x-h-input-number :data-decrease-label="T('$projectName:${tprefix}.defaults.decrease', 'Decrease')" :data-increase-label="T('$projectName:${tprefix}.defaults.increase', 'Increase')" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidDecimalSeparator', 'The decimal separator you typed was not recognized.')"><input type="number" step="any" :aria-label="T('application-core:shell.report.maximum', 'Maximum')"
+                  <div x-h-input-number :data-decrease-label="T('$projectName:${tprefix}.defaults.decrease', 'Decrease')" :data-increase-label="T('$projectName:${tprefix}.defaults.increase', 'Increase')" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidDecimalSeparator', 'The decimal separator you typed was not recognized.')"><input type="number" :step="editedFilterColumn.whole ? '1' : 'any'" :aria-label="T('application-core:shell.report.maximum', 'Maximum')"
                                                x-model.number="filterDraft.max" @keydown.enter="${dismiss}applyFilterDraft()" /></div>
                 </div>
               </div>
@@ -76,7 +77,7 @@
               </select>
             </template>
             <template x-if="editedFilterColumn && editedFilterColumn.kind === 'text'">
-              <input autocomplete="off" x-h-input type="text" class="w-full" x-model="filterDraft.contains" @keydown.enter="${dismiss}applyFilterDraft()"
+              <input autocomplete="off" role="presentation" x-h-input type="text" class="w-full" x-model="filterDraft.contains" @keydown.enter="${dismiss}applyFilterDraft()"
                      :aria-label="columnLabel(editedFilterColumn.key)" :placeholder="T('application-core:shell.report.contains', 'contains...')" />
             </template>
 #end
@@ -93,11 +94,6 @@
          the shell that embeds it. */
       html, body { height: 100%; background-color: var(--background); color: var(--foreground); }
       [x-cloak] { display: none !important; }
-      /* On a phone the first column scrolls with the others (#8676), as in the shell's app.css: its
-         nowrap text, pinned, could take the whole table. */
-      @media (width < 48rem) {
-        th[data-sticky="start"], td[data-sticky="start"] { position: static; }
-      }
     </style>
   </head>
   <body class="vbox size-full" x-data="reportPage" x-cloak>
@@ -213,7 +209,7 @@
       <!-- Declared report parameters (the .report `parameters` block - e.g. the balance report's
            fromDate/toDate window): first-class inputs sent by name with every query. An empty value
            uses the parameter's server-side default. Renders nothing for parameter-less reports. -->
-      <div x-show="!preview && reportParams.length" class="hbox items-end gap-2 flex-wrap">
+      <div x-show="!preview && reportParams.length" class="hbox items-end gap-2 flex-wrap" @change="paramError = ''">
 #if($periodJs)
         <!-- The period presets (#8506): choosing one fills the two dates beside it and re-reads the
              report; a date set by hand switches the select to Custom. -->
@@ -237,7 +233,7 @@
             <!-- The label is the report's own text, from its catalog like the title and the columns. -->
             <label x-h-label :for="'report-param-' + pi" x-text="T('$projectName:${tprefix}.t.' + p.tId, paramLabel(p.name))"></label>
             <template x-if="p.kind === 'date'">
-              <div x-h-date-picker>
+              <div x-h-date-picker :data-picker="'params.' + p.name" :data-picker-label="T('$projectName:${tprefix}.t.' + p.tId, paramLabel(p.name))">
                 <!-- No Enter here: Enter would run the report before the picker has taken the typed day.
                      A date is applied with Apply, as in the Filter menu. -->
                 <input autocomplete="off" type="text" :id="'report-param-' + pi" :placeholder="HarmoniaFormat.dateHint()" />
@@ -252,15 +248,16 @@
               </div>
             </template>
             <template x-if="p.kind === 'number'">
-              <div x-h-input-number :data-decrease-label="T('$projectName:${tprefix}.defaults.decrease', 'Decrease')" :data-increase-label="T('$projectName:${tprefix}.defaults.increase', 'Increase')" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidDecimalSeparator', 'The decimal separator you typed was not recognized.')"><input type="number" step="any" :id="'report-param-' + pi" x-model.number="params[p.name]" @keydown.enter="applyFilters()" /></div>
+              <div x-h-input-number :data-decrease-label="T('$projectName:${tprefix}.defaults.decrease', 'Decrease')" :data-increase-label="T('$projectName:${tprefix}.defaults.increase', 'Increase')" :data-invalid-label="T('$projectName:${tprefix}.messages.invalidDecimalSeparator', 'The decimal separator you typed was not recognized.')"><input type="number" :step="p.whole ? '1' : 'any'" :id="'report-param-' + pi" x-model.number="params[p.name]" @keydown.enter="applyParameters()" /></div>
             </template>
             <template x-if="p.kind === 'text'">
-              <input autocomplete="off" x-h-input type="text" :id="'report-param-' + pi" x-model="params[p.name]" @keydown.enter="applyFilters()" />
+              <input autocomplete="off" role="presentation" x-h-input type="text" :id="'report-param-' + pi" x-model="params[p.name]" @keydown.enter="applyParameters()" />
             </template>
           </div>
         </template>
-        <button x-h-button data-variant="primary" @click="applyFilters()"><svg role="presentation" x-h-lucide data-lucide="check"></svg><span x-text="T('$projectName:${tprefix}.defaults.apply', 'Apply')"></span></button>
+        <button x-h-button data-variant="primary" @click="applyParameters()"><svg role="presentation" x-h-lucide data-lucide="check"></svg><span x-text="T('$projectName:${tprefix}.defaults.apply', 'Apply')"></span></button>
       </div>
+      <p data-param-error role="alert" x-show="paramError" x-text="paramError" class="text-xs text-negative"></p>
 
       <!-- The filters in force, the manage list's chips (#7390). A chip names its column and prints
            its value; its body opens the same editor the Filter menu's second step shows, and its x
@@ -289,7 +286,7 @@
                 <div x-h-toolbar-spacer></div>
                 <button x-h-button data-variant="outline" data-size="sm" @click="open = false; backToFilterMenu()"
                         x-text="T('$projectName:${tprefix}.defaults.cancel', 'Cancel')"></button>
-                <button x-h-button data-variant="primary" data-size="sm" @click="open = false; applyFilterDraft()"
+                <button x-h-button data-variant="primary" data-size="sm" @click="if (applyFilterDraft()) open = false"
                         x-text="T('$projectName:${tprefix}.defaults.apply', 'Apply')"></button>
               </div>
             </div>
@@ -361,7 +358,7 @@
           <table x-h-table :data-borders="preview ? null : 'both'">
             <thead x-h-table-header>
               <tr x-h-table-row>
-                <template x-for="(col, i) in columns" :key="i"><th x-h-table-head scope="col" :data-sticky="i === 0 ? 'start' : null" :class="alignClass(col)" x-text="columnLabel(col)"></th></template>
+                <template x-for="(col, i) in columns" :key="i"><th x-h-table-head scope="col" :data-sticky="i === 0 ? 'start' : null" :data-sticky-from="i === 0 ? '2xl' : null" :class="alignClass(col)" x-text="columnLabel(col)"></th></template>
               </tr>
             </thead>
             <tbody x-h-table-body>
@@ -370,13 +367,13 @@
 #if($drill)
                   <!-- Drill-down (#8374): the first cell opens the list of the records this row counts. -->
                   <template x-for="(col, ci) in columns" :key="ci">
-                    <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="alignClass(col)">
+                    <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="alignClass(col)">
                       <template x-if="ci === 0 && drillHref(row)"><a :href="drillHref(row)" target="_parent" class="font-medium underline" x-text="cellText(col, row)"></a></template>
                       <template x-if="!(ci === 0 && drillHref(row))"><span x-text="cellText(col, row)"></span></template>
                     </td>
                   </template>
 #else
-                  <template x-for="(col, ci) in columns" :key="ci"><td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :class="alignClass(col)" x-text="cellText(col, row)"></td></template>
+                  <template x-for="(col, ci) in columns" :key="ci"><td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" :class="alignClass(col)" x-text="cellText(col, row)"></td></template>
 #end
                 </tr>
               </template>
@@ -387,7 +384,7 @@
             <tfoot x-h-table-footer x-show="showTotals">
               <tr x-h-table-row>
                 <template x-for="(col, ci) in columns" :key="ci">
-                  <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" class="font-semibold" :class="alignClass(col)" x-text="ci === 0 ? T('application-core:shell.report.total', 'Total') : totalText(col)"></td>
+                  <td x-h-table-cell :data-sticky="ci === 0 ? 'start' : null" :data-sticky-from="ci === 0 ? '2xl' : null" class="font-semibold" :class="alignClass(col)" x-text="ci === 0 ? T('application-core:shell.report.total', 'Total') : totalText(col)"></td>
                 </template>
               </tr>
             </tfoot>

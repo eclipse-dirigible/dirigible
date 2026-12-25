@@ -11,6 +11,8 @@ package org.eclipse.dirigible.components.data.processes.tenant.export;
 
 import java.time.Instant;
 
+import org.hibernate.annotations.DynamicUpdate;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -25,8 +27,15 @@ import jakarta.persistence.Table;
  * One export of a tenant: who asked for it, where it stands and where its archive is. The tenant id
  * is a plain column, as the user replica's is - the row lives in the system database and is deleted
  * with the tenant by {@link TenantExportTenantTeardown}.
+ *
+ * <p>
+ * Several threads write one row at the same time: the request puts the process's id on it while the
+ * process already runs its first step. An update therefore writes the columns its writer changed
+ * and no other ({@link DynamicUpdate}) - one that wrote the whole row as it had read it would put
+ * back what another writer had just changed.
  */
 @Entity
+@DynamicUpdate
 @Table(name = "DIRIGIBLE_TENANT_EXPORTS",
         indexes = {@Index(name = "IX_DIRIGIBLE_TENANT_EXPORTS_TENEXPORT_TENANT_ID", columnList = "TENEXPORT_TENANT_ID")})
 public class TenantExport {

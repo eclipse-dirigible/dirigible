@@ -1036,14 +1036,13 @@ database.controller('DatabaseController', function ($scope, $http, MessageHub, N
 		},
 	});
 
+	// The tree is read only after the server has dropped its metadata cache: sent side by side, the read can
+	// be answered from the cache and the tree redrawn without a table created since.
 	$scope.refresh = () => {
-		$scope.invalidateCache();
-		$scope.getDatabases();
+		$scope.invalidateCache().catch((error) => console.error(error)).then($scope.getDatabases);
 	};
 
-	$scope.invalidateCache = () => {
-		$http.get(databasesInvalidateSvcUrl);
-	};
+	$scope.invalidateCache = () => $http.get(databasesInvalidateSvcUrl);
 
 	$scope.$on('$destroy', () => {
 		MessageHub.removeMessageListener(refreshHandler);

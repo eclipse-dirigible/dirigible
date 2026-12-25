@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.intent.generator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -156,5 +157,24 @@ class GlueResolvesTest {
                                                          .get(0);
         assertEquals("-updated", resolve.get("topicSuffix"));
         assertEquals("java.util.Objects.equals(entity.Status, 1)", GlueRendering.eventGuard(resolve));
+    }
+
+    /**
+     * An as-of lookup (#7916) carries the register start column's type, which the templates bind the
+     * record's date as; a lookup by period carries no {@code asOf} key at all, so its glue is
+     * unchanged.
+     */
+    @Test
+    void carriesTheAsOfModeOnlyWhenDeclared() {
+        Map<String, Object> period = GlueIntentGenerator.buildResolvesForTest(IntentParser.parse(YAML))
+                                                        .get(0);
+        assertFalse(period.containsKey("asOf"));
+        String yaml = YAML.replace("between: { start: validFrom, end: validTo, value: violationAt }",
+                "between: { start: validFrom, value: violationAt, asOf: true }");
+        Map<String, Object> asOf = GlueIntentGenerator.buildResolvesForTest(IntentParser.parse(yaml))
+                                                      .get(0);
+        assertEquals("date", asOf.get("asOf"));
+        assertEquals("ValidFrom", asOf.get("startProperty"));
+        assertEquals("", asOf.get("endProperty"));
     }
 }

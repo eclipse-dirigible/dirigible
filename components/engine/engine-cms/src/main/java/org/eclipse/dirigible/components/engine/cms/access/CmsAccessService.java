@@ -19,6 +19,7 @@ import java.util.function.Predicate;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
+import org.eclipse.dirigible.components.base.tenant.TenantDataReplacedListener;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -29,14 +30,22 @@ import org.springframework.stereotype.Component;
  * Grants are tenant data, kept in {@link CmsAccessStore} and cached per tenant. The cache is
  * dropped on every write, so a grant or a revoke takes effect on the next request - the mechanism
  * this replaces needed up to a minute, a synchronization round and two caches to propagate the same
- * decision.
+ * decision. A writer that does not go through this class - a tenant's import replaces the table -
+ * announces itself to the {@link TenantDataReplacedListener} this is.
  * <p>
  * The cache is per node. A clustered deployment would need an external invalidation signal, exactly
  * as the per-tenant configuration cache does today; that is a known limitation rather than an
- * oversight.
+ * oversight (#9808) - after a tenant's import the other nodes are restarted.
+ * <p>
+ * <b>A path is matched as it is written</b>, case and all: {@code /shop/Staff} is not
+ * {@code /shop/staff}, and a grant on one says nothing about the other. So a store answers a name
+ * in one spelling: S3 keys are compared byte for byte, and the internal store, which sits on a file
+ * system that may take the two for one name, answers the stored spelling only and holds every other
+ * for a path with nothing at it. Do not fold case here instead: two documents that differ in case
+ * are two documents wherever the store can hold both.
  */
 @Component
-public class CmsAccessService {
+public class CmsAccessService implements TenantDataReplacedListener {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(CmsAccessService.class);
 
@@ -165,7 +174,8 @@ public class CmsAccessService {
         List<CmsAccessGrant> carried = grants().stream()
                                                .filter(grant -> isAtOrUnder(CmsAccessResolution.normalize(grant.path()), source))
                                                .toList();
-        if (carried.isEmpty()) {
+        if (carried.isEmpty() || source.equals(target)) {
+            // nothing to carry, or nowhere to carry it: the grants already are where the content stays
             move.run();
             return;
         }
@@ -262,6 +272,19 @@ public class CmsAccessService {
     /** Drops the current tenant's cached grants. */
     public void invalidate() {
         cache.remove(tenantKey());
+    }
+
+    /**
+     * Drops the cached grants of a tenant whose table something else wrote, so the next decision reads
+     * the grants the table holds now. The grants read outside a tenant scope go with them: in a
+     * single-tenant instance they are the same table.
+     *
+     * @param tenantId the tenant whose grants were written
+     */
+    @Override
+    public void tenantDataReplaced(String tenantId) {
+        cache.remove(tenantId);
+        cache.remove(DEFAULT_TENANT);
     }
 
     /**

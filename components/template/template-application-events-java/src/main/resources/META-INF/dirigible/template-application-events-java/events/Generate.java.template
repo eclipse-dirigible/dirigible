@@ -9,6 +9,10 @@ package gen.events.${javaGenFolderName};
 ## The item rows are selected up front when a rule narrows them or when a consumed row is marked and
 ## must not be selected again (#7956).
 #set($selectsItems = $hasItems && ($itemWhere != "" || $itemBackLink != ""))
+## What a refusal names a generated row and a source line by (#9548): its label - a document's number, a
+## name - where the entity has one and the row holds it, else its key.
+#macro(candidateLabel)#if($toLabelProperty != "")candidate.${toLabelProperty} != null ? (Object) candidate.${toLabelProperty} : candidate.${toPk}#{else}candidate.${toPk}#end#end
+#macro(sourceItemLabel)#if($fromItemLabelProperty != "")srcItem.${fromItemLabelProperty} != null ? (Object) srcItem.${fromItemLabelProperty} : srcItem.${fromItemPk}#{else}srcItem.${fromItemPk}#end#end
 ## A report row's cell (#8329): one column, or a closing balance derived from two - converted exactly.
 #macro(reportCell $c)#if($c.derive != "")derivedCell(row, "${c.aliasJavaLiteral}", "${c.minusAliasJavaLiteral}", "${c.derive}", ${c.scale}, ${c.sourceScale})#{else}${c.kind}Cell(row, "${c.aliasJavaLiteral}", ${c.scale}, ${c.sourceScale})#end#end
 ## The report run with the source's own values; one holding none is refused - the report would read its
@@ -17,7 +21,7 @@ package gen.events.${javaGenFolderName};
             java.util.Map<String, Object> reportFilter = new java.util.LinkedHashMap<>();
 #foreach($p in $reportParameters)
             if (source.${p.property} == null) {
-                throw org.eclipse.dirigible.sdk.db.GenerateRefusals.reportValueMissing(REFUSAL_CATALOG, ${fromEntityLabelJava}, sourceId,
+                throw org.eclipse.dirigible.sdk.db.GenerateRefusals.reportValueMissing(REFUSAL_CATALOG, ${fromEntityLabelJava}, #if($fromLabelProperty != "")source.${fromLabelProperty} != null ? (Object) source.${fromLabelProperty} : sourceId#{else}sourceId#end,
                         "${p.property}", "${reportName}", "${p.name}");
             }
             reportFilter.put("${p.name}", source.${p.property});
@@ -339,15 +343,15 @@ public class ${className}Generate {
             Response.setStatus(409);
             // Answered in the reader's language, with the body every generated refusal carries (#8775).
 #if($guardStatusImplied)
-            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(org.eclipse.dirigible.sdk.db.RecordRefusals.alreadyGenerated(
+            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(409, org.eclipse.dirigible.sdk.db.RecordRefusals.alreadyGenerated(
                     REFUSAL_CATALOG, ${actionLabelJava}, ${fromEntityLabelJava})));
 #elseif($sourceStatusLabels)
-            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(org.eclipse.dirigible.sdk.db.RecordRefusals.statusNotAllowed(
+            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(409, org.eclipse.dirigible.sdk.db.RecordRefusals.statusNotAllowed(
                     REFUSAL_CATALOG, ${actionLabelJava}, ${fromEntityLabelJava},
                     gen.${fromGenFolder}.data.${fromJavaPerspective}.${fromEntity}Repository.statusLabels(${guardStatuses}),
                     gen.${fromGenFolder}.data.${fromJavaPerspective}.${fromEntity}Repository.statusLabel(refused.currentStatus))));
 #else
-            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(org.eclipse.dirigible.sdk.db.RecordRefusals.statusNotAllowed(
+            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(409, org.eclipse.dirigible.sdk.db.RecordRefusals.statusNotAllowed(
                     REFUSAL_CATALOG, ${actionLabelJava}, ${fromEntityLabelJava}, "${guardStatuses}", String.valueOf(refused.currentStatus))));
 #end
 #end
@@ -358,7 +362,7 @@ public class ${className}Generate {
         } catch (Refused refused) {
             // Thrown inside the unit, so nothing it wrote survives; the message is the authored one.
             Response.setStatus(409);
-            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(refused.refusal()));
+            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(409, refused.refusal()));
 #end
         }
 #else
@@ -400,7 +404,7 @@ public class ${className}Generate {
             reversals = undo(req.id);
         } catch (Refused refused) {
             Response.setStatus(409);
-            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(refused.refusal()));
+            return Json.stringify(org.eclipse.dirigible.sdk.db.RecordRefusals.body(409, refused.refusal()));
         }
         if (reversals == null) {
             return sourceNotFound(req.id);
@@ -635,7 +639,7 @@ public class ${className}Generate {
                             .eq("${backRefProperty}", sourceId))) {
                 if (${liveCondition}) {
                     throw new Refused(org.eclipse.dirigible.sdk.db.GenerateRefusals.alreadyGeneratedDocument(REFUSAL_CATALOG, ${actionLabelJava}, ${toEntityLabelJava},
-                            candidate.${toPk}, ${fromEntityLabelJava}));
+                            #candidateLabel(), ${fromEntityLabelJava}));
                 }
             }
 #reportRows()
@@ -804,7 +808,7 @@ public class ${className}Generate {
                     // leaves the caller nothing to go and fix (#7069). A line colliding with a business key
                     // stays the conflict it is - a 409, as the header's own collision is (#8661).
                     throw org.eclipse.dirigible.sdk.db.GenerateRefusals.fromItem(REFUSAL_CATALOG, ex, ${fromItemEntityLabelJava},
-                            srcItem.${fromItemPk});
+                            #sourceItemLabel());
                 }
     #if($itemBackLink != "")
                 // The source row is spent (intent `items: backLink:` - issue #7956): it names the ${toEntity} it
@@ -932,19 +936,23 @@ public class ${className}Generate {
                     continue;
                 }
                 if (candidate.${undoBackLinkProperty} != null) {
-                    // Reversed already: the reversal retires it once it is posted.
-                    throw new Refused(org.eclipse.dirigible.sdk.db.GenerateRefusals.alreadyReversed(REFUSAL_CATALOG, ${toEntityLabelJava}, candidate.${toPk},
-                            candidate.${undoBackLinkProperty}));
+                    // Reversed already: the reversal retires it once it is posted. Both are named by their
+                    // label - a document's number - where the ${toEntity} has one (#9548).
+#if($toLabelProperty != "")
+                    gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Entity reversal = targetRepository.findById(candidate.${undoBackLinkProperty});
+#end
+                    throw new Refused(org.eclipse.dirigible.sdk.db.GenerateRefusals.alreadyReversed(REFUSAL_CATALOG, ${toEntityLabelJava}, #candidateLabel(),
+                            #if($toLabelProperty != "")reversal != null && reversal.${toLabelProperty} != null ? (Object) reversal.${toLabelProperty} : candidate.${undoBackLinkProperty}#{else}candidate.${undoBackLinkProperty}#end));
                 }
 #if($undoStatusProperty != "")
                 int undoStatus = candidate.${undoStatusProperty} == null ? 0 : candidate.${undoStatusProperty};
                 if (!(${undoStatusExpr})) {
 #if($targetStatusLabels)
-                    throw new Refused(org.eclipse.dirigible.sdk.db.GenerateRefusals.reversalStatus(REFUSAL_CATALOG, ${toEntityLabelJava}, candidate.${toPk},
+                    throw new Refused(org.eclipse.dirigible.sdk.db.GenerateRefusals.reversalStatus(REFUSAL_CATALOG, ${toEntityLabelJava}, #candidateLabel(),
                             gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Repository.statusLabels(${undoStatusIds}),
                             gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Repository.statusLabel(undoStatus)));
 #else
-                    throw new Refused(org.eclipse.dirigible.sdk.db.GenerateRefusals.reversalStatus(REFUSAL_CATALOG, ${toEntityLabelJava}, candidate.${toPk}, "${undoStatusIds}",
+                    throw new Refused(org.eclipse.dirigible.sdk.db.GenerateRefusals.reversalStatus(REFUSAL_CATALOG, ${toEntityLabelJava}, #candidateLabel(), "${undoStatusIds}",
                             String.valueOf(undoStatus)));
 #end
                 }
@@ -968,6 +976,23 @@ public class ${className}Generate {
     }
 #end
 #if($hasReportItems || $hasReportRows)
+
+    /**
+     * What a refused report value names its column by (#9588): the label the report heads the column
+     * with, translated under the report's catalog - not the alias the row is keyed by.
+     */
+    private static final java.util.Map<String, org.eclipse.dirigible.sdk.db.GenerateRefusals.Label> REPORT_COLUMNS =
+            java.util.Map.ofEntries(
+#foreach($c in $reportColumns)
+                    java.util.Map.entry("${c.aliasJavaLiteral}", new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("${c.labelJavaLiteral}", #if($reportCatalogJava != "" && $c.tIdJavaLiteral != "")"${reportCatalogJava}.t.${c.tIdJavaLiteral}"#{else}null#end))#if($foreach.hasNext),#end
+#end
+            );
+
+    /** A report column's label, else its alias. */
+    private static org.eclipse.dirigible.sdk.db.GenerateRefusals.Label reportColumn(String alias) {
+        org.eclipse.dirigible.sdk.db.GenerateRefusals.Label label = REPORT_COLUMNS.get(alias);
+        return label != null ? label : new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label(alias, null);
+    }
 
     /**
      * The closing balance as one exact number (#8329): the closing debit less the closing credit
@@ -1004,7 +1029,7 @@ public class ${className}Generate {
         if (value instanceof Double || value instanceof Float) {
             double reading = ((Number) value).doubleValue();
             if (!(Math.abs(reading) < Math.pow(10, 15 - sourceScale))) {
-                throw org.eclipse.dirigible.sdk.db.GenerateRefusals.reportValueTooLarge(REFUSAL_CATALOG, column, value);
+                throw org.eclipse.dirigible.sdk.db.GenerateRefusals.reportValueTooLarge(REFUSAL_CATALOG, reportColumn(column), value);
             }
             amount = java.math.BigDecimal.valueOf(reading);
         } else {
@@ -1013,7 +1038,7 @@ public class ${className}Generate {
         try {
             return amount.setScale(scale, java.math.RoundingMode.UNNECESSARY);
         } catch (ArithmeticException needsRounding) {
-            throw org.eclipse.dirigible.sdk.db.GenerateRefusals.reportValueRounding(REFUSAL_CATALOG, column, amount.toPlainString(), scale);
+            throw org.eclipse.dirigible.sdk.db.GenerateRefusals.reportValueRounding(REFUSAL_CATALOG, reportColumn(column), amount.toPlainString(), scale);
         }
     }
 
@@ -1021,7 +1046,7 @@ public class ${className}Generate {
     private static Integer integerCell(java.util.Map<String, Object> row, String column, int scale, int sourceScale) {
         Long value = longCell(row, column, scale, sourceScale);
         if (value != null && (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE)) {
-            throw org.eclipse.dirigible.sdk.db.GenerateRefusals.reportValueTooLarge(REFUSAL_CATALOG, column, value);
+            throw org.eclipse.dirigible.sdk.db.GenerateRefusals.reportValueTooLarge(REFUSAL_CATALOG, reportColumn(column), value);
         }
         return value == null ? null : value.intValue();
     }
@@ -1035,7 +1060,7 @@ public class ${className}Generate {
         try {
             return new java.math.BigDecimal(String.valueOf(value)).longValueExact();
         } catch (NumberFormatException | ArithmeticException notWhole) {
-            throw org.eclipse.dirigible.sdk.db.GenerateRefusals.reportValueNotWhole(REFUSAL_CATALOG, column, value);
+            throw org.eclipse.dirigible.sdk.db.GenerateRefusals.reportValueNotWhole(REFUSAL_CATALOG, reportColumn(column), value);
         }
     }
 

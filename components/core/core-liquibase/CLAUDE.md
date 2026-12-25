@@ -1,5 +1,15 @@
 # CLAUDE.md — components/core/core-liquibase
 
+**Contents**
+
+- Why this module exists
+- Architecture
+- ⚠️ Adding a new system artefact / table / column — MANDATORY
+- Portability gotchas (H2 + Postgres + MSSQL)
+- Legacy-deployment path (`LegacyAwareSpringLiquibase`)
+- Regenerating the baseline
+- Wiring summary (where this module touches the rest of the build)
+
 Source of truth for the **SystemDB schema** (the `DIRIGIBLE_*` platform tables JPA-scanned out of `org.eclipse.dirigible.components` + `org.eclipse.dirigible.engine`). Every CREATE TABLE / ALTER TABLE / index / FK that ends up in SystemDB is declared as a Liquibase JSON changeset in `src/main/resources/db/changelog/dirigible-system.json`.
 
 ## Why this module exists

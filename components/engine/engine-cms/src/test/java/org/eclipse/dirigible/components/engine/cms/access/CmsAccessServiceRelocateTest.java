@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 
+import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -87,6 +88,41 @@ class CmsAccessServiceRelocateTest {
                 new CmsAccessGrant("/papers/locked/deep/file.txt", "READ", "auditor")), stored);
         assertFalse(service.isAllowed("/papers/locked/deep/file.txt", "READ", NO_ROLES));
         assertTrue(service.isAllowed("/docs/locked/deep/file.txt", "READ", NO_ROLES));
+    }
+
+    @Test
+    void aMoveOntoItsOwnPathLeavesEveryGrantWhereItIs() throws Exception {
+        AtomicBoolean moved = new AtomicBoolean();
+
+        service.relocate("/docs/locked", "/docs/locked/", "admin", () -> moved.set(true));
+
+        assertTrue(moved.get(), "the store still decides what a rename to the same name does");
+        assertEquals(List.of(LOCKED_READ, LOCKED_WRITE, FILE_READ, SIBLING_READ), stored);
+        assertFalse(service.isAllowed("/docs/locked/deep/file.txt", "READ", NO_ROLES));
+        verify(store, never()).removeAll(anyList());
+    }
+
+    @Test
+    void aTenantWhoseGrantsSomethingElseWroteIsReadAgain() {
+        TenantContext tenantContext = mock(TenantContext.class);
+        Tenant acme = mock(Tenant.class);
+        when(acme.getId()).thenReturn("acme");
+        when(tenantContext.isInitialized()).thenReturn(true);
+        when(tenantContext.getCurrentTenant()).thenReturn(acme);
+        service = new CmsAccessService(store, tenantContext);
+        assertFalse(service.isAllowed("/docs/locked", "READ", NO_ROLES));
+        // the table is replaced past the service, as a tenant's import does
+        stored.clear();
+        stored.add(new CmsAccessGrant("/imported", "READ", "auditor"));
+        assertFalse(service.isAllowed("/docs/locked", "READ", NO_ROLES), "the service answers from what it read");
+
+        service.tenantDataReplaced("another-tenant");
+        assertFalse(service.isAllowed("/docs/locked", "READ", NO_ROLES), "another tenant's import is not this tenant's");
+
+        service.tenantDataReplaced("acme");
+
+        assertTrue(service.isAllowed("/docs/locked", "READ", NO_ROLES));
+        assertFalse(service.isAllowed("/imported", "READ", NO_ROLES));
     }
 
     @Test

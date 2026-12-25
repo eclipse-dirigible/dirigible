@@ -379,7 +379,6 @@
         <div x-h-dialog-header>
           <h2 x-h-dialog-title x-text="($store.customActions.confirmAction && $store.customActions.confirmAction.label) || T('application-core:shell.customActions.confirmTitle', 'Run action')"></h2>
           <p x-h-dialog-description x-show="$store.customActions.dialogDescription" x-text="$store.customActions.dialogDescription"></p>
-          <button x-h-dialog-close @click="$store.customActions.cancelConfirm()" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
         </div>
         <div x-h-dialog-content>
           <p x-h-text.muted x-text="($store.customActions.confirmAction && $store.customActions.confirmAction.confirm) ? $store.customActions.confirmText : $store.customActions.confirmBody"></p>
@@ -405,7 +404,6 @@
           <div x-h-dialog-header>
             <h2 x-h-dialog-title x-text="(s.promptAction && s.promptAction.label) || T('application-core:shell.customActions.promptTitle', 'Run action')"></h2>
             <p x-h-dialog-description x-show="s.dialogDescription" x-text="s.dialogDescription"></p>
-            <button x-h-dialog-close @click="s.cancelPrompt()" :aria-label="T('$projectName:${tprefix}.defaults.close', 'Close')"><svg role="presentation" x-h-lucide data-lucide="x"></svg></button>
           </div>
           <div x-h-dialog-content>
             <div x-show="s.promptRefusal" x-h-alert data-variant="negative" role="alert" data-prompt-refusal>
@@ -460,7 +458,7 @@
                     </fieldset>
                   </template>
                   <template x-if="col.widget === 'DATE'">
-                    <div x-h-date-picker.table>
+                    <div x-h-date-picker.table :data-picker="'prompt.' + col.name" :data-picker-label="col.tkey ? T(col.tkey, col.label) : col.label">
                       <input autocomplete="off" type="text" :placeholder="HarmoniaFormat.dateHint()" />
                       <button x-h-date-picker-trigger :aria-label="T('$projectName:${tprefix}.defaults.chooseDate', 'Choose date')"></button>
                       <div x-h-date-picker-popup="HarmoniaFormat.pickerConfig()" x-model="s.promptValues[col.name]" :data-invalid-label="T('application-core:shell.format.dateHint', 'Enter the date as {{pattern}}.', { pattern: HarmoniaFormat.dateHint() })"
@@ -473,14 +471,14 @@
                     </div>
                   </template>
                   <template x-if="col.widget === 'EMAIL'">
-                    <input x-h-input type="email" autocomplete="off" x-model="s.promptValues[col.name]" :data-prompt-field="col.name"
+                    <input x-h-input type="email" autocomplete="off" role="presentation" x-model="s.promptValues[col.name]" :data-prompt-field="col.name"
                            :aria-invalid="s.promptShowsInvalid(col) ? 'true' : null" @blur="s.promptBlur(col)" />
                   </template>
                   <template x-if="col.widget === 'EMAIL'">
                     <p x-h-field-error x-show="s.promptShowsInvalid(col)" x-text="T('application-core:shell.apiErrors.field.Email', 'Enter a valid email address.')"></p>
                   </template>
                   <template x-if="!['DROPDOWN','NUMBER','CHECKBOX','DATE','MULTISELECT','EMAIL'].includes(col.widget)">
-                    <input autocomplete="off" x-h-input type="text" x-model="s.promptValues[col.name]" :pattern="col.pattern" :title="col.patternTkey ? T(col.patternTkey, col.patternMessage) : null" :data-prompt-field="col.name" />
+                    <input autocomplete="off" role="presentation" x-h-input type="text" x-model="s.promptValues[col.name]" :pattern="col.pattern" :title="col.patternTkey ? T(col.patternTkey, col.patternMessage) : null" :data-prompt-field="col.name" />
                   </template>
                   <p x-h-field-description x-show="col.help" x-text="col.help"></p>
                 </div>

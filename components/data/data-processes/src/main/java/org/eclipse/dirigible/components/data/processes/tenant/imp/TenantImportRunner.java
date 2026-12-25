@@ -29,6 +29,7 @@ import java.util.TreeSet;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
+import org.eclipse.dirigible.components.base.tenant.TenantDataReplacedListener;
 import org.eclipse.dirigible.components.data.processes.tenant.export.TenantExportArchives;
 import org.eclipse.dirigible.components.data.processes.tenant.export.TenantExportEnabledCondition;
 import org.eclipse.dirigible.components.data.processes.tenant.export.TenantExportProfile;
@@ -50,6 +51,11 @@ import org.springframework.stereotype.Component;
  * order of their dependencies, the counters are set, and every table is written again and compared
  * with the archive before this tenant's id is put where the copy names its tenant.
  * <p>
+ * The import writes the tenant's tables itself, past the components that own some of them and keep
+ * in memory what they read - the access grants of its documents, its settings. Every step that
+ * writes a table therefore tells the {@link TenantDataReplacedListener}s when it ends, completed or
+ * not, so nothing read before or during the import outlives it.
+ * <p>
  * A failure names its step, its table and, at most, a column - never a value: an archive is a
  * customer's data, and an import's error is read by the system that provisions the tenant.
  */
@@ -67,12 +73,15 @@ class TenantImportRunner {
     private final TenantImportFiles files;
     private final TenantImportDatabase database;
     private final DocumentZipService documents;
+    private final List<TenantDataReplacedListener> replacedListeners;
 
-    TenantImportRunner(TenantImportService service, TenantImportFiles files, TenantImportDatabase database, DocumentZipService documents) {
+    TenantImportRunner(TenantImportService service, TenantImportFiles files, TenantImportDatabase database, DocumentZipService documents,
+            List<TenantDataReplacedListener> replacedListeners) {
         this.service = service;
         this.files = files;
         this.database = database;
         this.documents = documents;
+        this.replacedListeners = List.copyOf(replacedListeners);
     }
 
     /** An archive that is not imported, said in a sentence for the import's error. */
@@ -224,6 +233,10 @@ class TenantImportRunner {
         if (!database.hasCounters(target)) {
             throw new Refused("The counters of this tenant's database system cannot be set, so its data cannot be replaced by a copy");
         }
+        database.ensurePlatformTables(target, manifest.tables()
+                                                      .stream()
+                                                      .map(TenantImportManifest.Table::name)
+                                                      .toList());
         Set<String> tenantTables = database.tables(target);
         Set<String> unpacked = Set.copyOf(files.tables(importId));
         for (TenantImportManifest.Table table : manifest.tables()) {
@@ -278,6 +291,8 @@ class TenantImportRunner {
             database.empty(database.target(), tables.reversed());
         } catch (IOException | SQLException ex) {
             throw failed(tenantImport, TenantImportStep.EMPTY, null, ex);
+        } finally {
+            tablesWritten(tenantImport);
         }
     }
 
@@ -297,6 +312,8 @@ class TenantImportRunner {
             throw new IllegalStateException("Loading table [" + table + "] failed: " + ex.getMessage());
         } catch (IOException | SQLException ex) {
             throw failed(tenantImport, TenantImportStep.LOAD, table, ex);
+        } finally {
+            tablesWritten(tenantImport);
         }
     }
 
@@ -374,8 +391,28 @@ class TenantImportRunner {
             files.deleteWork(importId);
         } catch (IOException | SQLException ex) {
             throw failed(tenantImport, TenantImportStep.COMPLETE, null, ex);
+        } finally {
+            tablesWritten(tenantImport);
         }
         service.complete(importId);
+    }
+
+    /**
+     * Tells every component that keeps a tenant's rows in memory that the tenant's tables were written
+     * - also by a step that failed, which may have written a part. One that fails to hear it is logged
+     * and does not keep the others from hearing it, nor does it replace the step's own outcome.
+     */
+    private void tablesWritten(TenantImport tenantImport) {
+        for (TenantDataReplacedListener listener : replacedListeners) {
+            try {
+                listener.tenantDataReplaced(tenantImport.getTenantId());
+            } catch (RuntimeException ex) {
+                LOGGER.error("Import [{}] of tenant [{}] replaced the tenant's tables, and [{}] may still answer from what it read before",
+                        tenantImport.getId(), LogSanitizer.sanitize(tenantImport.getTenantId()), listener.getClass()
+                                                                                                         .getName(),
+                        ex);
+            }
+        }
     }
 
     private TenantImportManifest manifest(long importId) throws IOException {

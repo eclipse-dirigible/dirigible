@@ -45,7 +45,7 @@ class QuartzConfig {
     Scheduler scheduler(SchedulerFactoryBean factory, @Qualifier("SystemDB") DataSource systemDataSource,
             @SystemDataSourceName String systemDataSourceName, JobExecutionsCountListener jobExecutionsCountListener,
             JobExecutionsDurationListener jobExecutionsDurationListener, JobFailuresCountListener jobFailuresCountListener,
-            SchedulerActivity schedulerActivity) throws SchedulerException {
+            SchedulerActivity schedulerActivity, ThreadLanguageJobListener threadLanguageJobListener) throws SchedulerException {
         factory.setDataSource(systemDataSource);
         DBConnectionManager.getInstance()
                            .addConnectionProvider(systemDataSourceName, new CustomConnectionProvider(systemDataSource));
@@ -59,6 +59,8 @@ class QuartzConfig {
                  .addJobListener(jobExecutionsDurationListener);
         scheduler.getListenerManager()
                  .addJobListener(jobFailuresCountListener);
+        scheduler.getListenerManager()
+                 .addJobListener(threadLanguageJobListener);
         scheduler.getListenerManager()
                  .addTriggerListener(schedulerActivity.triggerListener());
         scheduler.getListenerManager()

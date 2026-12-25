@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -90,6 +91,14 @@ class PrintImageResolverTest {
     @Test
     void anUnreadableStoreResolvesToNothing() throws IOException {
         when(cmsStore.readDocument(anyString(), anyLong())).thenThrow(new IOException("store down"));
+
+        assertNull(resolver.resolve("/Templates/Print/logo.png"));
+    }
+
+    /** A path the store itself refuses costs the print its image, not the print. */
+    @Test
+    void aPathTheStoreRefusesResolvesToNothing() throws IOException {
+        when(cmsStore.readDocument(anyString(), anyLong())).thenThrow(Refusal.badRequest("key", "The path is not valid."));
 
         assertNull(resolver.resolve("/Templates/Print/logo.png"));
     }

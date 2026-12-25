@@ -25,6 +25,7 @@ import org.eclipse.dirigible.components.intent.LoggedValue;
 import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.IntentTargetGenerator;
+import org.eclipse.dirigible.components.intent.generator.SeedDates;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
@@ -79,6 +80,13 @@ public class CsvimIntentGenerator implements IntentTargetGenerator {
     private static final String DEFAULT_SCHEMA = "PUBLIC";
     private static final String FIELD_DELIM = ",";
     private static final String QUOTE_DELIM = "\"";
+
+    /**
+     * What identifies a row of a generated translation seed: the translated record and the language
+     * (#9595). An authored {@code file:} translation seed carries its own {@code GUID} and keeps being
+     * matched by it.
+     */
+    private static final List<String> KEY_COLUMNS = List.of("Id", "Language");
 
     @Override
     public String name() {
@@ -196,9 +204,12 @@ public class CsvimIntentGenerator implements IntentTargetGenerator {
                 if (i > 0) {
                     sb.append(FIELD_DELIM);
                 }
-                Object value = row.get(fields.get(i)
-                                             .getName());
-                sb.append(formatCell(value));
+                FieldIntent field = fields.get(i);
+                Object value = row.get(field.getName());
+                // the parser refused a value that is no date
+                sb.append(formatCell(value != null && SeedDates.isDated(field) ? SeedDates.csvText(field, value)
+                                                                                          .orElseThrow()
+                        : value));
             }
             for (String relation : relationColumns) {
                 Object value = row.get(relation);
@@ -306,13 +317,12 @@ public class CsvimIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
-     * CSV body of a translation seed: {@code GUID,Id,<referenced translatable PascalCase columns>,
-     * Language} - the shape of the schema-generated {@code
-     *
-    <TABLE>
-     * _LANG} table. {@code GUID} is auto-numbered by row order, {@code Id} references the translated
-     * base row, {@code Language} is the seed's constant code. Only translatable (string-typed, non-PK)
-     * fields referenced by at least one row become columns.
+     * CSV body of a translation seed: {@code Id,<referenced translatable PascalCase columns>,Language}
+     * - the columns of the entity's schema-generated language table but its {@code GUID}, which the
+     * database assigns (#9595). {@code Id} references the translated base row, {@code Language} is the
+     * seed's constant code, and the pair is what the .csvim matches a row by ({@link #KEY_COLUMNS}): a
+     * {@code GUID} numbered from 1 in every seed made the seeds of two languages overwrite each other.
+     * Only translatable (string-typed, non-PK) fields referenced by at least one row become columns.
      */
     private static String renderLanguageCsv(EntityIntent entity, SeedIntent seed) {
         List<FieldIntent> translatable = new ArrayList<>();
@@ -329,9 +339,7 @@ public class CsvimIntentGenerator implements IntentTargetGenerator {
         }
         String idField = primaryKeyName(entity);
         StringBuilder sb = new StringBuilder(256);
-        sb.append("GUID")
-          .append(FIELD_DELIM)
-          .append("Id");
+        sb.append("Id");
         for (FieldIntent field : translatable) {
             sb.append(FIELD_DELIM)
               .append(IntentNaming.pascalCase(field.getName()));
@@ -339,11 +347,8 @@ public class CsvimIntentGenerator implements IntentTargetGenerator {
         sb.append(FIELD_DELIM)
           .append("Language")
           .append('\n');
-        int guid = 1;
         for (Map<String, Object> row : seed.getRows()) {
-            sb.append(guid++)
-              .append(FIELD_DELIM)
-              .append(formatCell(row.get(idField)));
+            sb.append(formatCell(row.get(idField)));
             for (FieldIntent field : translatable) {
                 sb.append(FIELD_DELIM)
                   .append(formatCell(row.get(field.getName())));
@@ -380,6 +385,9 @@ public class CsvimIntentGenerator implements IntentTargetGenerator {
         entry.put("delimEnclosing", QUOTE_DELIM);
         entry.put("distinguishEmptyFromNull", true);
         entry.put("upsert", seed.resolvedUpsert());
+        if (seed.isLanguageSeed() && !seed.isFileSeed()) {
+            entry.put("keyColumns", KEY_COLUMNS);
+        }
         entry.put("version", "1.0");
         Map<String, Object> document = new LinkedHashMap<>();
         document.put("files", List.of(entry));

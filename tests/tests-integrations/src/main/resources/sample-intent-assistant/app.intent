@@ -57,6 +57,7 @@ tools:
   - name: oldest_open_tickets
     description: The tickets that are still open, the longest waiting first.
     endpoint: custom.helpdesk.OldestOpenTickets
+    roles: [SupportAgent]
 
 seeds:
   - name: ticket-statuses

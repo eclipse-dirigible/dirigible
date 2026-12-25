@@ -21,6 +21,7 @@ import org.eclipse.dirigible.components.git.domain.IGitConnector;
 import org.eclipse.dirigible.components.ide.git.model.GitPullModel;
 import org.eclipse.dirigible.components.ide.git.project.ProjectPropertiesVerifier;
 import org.eclipse.dirigible.components.git.utils.GitFileUtils;
+import org.eclipse.dirigible.components.ide.git.remote.RemoteRepositoryRule;
 import org.eclipse.dirigible.components.workspace.domain.Project;
 import org.eclipse.dirigible.components.workspace.domain.Workspace;
 import org.eclipse.dirigible.components.workspace.project.ProjectMetadataManager;
@@ -110,6 +111,7 @@ public class PullCommand {
 
         List<String> pulledProjects = new ArrayList<String>();
         boolean atLeastOne = false;
+        GitFileUtils.checkRepositoryNames(model.getProjects());
         for (String repositoryName : model.getProjects()) {
             if (projectPropertiesVerifier.verify(workspace.getName(), repositoryName)) {
                 if (logger.isDebugEnabled()) {
@@ -157,7 +159,8 @@ public class PullCommand {
         try {
 
             File gitDirectory = GitFileUtils.getGitDirectoryByRepositoryName(workspace.getName(), repositoryName);
-            IGitConnector gitConnector = GitConnectorFactory.getConnector(gitDirectory.getCanonicalPath());
+            IGitConnector gitConnector =
+                    GitConnectorFactory.getConnector(gitDirectory.getCanonicalPath(), RemoteRepositoryRule.ON_TRANSPORT);
 
             String gitRepositoryBranch = gitConnector.getBranch();
             if (logger.isDebugEnabled()) {

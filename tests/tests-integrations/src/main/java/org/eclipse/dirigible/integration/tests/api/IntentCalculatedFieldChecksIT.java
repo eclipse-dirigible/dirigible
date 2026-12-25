@@ -55,7 +55,7 @@ class IntentCalculatedFieldChecksIT extends IntegrationTest {
     private static final String PROJECT_PATH = IRepositoryStructure.PATH_USERS + "/admin/" + WORKSPACE + "/" + PROJECT;
     private static final String INVOICES = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api/invoice/InvoiceController";
     private static final String CONFIRM = "X-Confirm-Warnings";
-    private static final String LATE_ISSUE = "Invoice.compare.1";
+    private static final String LATE_ISSUE = "Invoice_compare_issueDelayDays_le";
     private static final long TIMEOUT_SECONDS = 90;
 
     private static final String INTENT_YAML = """

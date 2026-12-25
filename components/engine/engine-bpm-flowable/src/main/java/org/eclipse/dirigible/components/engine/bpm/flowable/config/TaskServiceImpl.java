@@ -18,6 +18,7 @@ import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.engine.bpm.flowable.TaskService;
 import org.eclipse.dirigible.components.engine.bpm.flowable.dto.TaskData;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.PrincipalType;
+import org.flowable.engine.RuntimeService;
 import org.flowable.engine.runtime.DataObject;
 import org.flowable.engine.task.Attachment;
 import org.flowable.engine.task.Comment;
@@ -28,7 +29,9 @@ import org.flowable.task.api.Task;
 import org.flowable.task.api.TaskBuilder;
 import org.flowable.task.api.TaskInfoQuery;
 import org.flowable.task.api.TaskQuery;
+import org.flowable.task.service.impl.persistence.entity.TaskEntityImpl;
 import org.flowable.variable.api.persistence.entity.VariableInstance;
+import org.flowable.variable.service.impl.persistence.entity.VariableInstanceEntity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeanUtils;
@@ -44,12 +47,14 @@ class TaskServiceImpl implements TaskService {
     private static final Logger LOGGER = LoggerFactory.getLogger(TaskServiceImpl.class);
 
     private final org.flowable.engine.TaskService flowableTaskService;
+    private final RuntimeService runtimeService;
     private final TenantContext tenantContext;
     private final FlowableArtefactsValidator flowableArtefactsValidator;
 
-    TaskServiceImpl(org.flowable.engine.TaskService flowableTaskService, TenantContext tenantContext,
+    TaskServiceImpl(org.flowable.engine.TaskService flowableTaskService, RuntimeService runtimeService, TenantContext tenantContext,
             FlowableArtefactsValidator flowableArtefactsValidator) {
         this.flowableTaskService = flowableTaskService;
+        this.runtimeService = runtimeService;
         this.tenantContext = tenantContext;
         this.flowableArtefactsValidator = flowableArtefactsValidator;
     }
@@ -300,15 +305,55 @@ class TaskServiceImpl implements TaskService {
             return Collections.emptyList();
         }
         TaskInfoQuery<TaskQuery, Task> taskQuery = prepareQuery(type);
-        includeListingData(taskQuery);
+        // the identity links ride the page query; the process variables are read for the page apart
+        // (issue #9346) - see attachProcessVariables
+        taskQuery.includeIdentityLinks();
         // newest first: a page of an inbox is the work that just arrived, and a stable order is what
         // makes offset paging mean anything (the id breaks ties between tasks created in one instant)
         taskQuery.orderByTaskCreateTime()
                  .desc()
                  .orderByTaskId()
                  .desc();
-        return taskQuery.listPage(Math.max(0, offset), Math.max(1, limit));
+        List<Task> page = taskQuery.listPage(Math.max(0, offset), Math.max(1, limit));
+        attachProcessVariables(page);
+        return page;
     }
+
+    /**
+     * Loads the process variables of a page's tasks in one read by process instance and hands each task
+     * its own, so {@link Task#getProcessVariables()} answers as with {@code includeProcessVariables}
+     * (issue #9346). Joined into the page query, the variables multiplied with the identity links: a
+     * task came back once per variable TIMES once per link, ~62 000 rows for a page of 1 000 tasks with
+     * 31 variables and two candidate groups, and that product - not the number of open tasks - was what
+     * the page cost. Read apart, it is a row per link plus a row per variable.
+     *
+     * @param page the tasks of the page
+     */
+    private void attachProcessVariables(List<Task> page) {
+        List<String> instanceIds = page.stream()
+                                       .map(Task::getProcessInstanceId)
+                                       .filter(Objects::nonNull)
+                                       .distinct()
+                                       .toList();
+        Map<String, List<VariableInstanceEntity>> variables = new HashMap<>();
+        for (int from = 0; from < instanceIds.size(); from += PROCESS_INSTANCE_ID_CHUNK) {
+            runtimeService.createVariableInstanceQuery()
+                          .executionIds(
+                                  new HashSet<>(instanceIds.subList(from, Math.min(instanceIds.size(), from + PROCESS_INSTANCE_ID_CHUNK))))
+                          .excludeTaskVariables()
+                          .list()
+                          .forEach(variable -> variables.computeIfAbsent(variable.getExecutionId(), id -> new ArrayList<>())
+                                                        .add((VariableInstanceEntity) variable));
+        }
+        for (Task task : page) {
+            if (task instanceof TaskEntityImpl entity) {
+                entity.setQueryVariables(variables.getOrDefault(task.getProcessInstanceId(), new ArrayList<>()));
+            }
+        }
+    }
+
+    /** The most ids one variable read puts into its IN list - below every supported database's cap. */
+    private static final int PROCESS_INSTANCE_ID_CHUNK = 500;
 
     @Override
     public long countTasks(PrincipalType type) {

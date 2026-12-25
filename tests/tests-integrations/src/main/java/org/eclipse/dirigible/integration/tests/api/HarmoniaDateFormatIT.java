@@ -11,6 +11,7 @@ package org.eclipse.dirigible.integration.tests.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.InputStream;
@@ -33,7 +34,10 @@ import org.junit.jupiter.api.Test;
  * {@code HarmoniaFormat.pickerConfig()} - the instance pattern translated into the
  * order/delimiter/width triple the widget takes - everywhere a date is entered. Harmonia refuses a
  * typed date in any other shape itself; the picker is handed the sentence to refuse it with in the
- * user's language. A time picker takes its clock from the Timestamp pattern the same way, through
+ * user's language. A dotted date and a year-first one name their own order, so
+ * {@code HarmoniaFormat.readTypedDate} respells them for the picker first (#9565); that every
+ * picker of a page is reached is {@code TypedDateHarmoniaIT}'s to prove, in a browser. A time
+ * picker takes its clock from the Timestamp pattern the same way, through
  * {@code HarmoniaFormat.timePickerConfig()}, and a date-time picker through
  * {@code HarmoniaFormat.pickerConfig('dateTime')}.
  *
@@ -133,6 +137,74 @@ class HarmoniaDateFormatIT {
             try (Context context = load(pattern)) {
                 assertEquals(0, eval(context, "Object.keys(HarmoniaFormat.pickerConfig()).length").asInt(),
                         "expected no picker configuration from [" + pattern + "]");
+            }
+        }
+    }
+
+    /**
+     * The picker refuses a typed date in neither the instance pattern nor ISO, so one that names its
+     * own order - dotted, day first (#7591), or opening with the year - is respelled for it (#9565).
+     */
+    @Test
+    void aDottedDateIsReadDayFirstWhateverThePattern() {
+        try (Context context = load(null)) {
+            assertEquals("2026-09-06", typed(context, "06.09.2026"));
+            assertEquals("2026-09-06", typed(context, "6.9.2026"));
+            assertEquals("2026-09-06", typed(context, " 06. 09. 26 "));
+            assertEquals("2026-09-06", typed(context, "2026.09.06."));
+            assertEquals("2026-09-06", typed(context, "2026/9/6"));
+        }
+        try (Context context = load("MM/dd/yyyy")) {
+            assertEquals("09/06/2026", typed(context, "06.09.2026"));
+        }
+        // No picker configuration: the picker keeps its locale default, and ISO is what it always reads.
+        try (Context context = load("MMMM d, yyyy")) {
+            assertEquals("2026-09-06", typed(context, "06.09.2026"));
+        }
+    }
+
+    /**
+     * A page generated before the pickers took a configuration has them read the page language's order,
+     * where the instance pattern's spelling could name another day, so it gets ISO.
+     */
+    @Test
+    void aPickerNotConfiguredFromThePatternIsHandedIso() {
+        for (String pattern : List.of("yyyy-MM-dd", "dd.MM.yyyy", "dd/MM/yyyy")) {
+            try (Context context = load(pattern)) {
+                assertEquals("2026-09-06", eval(context, "HarmoniaFormat.readTypedDate('06.09.2026', false)").asString(), pattern);
+            }
+        }
+    }
+
+    /**
+     * A value in the configured shape is the picker's to read, a dotted pattern of another order
+     * included.
+     */
+    @Test
+    void aValueInTheConfiguredShapeIsLeftToThePicker() {
+        try (Context context = load(null)) {
+            assertLeftToThePicker(context, "2026-09-06", "Sep 6, 2026", "");
+        }
+        try (Context context = load("dd.MM.yyyy")) {
+            assertLeftToThePicker(context, "06.09.2026", "6.9.26");
+        }
+        try (Context context = load("MM.dd.yyyy")) {
+            assertLeftToThePicker(context, "09.06.2026");
+        }
+        try (Context context = load("MM/dd/yyyy")) {
+            assertLeftToThePicker(context, "09/06/2026");
+        }
+    }
+
+    /**
+     * A numeric date whose separator implies no order is not guessed at, and a day that does not exist
+     * is not rolled over into the next month: both reach the picker as typed, which refuses them.
+     */
+    @Test
+    void anAmbiguousOrImpossibleDateIsLeftForThePickerToRefuse() {
+        for (String pattern : List.of("yyyy-MM-dd", "dd.MM.yyyy", "MM/dd/yyyy", "MMMM d, yyyy")) {
+            try (Context context = load(pattern)) {
+                assertLeftToThePicker(context, "31.02.2026", "2026.02.31", "06-09-2026", "6/9/2026");
             }
         }
     }
@@ -307,6 +379,18 @@ class HarmoniaDateFormatIT {
 
     private static Value eval(Context context, String expression) {
         return context.eval("js", expression);
+    }
+
+    /** What readTypedDate respells a typed value to, null when it leaves the value as typed. */
+    private static String typed(Context context, String text) {
+        Value respelled = eval(context, "HarmoniaFormat.readTypedDate(" + jsString(text) + ")");
+        return respelled.isNull() ? null : respelled.asString();
+    }
+
+    private static void assertLeftToThePicker(Context context, String... texts) {
+        for (String text : texts) {
+            assertNull(typed(context, text), "[" + text + "] must reach the picker as typed");
+        }
     }
 
     private static int occurrences(String content, String token) {

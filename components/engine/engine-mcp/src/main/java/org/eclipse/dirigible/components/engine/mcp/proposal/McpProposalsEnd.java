@@ -21,8 +21,8 @@ import org.springframework.stereotype.Component;
 /**
  * Removes the proposals that lost what they depended on: the connection of the assistant they came
  * through has ended, assistant access of their tenant was turned off, their tenant is
- * deprovisioned, or their person is forgotten. A proposal removed here was never confirmed, so
- * nothing was changed.
+ * deprovisioned, or their person is forgotten. A confirmation that runs at that moment goes on, and
+ * is recorded as it ends.
  */
 @Component
 class McpProposalsEnd

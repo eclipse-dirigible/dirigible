@@ -51,6 +51,14 @@ import org.flowable.task.service.delegate.DelegateTask;
  * {@code ${JavaTask}} does. Synchronously the thread usually carries the request's tenant already;
  * a step on the async executor carries none, and without the scope its repositories resolved to the
  * default tenant's schema.
+ *
+ * <p>
+ * Each of them also acts for the process's user, in their language ({@link ProcessActingUser},
+ * #9694): a listener or a triggered step on the async executor - after an asynchronous step, a
+ * timer, a retry - wrote as nobody and read in the default language. Inside a request the thread's
+ * user is taken first, so nothing changes there; and the binding restores the thread when it
+ * closes, so a language the class leaves behind does not reach the next unit of work on the
+ * executor (#9693).
  */
 class ResilientClassDelegate extends ClassDelegate {
 
@@ -101,18 +109,24 @@ class ResilientClassDelegate extends ClassDelegate {
 
     @Override
     public void trigger(DelegateExecution execution, String signalName, Object signalData) {
-        inTenantScope(execution.getTenantId(), describe(execution), () -> super.trigger(execution, signalName, signalData));
+        try (OriginatingUser.Binding actingUser = ProcessActingUser.bind(execution)) {
+            inTenantScope(execution.getTenantId(), describe(execution), () -> super.trigger(execution, signalName, signalData));
+        }
     }
 
     @Override
     public void notify(DelegateExecution execution) {
-        inTenantScope(execution.getTenantId(), describe(execution), () -> super.notify(execution));
+        try (OriginatingUser.Binding actingUser = ProcessActingUser.bind(execution)) {
+            inTenantScope(execution.getTenantId(), describe(execution), () -> super.notify(execution));
+        }
     }
 
     @Override
     public void notify(DelegateTask task) {
-        inTenantScope(task.getTenantId(), "task [" + task.getId() + "] in process instance [" + task.getProcessInstanceId() + "]",
-                () -> super.notify(task));
+        try (OriginatingUser.Binding actingUser = ProcessActingUser.bind(task)) {
+            inTenantScope(task.getTenantId(), "task [" + task.getId() + "] in process instance [" + task.getProcessInstanceId() + "]",
+                    () -> super.notify(task));
+        }
     }
 
     /**

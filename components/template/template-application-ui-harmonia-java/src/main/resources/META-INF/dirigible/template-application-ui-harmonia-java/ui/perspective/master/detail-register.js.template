@@ -15,8 +15,9 @@
 ## Depends-On metadata: the item dialog watches the trigger column (`property`), loads its selected
 ## record from `url`, reads `valueFrom` - or, for a conditional source (valueBy), the property the
 ## classifier picks from `cases` - and either re-filters this dropdown's options by `filterBy`
-## or copies the value into this column. Emits nothing for an independent column.
-#macro(dependsOnMeta $property)#if($property.widgetDependsOnProperty && $property.widgetDependsOnControllerUrl), dependsOn: { property: '${property.widgetDependsOnProperty}', #if($property.widgetDependsOnHeader)header: true, #{end}#if($property.widgetDependsOnValueFrom)valueFrom: '${property.widgetDependsOnValueFrom}', #{end}#if($property.widgetDependsOnValueBy)valueBy: { path: '${property.widgetDependsOnValueBy}', header: #if($property.widgetDependsOnValueByHeader)true#{else}false#end, #if($property.widgetDependsOnValueByUrl)url: '${property.widgetDependsOnValueByUrl}', #{end}cases: ${property.widgetDependsOnValueCases}#if($property.widgetDependsOnValueDefault), deflt: '${property.widgetDependsOnValueDefault}'#end }, #end#if($property.widgetDependsOnFilterBy)filterBy: '${property.widgetDependsOnFilterBy}', #{end}url: '${property.widgetDependsOnControllerUrl}' }#end#end
+## or copies the value into this column. Emits nothing for an independent column. A column narrowed by
+## several triggers (#9619) lists them all in `triggers`, the first one too.
+#macro(dependsOnMeta $property)#if($property.widgetDependsOnProperty && $property.widgetDependsOnControllerUrl), dependsOn: { property: '${property.widgetDependsOnProperty}', #if($property.widgetDependsOnHeader)header: true, #{end}#if($property.widgetDependsOnValueFrom)valueFrom: '${property.widgetDependsOnValueFrom}', #{end}#if($property.widgetDependsOnValueBy)valueBy: { path: '${property.widgetDependsOnValueBy}', header: #if($property.widgetDependsOnValueByHeader)true#{else}false#end, #if($property.widgetDependsOnValueByUrl)url: '${property.widgetDependsOnValueByUrl}', #{end}cases: ${property.widgetDependsOnValueCases}#if($property.widgetDependsOnValueDefault), deflt: '${property.widgetDependsOnValueDefault}'#end }, #end#if($property.widgetDependsOnFilterBy)filterBy: '${property.widgetDependsOnFilterBy}', #{end}#if($property.widgetDependsOnTriggers)triggers: ${property.widgetDependsOnTriggers}, #{end}url: '${property.widgetDependsOnControllerUrl}' }#end#end
 ## Input-format regex (intent field `pattern:`): the item dialog binds it as the input's HTML pattern.
 ## Pre-rendered as a JS literal by ModelParameterProcessor (a regex's backslashes must survive it).
 ## The author's message for a value off it (`patternMessage:`, #7749) rides as patternTkey / patternMessage,
@@ -52,6 +53,10 @@
 #macro(boolMeta $property)#if($property.booleanTrueKey), bool: ['$projectName:${tprefix}.${property.booleanTrueKey}', '${property.booleanTrueTextJs}', '$projectName:${tprefix}.${property.booleanFalseKey}', '${property.booleanFalseTextJs}']#end#end
 ## intent `emptyText:` (#8605): the text an empty cell reads as, translated through t.<DATA_NAME>_empty.
 #macro(emptyMeta $p)#if($p.widgetEmptyText), emptyText: '${p.widgetEmptyTextJs}', emptyTkey: '$projectName:${tprefix}.t.${p.dataName}_empty'#end#end
+## The checks that require the column (#9626): the line dialog marks it while one's condition holds.
+#macro(requiredByMeta $property)#if($property.requiredByChecksJs), requiredBy: ${property.requiredByChecksJs}#end#end
+## The field's help line (intent `description:`), under the line dialog's input (#9627).
+#macro(descriptionMeta $property)#if($property.descriptionJs), description: '${property.descriptionJs}', descriptionTkey: '$projectName:${tprefix}.t.${property.dataName}_description'#end#end
 ## The authored field default (intent `defaultValue:`) as the seed for a NEW line in the item dialog.
 ## The column already carries this value as a DB DEFAULT and as the reason its required-check is
 ## skipped; seeding the dialog is what makes it VISIBLE and editable before the row is posted, so a
@@ -73,6 +78,11 @@ App.registerDetail('${masterEntity}', {
   apiPath: '/${javaPerspectiveName}/${name}Controller',
   masterEntityId: '${masterEntityId}',
   primaryKey: '${primaryKeysString}',
+#if($followedPropertiesJs)
+  // The values the server fills from other fields of the row (intent `follows:`): a dialog that edits
+  // a row sends one empty when what it follows changed and the user did not set it (#9708).
+  follows: ${followedPropertiesJs},
+#end
 #if($detailCalendar)
   // Rendered as an embedded x-h-calendar panel on the master page (intent view: calendar on a
   // composition child); the shared detailPanel maps the rows to events by these properties.
@@ -166,14 +176,14 @@ App.registerDetail('${masterEntity}', {
 #if($property.widgetType == "DROPDOWN")
 ## A read-only following relation (#9475) is derived by the server on save: never picked here, and
 ## never asked of the user as a required input.
-    { name: '${property.name}', label: '${elabel}', tkey: '$projectName:${tprefix}.t.${property.dataName}', widget: 'DROPDOWN', required: #if($property.isRequiredProperty == "true" && $property.followsDerived != "true")true#{else}false#end, readonly: #if($ereadonly)true#{else}false#end, lookup: { url: '${property.widgetDropdownControllerUrl}', key: '${property.widgetDropDownKey}', text: '${property.widgetDropDownValue}'#if($property.widgetDropDownDocumentNumber), documentNumber: true#end, entity: '${property.relationshipEntityName}', creatable: #if($property.relationshipEntityName && $property.relationshipEntityPerspectiveName != "Settings" && $property.widgetInlineCreate != "false")true#{else}false#end, appUrl: '${property.widgetDropdownAppUrl}', labelKey: '$!{property.relationshipEntityLabelKeyJs}', label: '$!{property.relationshipEntityLabelJs}' }#dependsOnMeta($property)#optionsFilterMeta($property)#pickableMeta($property)#orderedMeta($property)#hierMeta($property)#sensitiveMeta($property)#defaultMeta($property) },
+    { name: '${property.name}', label: '${elabel}', tkey: '$projectName:${tprefix}.t.${property.dataName}', widget: 'DROPDOWN', required: #if($property.isRequiredProperty == "true" && $property.followsDerived != "true")true#{else}false#end, readonly: #if($ereadonly)true#{else}false#end, lookup: { url: '${property.widgetDropdownControllerUrl}', key: '${property.widgetDropDownKey}', text: '${property.widgetDropDownValue}'#if($property.widgetDropDownDocumentNumber), documentNumber: true#end, entity: '${property.relationshipEntityName}', creatable: #if($property.relationshipEntityName && $property.relationshipEntityPerspectiveName != "Settings" && $property.widgetInlineCreate != "false")true#{else}false#end, appUrl: '${property.widgetDropdownAppUrl}', labelKey: '$!{property.relationshipEntityLabelKeyJs}', label: '$!{property.relationshipEntityLabelJs}' }#dependsOnMeta($property)#optionsFilterMeta($property)#pickableMeta($property)#orderedMeta($property)#hierMeta($property)#sensitiveMeta($property)#defaultMeta($property)#requiredByMeta($property)#descriptionMeta($property) },
 #elseif($property.widgetType == "MULTISELECT")
 ## No `creatable` add-new (the return path writes a single value) and no dependsOn/hier metadata -
 ## a subset relation carries none of those. The static `where:` filter travels so the dialog chooser
 ## can honour it.
-    { name: '${property.name}', label: '${elabel}', tkey: '$projectName:${tprefix}.t.${property.dataName}', widget: 'MULTISELECT', required: #if($property.isRequiredProperty == "true")true#{else}false#end, readonly: #if($ereadonly)true#{else}false#end, multi: true, lookup: { url: '${property.widgetDropdownControllerUrl}', key: '${property.widgetDropDownKey}', text: '${property.widgetDropDownValue}'#if($property.widgetDropDownDocumentNumber), documentNumber: true#end, entity: '${property.widgetOptionsEntityName}', creatable: false }#optionsFilterMeta($property)#sensitiveMeta($property) },
+    { name: '${property.name}', label: '${elabel}', tkey: '$projectName:${tprefix}.t.${property.dataName}', widget: 'MULTISELECT', required: #if($property.isRequiredProperty == "true")true#{else}false#end, readonly: #if($ereadonly)true#{else}false#end, multi: true, lookup: { url: '${property.widgetDropdownControllerUrl}', key: '${property.widgetDropDownKey}', text: '${property.widgetDropDownValue}'#if($property.widgetDropDownDocumentNumber), documentNumber: true#end, entity: '${property.widgetOptionsEntityName}', creatable: false }#optionsFilterMeta($property)#sensitiveMeta($property)#requiredByMeta($property)#descriptionMeta($property) },
 #else
-    { name: '${property.name}', label: '${elabel}', tkey: '$projectName:${tprefix}.t.${property.dataName}', widget: '${property.widgetType}', required: #if($property.isRequiredProperty == "true")true#{else}false#end, readonly: #if($ereadonly)true#{else}false#end, date: #if($property.isDateType)true#{else}false#end#if($property.isNumberType), number: true#end#if($property.isFloatType), float: true, pattern: '${property.formatPattern}'#end#calcMeta($property)#dependsOnMeta($property)#resolvedMeta($property)#patternMeta($property)#maxLengthMeta($property)#normalizeMeta($property)#sensitiveMeta($property)#defaultMeta($property)#boolMeta($property) },
+    { name: '${property.name}', label: '${elabel}', tkey: '$projectName:${tprefix}.t.${property.dataName}', widget: '${property.widgetType}', required: #if($property.isRequiredProperty == "true")true#{else}false#end, readonly: #if($ereadonly)true#{else}false#end, date: #if($property.isDateType)true#{else}false#end#if($property.isNumberType), number: true#end#if($property.isFloatType), float: true, pattern: '${property.formatPattern}'#end#calcMeta($property)#dependsOnMeta($property)#resolvedMeta($property)#patternMeta($property)#maxLengthMeta($property)#normalizeMeta($property)#sensitiveMeta($property)#defaultMeta($property)#boolMeta($property)#requiredByMeta($property)#descriptionMeta($property) },
 #end
 #end
 #end

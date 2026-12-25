@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
 
@@ -144,6 +145,53 @@ class CsvimIdentityRestartIT extends IntegrationTest {
                 assertThat(rs.next()).isTrue();
                 assertThat(rs.getInt(1)).isEqualTo(6);
             }
+        }
+    }
+
+    /**
+     * #9598: a re-import restarts the counter at the larger of {@code MAX(id) + 1} and where the
+     * counter stands. Restarted at {@code MAX(id) + 1} alone, it moved back after the highest row was
+     * deleted, and the next record got the deleted record's id - and with it whatever still named that
+     * id.
+     */
+    @Test
+    void a_reimport_never_hands_out_a_deleted_records_id_again() throws Exception {
+        assumeTrue(testConditionsChecker.isH2OrPostgresDefaultDB(),
+                "Skipping: IDENTITY DDL is disabled on MSSQL, so identity-counter advancement is not applicable.");
+
+        write(TABLE_PATH, TABLE_SOURCE);
+        write(CSV_PATH, CSV_SOURCE);
+        // upserting, so the re-import below shows in the rows
+        write(CSVIM_PATH, CSVIM_SOURCE.replace("\"version\"", "\"upsert\": true, \"version\""));
+        synchronizationProcessor.forceProcessSynchronizers();
+
+        DataSource dataSource = dataSourcesManager.getDefaultDataSource();
+        int deleted;
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            deleted = insert(statement, "Cryptonomicon");
+            assertThat(deleted).isEqualTo(6);
+            statement.execute("DELETE FROM \"" + TABLE_NAME + "\" WHERE \"BOOK_ID\" = " + deleted);
+        }
+
+        // a changed seed is imported again
+        write(CSV_PATH, CSV_SOURCE.replace("5,Snow Crash", "5,Snow Crash (revised)"));
+        synchronizationProcessor.forceProcessSynchronizers();
+
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            try (ResultSet rs = statement.executeQuery("SELECT \"BOOK_TITLE\" FROM \"" + TABLE_NAME + "\" WHERE \"BOOK_ID\" = 5")) {
+                assertThat(rs.next()).isTrue();
+                assertThat(rs.getString(1)).as("the seed was imported again")
+                                           .isEqualTo("Snow Crash (revised)");
+            }
+            assertThat(insert(statement, "Anathem")).isGreaterThan(deleted);
+        }
+    }
+
+    private int insert(Statement statement, String title) throws SQLException {
+        statement.execute("INSERT INTO \"" + TABLE_NAME + "\" (\"BOOK_TITLE\") VALUES ('" + title + "')", Statement.RETURN_GENERATED_KEYS);
+        try (ResultSet keys = statement.getGeneratedKeys()) {
+            assertThat(keys.next()).isTrue();
+            return keys.getInt(1);
         }
     }
 

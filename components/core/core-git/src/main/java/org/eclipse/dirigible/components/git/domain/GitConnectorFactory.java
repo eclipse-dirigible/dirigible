@@ -9,9 +9,11 @@
  */
 package org.eclipse.dirigible.components.git.domain;
 
+import org.eclipse.dirigible.components.git.utils.GitFileUtils;
 import org.eclipse.jgit.api.CloneCommand;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.InitCommand;
+import org.eclipse.jgit.api.TransportConfigCallback;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.api.errors.InvalidRemoteException;
 import org.eclipse.jgit.api.errors.TransportException;
@@ -31,21 +33,42 @@ import static org.eclipse.dirigible.components.git.domain.IGitConnector.*;
 public class GitConnectorFactory {
 
     /**
-     * Gets org.eclipse.jgit.lib.Repository object for existing Git Repository.
+     * Gets org.eclipse.jgit.lib.Repository object for existing Git Repository. A folder inside a
+     * repository names that repository, but the search ends at the git root folder: a repository the
+     * platform itself is installed in is never found.
      *
      * @param repositoryDirectory the path to an existing Git Repository
      * @return a newly created {@link IGitConnector} object
      * @throws GitConnectorException Git Connector Exception
      */
     public static IGitConnector getConnector(String repositoryDirectory) throws GitConnectorException {
+        return getConnector(repositoryDirectory, null);
+    }
+
+    /**
+     * Gets a connector for an existing Git Repository, which hands every transport to a callback before
+     * it connects.
+     *
+     * @param repositoryDirectory the path to an existing Git Repository
+     * @param onTransport called with every transport the connector opens, before it is used; may refuse
+     *        it by throwing an unchecked exception. {@code null} for none
+     * @return a newly created {@link IGitConnector} object
+     * @throws GitConnectorException Git Connector Exception
+     */
+    public static IGitConnector getConnector(String repositoryDirectory, TransportConfigCallback onTransport) throws GitConnectorException {
         try {
             RepositoryBuilder repositoryBuilder = new RepositoryBuilder();
             File current = new File(repositoryDirectory);
+            repositoryBuilder.addCeilingDirectory(GitFileUtils.getGitRootFolder()
+                                                              .getCanonicalFile());
             repositoryBuilder.findGitDir(current);
+            if (repositoryBuilder.getGitDir() == null) {
+                throw new GitConnectorException(String.format("No git repository in folder [%s]", current.getName()));
+            }
             Repository repository = repositoryBuilder.build();
             repository.getConfig()
                       .setString(GIT_BRANCH, GIT_MASTER, GIT_MERGE, GIT_REFS_HEADS_MASTER);
-            return new GitConnector(repository);
+            return new GitConnector(repository, onTransport);
         } catch (IOException ex) {
             String errorMessage = String.format("Failed to get connector for repository [%s]", repositoryDirectory);
             throw new GitConnectorException(errorMessage, ex);

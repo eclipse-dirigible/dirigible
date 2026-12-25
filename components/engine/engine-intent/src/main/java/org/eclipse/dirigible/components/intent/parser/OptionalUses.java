@@ -18,6 +18,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.eclipse.dirigible.components.intent.model.CheckKeys;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
@@ -156,14 +157,20 @@ final class OptionalUses {
                         .put(relationName, String.valueOf(relation.get("to")));
                 }
             }
-            // A check's message is translated under its POSITION unless it has an id (#7611): the
-            // checks after a dropped one keep their catalog key by being given the one they had.
+            // A check's key may be its POSITION (#7611, #9492): every check is given the key it has with
+            // nothing dropped, so the checks after a dropped one keep their catalog key.
             List<Map<Object, Object>> checks = maps(entity.get("checks"));
+            List<CheckKeys.Shape> shapes = new ArrayList<>();
+            for (Map<Object, Object> check : checks) {
+                shapes.add(new CheckKeys.Shape(text(check.get("id")), text(check.get("kind")),
+                        CheckKeys.subject(text(check.get("kind")), text(check.get("field")), text(check.get("op")),
+                                list(check.get("fields")), list(check.get("relations")), text(check.get("onProperty")),
+                                text(check.get("entity")), text(check.get("model")), list(check.get("over")))));
+            }
+            List<String> keys = CheckKeys.keys(shapes);
             for (int i = 0; i < checks.size(); i++) {
                 checks.get(i)
-                      .putIfAbsent("id", checks.get(i)
-                                               .get("kind")
-                              + "_" + i);
+                      .putIfAbsent("id", keys.get(i));
             }
         }
         dropByAlias(root, null, absent, dropped);
@@ -330,5 +337,13 @@ final class OptionalUses {
             }
         }
         return maps;
+    }
+
+    private static String text(Object value) {
+        return value == null ? null : value.toString();
+    }
+
+    private static List<?> list(Object value) {
+        return value instanceof List<?> list ? list : null;
     }
 }

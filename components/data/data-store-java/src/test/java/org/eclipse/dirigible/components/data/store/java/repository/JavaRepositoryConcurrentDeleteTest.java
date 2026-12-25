@@ -61,7 +61,7 @@ class JavaRepositoryConcurrentDeleteTest {
         store = mock(JavaEntityStore.class);
         rule = mock(TargetDeleteRule.class);
         // The unit of work runs its block as the real one does; the store stays a mock underneath.
-        when(store.inUnitOfWork(any())).thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(0)).get());
+        when(store.inUnitOfWorkRetryingDeadlock(any())).thenAnswer(invocation -> ((Supplier<?>) invocation.getArgument(0)).get());
         beans = mockStatic(BeanProvider.class);
         beans.when(BeanProvider::isInitialzed)
              .thenReturn(true);

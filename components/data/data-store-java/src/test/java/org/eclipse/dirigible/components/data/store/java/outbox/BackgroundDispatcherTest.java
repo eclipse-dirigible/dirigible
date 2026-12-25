@@ -135,6 +135,29 @@ class BackgroundDispatcherTest {
         assertThat(delivered).endsWith("later");
     }
 
+    /**
+     * One transaction may raise more events than the queue holds: the relay sends the ones that did not
+     * fit.
+     */
+    @Test
+    void aTransactionLargerThanTheQueueHandsOverItsFirstEvents() throws InterruptedException {
+        dispatcher = new BackgroundDispatcher(tenantContext, this::deliverWhenTheBrokerAnswers);
+        List<PendingEvent> tooMany = new ArrayList<>();
+        for (int i = 0; i <= BackgroundDispatcher.QUEUE_CAPACITY; i++) {
+            tooMany.add(event("raised-" + i));
+        }
+
+        dispatcher.handOff(tooMany, inAMinute());
+        brokerAnswers.countDown();
+
+        awaitDelivered(BackgroundDispatcher.QUEUE_CAPACITY);
+        dispatcher.handOff(List.of(event("later")), inAMinute());
+        awaitDelivered(1 + BackgroundDispatcher.QUEUE_CAPACITY);
+        assertThat(delivered).startsWith("raised-0")
+                             .doesNotContain("raised-" + BackgroundDispatcher.QUEUE_CAPACITY)
+                             .endsWith("later");
+    }
+
     @Test
     void anEntryWhoseGracePeriodRanOutWhileItWaitedIsLeftToTheRelay() throws InterruptedException {
         dispatcher = new BackgroundDispatcher(tenantContext, this::deliverWhenTheBrokerAnswers);

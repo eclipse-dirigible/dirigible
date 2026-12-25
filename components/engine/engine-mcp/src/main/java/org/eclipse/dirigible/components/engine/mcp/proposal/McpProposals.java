@@ -16,7 +16,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
-import java.util.function.Function;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpCall;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpCallRecord;
@@ -35,8 +34,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * The proposals of assistants that wait for their person: stored by a tool call, read by their
  * person alone, and removed when the person decides, when they expire, and with whatever they
  * depended on - the assistant's connection, the tenant's assistant access, the tenant, the person.
- * Nothing here changes a proposal after it is stored, and nothing here makes the change it stands
- * for.
+ * Nothing here changes what a proposal would write, and nothing here makes the change it stands
+ * for: that its confirmation was started is kept before the application is asked, because the
+ * application commits in its own database and the two cannot commit together.
  */
 @Component
 public class McpProposals {
@@ -48,36 +48,14 @@ public class McpProposals {
 
     private static final int KIBIBYTE = 1024;
 
-    /**
-     * What a decision made while a proposal is locked leaves behind.
-     *
-     * @param <T> what the decision answers
-     * @param remove whether the proposal is removed: it was confirmed or dismissed
-     * @param answer the answer of the decision
-     */
-    public record Decision<T>(boolean remove, T answer) {
-
-        /**
-         * A decision after which the proposal keeps waiting.
-         *
-         * @param <T> what the decision answers
-         * @param answer the answer
-         * @return the decision
-         */
-        public static <T> Decision<T> keep(T answer) {
-            return new Decision<>(false, answer);
-        }
-
-        /**
-         * A decision that ends the proposal.
-         *
-         * @param <T> what the decision answers
-         * @param answer the answer
-         * @return the decision
-         */
-        public static <T> Decision<T> remove(T answer) {
-            return new Decision<>(true, answer);
-        }
+    /** What dismissing a proposal found. */
+    public enum Dismissal {
+        /** No such proposal: another person's, another tenant's or none. */
+        NONE,
+        /** The proposal waited and was removed: nothing was changed. */
+        UNCHANGED,
+        /** The proposal was removed after its confirmation was started: the change may have been made. */
+        STARTED
     }
 
     private final McpProposalRepository repository;
@@ -200,30 +178,65 @@ public class McpProposals {
     }
 
     /**
-     * Decides on one proposal of one person while it is locked: a second decision on the same proposal
-     * waits for the first and then finds what the first left.
+     * Keeps that the confirmation of a proposal is started, before the application is asked for the
+     * change. It is committed when this returns, so whatever interrupts the confirmation afterwards,
+     * the proposal does not wait as if nothing had happened.
      *
-     * @param <T> what the decision answers
      * @param id the proposal
-     * @param tenantId the tenant
-     * @param username the person, as signed in
-     * @param decision what is decided on the proposal, empty for another person's, another tenant's or
-     *        none
-     * @return the answer of the decision
+     * @return {@code true} for the one confirmation that may ask for the change; {@code false} when the
+     *         proposal is gone, has expired, or its confirmation was started before
      */
-    public <T> T decide(long id, String tenantId, String username, Function<Optional<McpProposal>, Decision<T>> decision) {
+    public boolean startConfirmation(long id) {
+        Integer started = writes.execute(status -> repository.startConfirmation(id, clock.instant()));
+        return started != null && started == 1;
+    }
+
+    /**
+     * Has a proposal wait again: the application refused the change its confirmation asked for. Where
+     * that cannot be kept, the proposal stays as one whose outcome is not known.
+     *
+     * @param id the proposal
+     */
+    public void waitAgain(long id) {
+        try {
+            writes.executeWithoutResult(status -> repository.waitAgain(id));
+        } catch (RuntimeException e) {
+            LOGGER.error("The proposal [{}] of an assistant was refused by the application but cannot wait again.", id, e);
+        }
+    }
+
+    /**
+     * Removes a proposal whose change the application made. Where it cannot be removed, it stays as one
+     * whose outcome is not known and is not confirmed again.
+     *
+     * @param id the proposal
+     */
+    public void confirmed(long id) {
+        try {
+            discard(id);
+        } catch (RuntimeException e) {
+            LOGGER.error("The change of the proposal [{}] of an assistant was made but the proposal could not be removed.", id, e);
+        }
+    }
+
+    /**
+     * Removes one proposal its person dismisses.
+     *
+     * @param proposal the proposal, as it was found
+     * @return what was removed
+     */
+    public Dismissal dismiss(McpProposal proposal) {
         return writes.execute(status -> {
-            Optional<McpProposal> found = repository.findForUpdate(id, tenantId, username);
-            Decision<T> decided = decision.apply(found);
-            if (decided.remove() && found.isPresent()) {
-                repository.delete(found.get());
+            // the confirmation may have been started since the proposal was found
+            if (repository.deleteUnstarted(proposal.getId()) == 1) {
+                return Dismissal.UNCHANGED;
             }
-            return decided.answer();
+            return repository.deleteOne(proposal.getId()) == 1 ? Dismissal.STARTED : Dismissal.NONE;
         });
     }
 
     /**
-     * Whether a proposal no longer waits.
+     * Whether a proposal is no longer kept.
      *
      * @param proposal the proposal
      * @return {@code true} from its expiry on
@@ -233,16 +246,19 @@ public class McpProposals {
     }
 
     /**
-     * Removes the proposals that stopped waiting and records each as expired.
+     * Removes the proposals that stopped waiting and records each as expired, or as interrupted when
+     * its confirmation was started and never ended.
      */
     @Scheduled(initialDelay = EXPIRY_INTERVAL_MILLIS, fixedDelay = EXPIRY_INTERVAL_MILLIS)
     void expire() {
         Instant now = clock.instant();
         List<McpProposal> expired = writes.execute(status -> {
             List<McpProposal> removed = new ArrayList<>();
-            for (McpProposal proposal : repository.findExpired(now)) {
+            for (McpProposal proposal : repository.findExpired(now, now.minus(lifetime()))) {
                 // another instance may have removed it in the meantime: only one records it
-                if (repository.deleteOne(proposal.getId()) == 1) {
+                int deleted = proposal.isConfirmationStarted() ? repository.deleteOne(proposal.getId())
+                        : repository.deleteUnstarted(proposal.getId());
+                if (deleted == 1) {
                     removed.add(proposal);
                 }
             }
@@ -253,8 +269,11 @@ public class McpProposals {
         }
         for (McpProposal proposal : expired) {
             try {
-                record.record(proposal.proposer(), new McpCallRecord.Call(proposal.isGroupEndpoint(), proposal.getApplication(),
-                        proposal.getTool(), McpCall.Outcome.EXPIRED, 0, 0, proposal.getId()), now);
+                record.record(proposal.proposer(),
+                        new McpCallRecord.Call(proposal.isGroupEndpoint(), proposal.getApplication(), proposal.getTool(),
+                                proposal.isConfirmationStarted() ? McpCall.Outcome.INTERRUPTED : McpCall.Outcome.EXPIRED, 0, 0,
+                                proposal.getId()),
+                        now);
             } catch (RuntimeException e) {
                 LOGGER.error("The expiry of the proposal [{}] of an assistant could not be recorded.", proposal.getId(), e);
             }

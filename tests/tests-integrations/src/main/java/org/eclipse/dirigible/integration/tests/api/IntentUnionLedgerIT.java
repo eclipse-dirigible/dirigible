@@ -11,12 +11,14 @@ package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.both;
+import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.lessThan;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -37,13 +39,17 @@ import org.springframework.beans.factory.annotation.Autowired;
  * and an opening-balance register keyed by fiscal year, end to end - generated, compiled, published
  * and called over HTTP against the database the suite runs on. A window starting on 1 January opens
  * with the year's register rows and everything posted before it, a mid-year window with those and
- * the lines posted since, and the running balance is continuous across the two members.
+ * the lines posted since, and the running balance is continuous across the two members. The account
+ * analysis over the same union (dirigible #9567) shows each posted line's entry number, document
+ * number, note and counter-accounts, and NULL where the register has none.
  */
 class IntentUnionLedgerIT extends IntegrationTest {
 
     private static final String WORKSPACE = "workspace";
     private static final String PROJECT = "union-ledger";
     private static final String MODEL = "books";
+    private static final String CARD = "/services/java/" + PROJECT + "/gen/accountcard/api/reports/AccountCardController";
+    private static final String ANALYSIS = "/services/java/" + PROJECT + "/gen/accountanalysis/api/reports/AccountAnalysisController";
 
     private static final String INTENT = """
             name: books
@@ -58,11 +64,14 @@ class IntentUnionLedgerIT extends IntegrationTest {
                 fields:
                   - { name: id,        type: integer, primaryKey: true, generated: true }
                   - { name: entryDate, type: date, required: true }
+                  - { name: number,         type: integer }
+                  - { name: documentNumber, type: string, length: 20 }
               - name: JournalEntryItem
                 fields:
                   - { name: id,     type: integer, primaryKey: true, generated: true }
                   - { name: debit,  type: decimal, precision: 18, scale: 2 }
                   - { name: credit, type: decimal, precision: 18, scale: 2 }
+                  - { name: note,   type: string, length: 100 }
                 relations:
                   - { name: JournalEntry, kind: manyToOne, to: JournalEntry, composition: true, required: true }
                   - { name: Account,      kind: manyToOne, to: Account, required: true }
@@ -72,6 +81,7 @@ class IntentUnionLedgerIT extends IntegrationTest {
                   - { name: year,   type: integer, required: true }
                   - { name: debit,  type: decimal, precision: 18, scale: 2 }
                   - { name: credit, type: decimal, precision: 18, scale: 2 }
+                  - { name: documentNumber, type: string, length: 20 }
                 relations:
                   - { name: Account, kind: manyToOne, to: Account, required: true }
 
@@ -85,6 +95,17 @@ class IntentUnionLedgerIT extends IntegrationTest {
                       columns: { account: Account } }
                 account: account
                 columns: [source]
+              - name: AccountAnalysis
+                kind: ledger
+                union:
+                  - { source: JournalEntryItem, date: JournalEntry.entryDate, debit: debit, credit: credit,
+                      columns: { account: Account, number: JournalEntry.number, documentNumber: JournalEntry.documentNumber,
+                                 note: note } }
+                  - { source: OpeningBalance, date: "startOfYear(year)", opening: true, debit: debit, credit: credit,
+                      columns: { account: Account, documentNumber: documentNumber } }
+                account: account
+                columns: [source, number, documentNumber, note]
+                correspondence: account.code
             """;
 
     @Autowired
@@ -98,6 +119,9 @@ class IntentUnionLedgerIT extends IntegrationTest {
     void the_card_opens_with_the_register_and_runs_its_balance_across_both_members() {
         writeResource("app.intent", INTENT);
         generateProject();
+        // The card's Bulgarian catalog, as a translator writes it, keyed as the generated en-US one.
+        writeResource("i18n/bg-BG/AccountCard.report.json",
+                "{ \"AccountCard-report\": { \"t\": { \"paramFromDate\": \"От дата\", \"paramAccount\": \"Сметка\" } } }");
         publishProject();
         synchronizationProcessor.forceProcessSynchronizers();
 
@@ -105,18 +129,18 @@ class IntentUnionLedgerIT extends IntegrationTest {
         int receivables = create(api + "/account/AccountController", "{\"Code\":\"4110\"}");
         int other = create(api + "/account/AccountController", "{\"Code\":\"5010\"}");
         String entries = api + "/journalentry/JournalEntryController";
-        int previousYear = create(entries, "{\"EntryDate\":\"2025-12-31\"}");
-        int newYearsDay = create(entries, "{\"EntryDate\":\"2026-01-01\"}");
-        int march = create(entries, "{\"EntryDate\":\"2026-03-15\"}");
+        int previousYear = create(entries, "{\"EntryDate\":\"2025-12-31\",\"Number\":1,\"DocumentNumber\":\"JV-1\"}");
+        int newYearsDay = create(entries, "{\"EntryDate\":\"2026-01-01\",\"Number\":2,\"DocumentNumber\":\"JV-2\"}");
+        int march = create(entries, "{\"EntryDate\":\"2026-03-15\",\"Number\":3,\"DocumentNumber\":\"JV-3\"}");
         String items = api + "/journalentry/JournalEntryItemController";
-        create(items, item(previousYear, receivables, "\"Debit\":30"));
+        create(items, item(previousYear, receivables, "\"Debit\":30,\"Note\":\"carried\""));
         create(items, item(newYearsDay, receivables, "\"Debit\":70"));
-        create(items, item(march, receivables, "\"Debit\":500"));
+        create(items, item(march, receivables, "\"Debit\":500,\"Note\":\"sale\""));
         create(items, item(march, other, "\"Credit\":200"));
-        create(items, item(march, receivables, "\"Credit\":25"));
+        create(items, item(march, receivables, "\"Credit\":25,\"Note\":\"discount\""));
         String register = api + "/openingbalance/OpeningBalanceController";
-        create(register, "{\"Year\":2026,\"Account\":" + receivables + ",\"Debit\":1000}");
-        create(register, "{\"Year\":2026,\"Account\":" + other + ",\"Credit\":400}");
+        create(register, "{\"Year\":2026,\"Account\":" + receivables + ",\"Debit\":1000,\"DocumentNumber\":\"OB-2026\"}");
+        create(register, "{\"Year\":2026,\"Account\":" + other + ",\"Credit\":400,\"DocumentNumber\":\"OB-2026\"}");
         create(register, "{\"Year\":2027,\"Account\":" + receivables + ",\"Debit\":9999}");
 
         // A window starting on 1 January opens with the register row dated then and the year before.
@@ -144,21 +168,65 @@ class IntentUnionLedgerIT extends IntegrationTest {
 
         // Another account carries its own register row as its opening.
         assertBalances(List.of("-400", "-600", "-600"), card("2026-01-01", "2026-12-31", other));
+
+        // The analysis over the same union (#9567): the posted lines carry their entry's number and
+        // document
+        // number, their note and the accounts of the other side of their entry; the register row only its
+        // own
+        // document number, and the framing rows nothing.
+        List<Map<String, Object>> analysis = report(ANALYSIS, "2025-06-01", "2026-12-31", receivables);
+        assertBalances(List.of("0", "30", "1030", "1100", "1600", "1575", "1575"), analysis);
+        assertCells(Arrays.asList("Opening balance", null, null, null, null, null), analysis.get(0));
+        assertCells(Arrays.asList(null, "JournalEntryItem", 1, "JV-1", "carried", null), analysis.get(1));
+        assertCells(Arrays.asList(null, "OpeningBalance", null, "OB-2026", null, null), analysis.get(2));
+        assertCells(Arrays.asList(null, "JournalEntryItem", 2, "JV-2", null, null), analysis.get(3));
+        assertCells(Arrays.asList(null, "JournalEntryItem", 3, "JV-3", "sale", "4110, 5010"), analysis.get(4));
+        assertCells(Arrays.asList(null, "JournalEntryItem", 3, "JV-3", "discount", "4110"), analysis.get(5));
+        assertCells(Arrays.asList("Closing balance", null, null, null, null, null), analysis.get(6));
+        // A window opening with the register carries it in the opening row, which shows no document.
+        List<Map<String, Object>> fromJanuary = report(ANALYSIS, "2026-01-01", "2026-12-31", other);
+        assertBalances(List.of("-400", "-600", "-600"), fromJanuary);
+        assertCells(Arrays.asList("Opening balance", null, null, null, null, null), fromJanuary.get(0));
+        assertCells(Arrays.asList(null, "JournalEntryItem", 3, "JV-3", null, "4110"), fromJanuary.get(1));
+
+        // An unreadable parameter is named in the reader's language, as the page labels its input (#9617).
+        assertRefusedInBulgarian("fromDate", "„abc“ не е валидна стойност за „От дата“");
+        assertRefusedInBulgarian("account", "„abc“ не е валидна стойност за „Сметка“");
+    }
+
+    private void assertRefusedInBulgarian(String parameter, String message) {
+        restAssuredExecutor.execute(() -> given().header("Accept-Language", "bg-BG")
+                                                 .queryParam(parameter, "abc")
+                                                 .when()
+                                                 .get(CARD)
+                                                 .then()
+                                                 .statusCode(400)
+                                                 .body("message", equalTo(message)),
+                60);
     }
 
     private static String item(int entry, int account, String side) {
         return "{\"JournalEntry\":" + entry + ",\"Account\":" + account + "," + side + "}";
     }
 
+    /** The label, the source and the per-line columns of an analysis row. */
+    private static void assertCells(List<Object> expected, Map<String, Object> row) {
+        assertEquals(expected, Arrays.asList(row.get("Line"), row.get("Source"), row.get("Number"), row.get("Document Number"),
+                row.get("Note"), row.get("Correspondent Accounts")), "row " + row);
+    }
+
     /** The account card of the window, in the order the report returns it. */
     private List<Map<String, Object>> card(String from, String to, int account) {
+        return report(CARD, from, to, account);
+    }
+
+    private List<Map<String, Object>> report(String controller, String from, String to, int account) {
         AtomicReference<List<Map<String, Object>>> rows = new AtomicReference<>();
         restAssuredExecutor.execute(() -> rows.set(given().queryParam("fromDate", from)
                                                           .queryParam("toDate", to)
                                                           .queryParam("account", account)
                                                           .when()
-                                                          .get("/services/java/" + PROJECT
-                                                                  + "/gen/accountcard/api/reports/AccountCardController")
+                                                          .get(controller)
                                                           .then()
                                                           .statusCode(200)
                                                           .extract()
