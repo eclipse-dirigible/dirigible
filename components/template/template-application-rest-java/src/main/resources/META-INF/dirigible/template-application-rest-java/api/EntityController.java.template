@@ -1573,6 +1573,10 @@ public class ${name}Controller {
      * for the whole page at once through the child's repository, and a to-one's targets through
      * theirs, so a page costs one read per column (two for a to-one), never one per record. The columns
      * are not persisted: a write that carries them changes nothing.
+     *
+     * <p>
+     * A column whose rows or targets the caller may not read is left {@code null}, as a withheld property
+     * is, and not read: neither the child's controller nor the target's is on this path (dirigible #9825).
      */
     private void fillCollectionColumns(List<${name}Entity> page) {
         if (page.isEmpty()) {
@@ -1584,8 +1588,9 @@ public class ${name}Controller {
         }
 #foreach($column in $collectionColumns)
         // ${column.name}: ${column.collectionEntity}.${column.collectionProperty} of each record's ${column.collectionEntity} rows
+        boolean ${column.variable}Readable = mayRead${column.name}();
         Map<Object, List<String>> ${column.variable}Texts = new java.util.HashMap<>();
-        List<${column.childEntityClass}> ${column.variable}Rows = ${column.childRepository}.findAll(
+        List<${column.childEntityClass}> ${column.variable}Rows = !${column.variable}Readable ? List.of() : ${column.childRepository}.findAll(
                 org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().in("${column.collectionForeignKey}", keys)${column.childOrderCriteria});
 #if($column.collectionToOne)
         java.util.Set<Object> ${column.variable}Targets = new java.util.HashSet<>();
@@ -1620,10 +1625,25 @@ public class ${name}Controller {
 #end
         for (${name}Entity entity : page) {
 #foreach($column in $collectionColumns)
-            entity.${column.name} = ${column.variable}Texts.getOrDefault(entity.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end, List.of());
+            entity.${column.name} = !${column.variable}Readable ? null : ${column.variable}Texts.getOrDefault(entity.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end, List.of());
 #end
         }
     }
+#foreach($column in $collectionColumns)
+
+    /** Whether the caller may read what {@code ${column.name}} shows: the ${column.collectionEntity} rows and the property shown#if($column.collectionToOne), and its target and the target's label#end. */
+    private static boolean mayRead${column.name}() {
+#foreach($roles in $column.readGatesJava)
+        if (!isInAnyRole("${roles}")) {
+            return false;
+        }
+#end
+        return !org.eclipse.dirigible.sdk.security.WithheldFields.isWithheld(${column.childEntityClass}.class, "${column.collectionForeignKey}")
+                && !org.eclipse.dirigible.sdk.security.WithheldFields.isWithheld(${column.childEntityClass}.class, "${column.collectionProperty}")#if($column.collectionToOne)
+
+                && !org.eclipse.dirigible.sdk.security.WithheldFields.isWithheld(${column.targetEntityClass}.class, "${column.targetText}")#end;
+    }
+#end
 #end
 
     /**
@@ -2686,7 +2706,7 @@ public class ${name}Controller {
 #end
     }
 #end
-#if($needsRoles || $isEntityPropertySecurityEnabled || $share || $hasRestrictedReads || $toolLabels)
+#if($needsRoles || $isEntityPropertySecurityEnabled || $share || $hasRestrictedReads || $toolLabels || $collectionColumns)
 
     /**
      * Whether the caller holds ANY of a comma-separated role list. One role name is what the entity
