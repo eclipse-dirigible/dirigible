@@ -15,10 +15,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import org.eclipse.dirigible.components.intent.generator.PostSetSupport.TargetType;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
+import org.eclipse.dirigible.components.intent.model.RelationIntent;
 import org.eclipse.dirigible.components.intent.parser.IntentParser;
 import org.eclipse.dirigible.components.intent.parser.IntentValidationException;
 import org.junit.jupiter.api.Test;
@@ -174,15 +176,17 @@ class GluePostsTest {
         IntentModel model = IntentParser.parse(YAML);
         EntityIntent movement = IntentEntities.byName(model)
                                               .get("StockMovement");
-        assertEquals(TargetType.DECIMAL, PostSetSupport.targetType(movement, IntentEntities.byName(model), "Quantity"));
-        assertEquals(TargetType.LONG, PostSetSupport.targetType(movement, IntentEntities.byName(model), "Sequence"));
-        assertEquals(TargetType.INTEGER, PostSetSupport.targetType(movement, IntentEntities.byName(model), "Direction"));
-        assertEquals(TargetType.STRING, PostSetSupport.targetType(movement, IntentEntities.byName(model), "Note"));
-        assertEquals(TargetType.TEMPORAL, PostSetSupport.targetType(movement, IntentEntities.byName(model), "PostedOn"));
+        Function<RelationIntent, String> keys = relation -> IntentEntities.keySqlType(IntentEntities.byName(model)
+                                                                                                    .get(relation.getTo()));
+        assertEquals(TargetType.DECIMAL, PostSetSupport.targetType(movement, keys, "Quantity"));
+        assertEquals(TargetType.LONG, PostSetSupport.targetType(movement, keys, "Sequence"));
+        assertEquals(TargetType.INTEGER, PostSetSupport.targetType(movement, keys, "Direction"));
+        assertEquals(TargetType.STRING, PostSetSupport.targetType(movement, keys, "Note"));
+        assertEquals(TargetType.TEMPORAL, PostSetSupport.targetType(movement, keys, "PostedOn"));
         // a to-one relation is its target's integer key column
-        assertEquals(TargetType.INTEGER, PostSetSupport.targetType(movement, IntentEntities.byName(model), "Product"));
+        assertEquals(TargetType.INTEGER, PostSetSupport.targetType(movement, keys, "Product"));
         // no such column: rendered as it always was
-        assertEquals(TargetType.UNKNOWN, PostSetSupport.targetType(movement, IntentEntities.byName(model), "Nowhere"));
+        assertEquals(TargetType.UNKNOWN, PostSetSupport.targetType(movement, keys, "Nowhere"));
     }
 
     /**

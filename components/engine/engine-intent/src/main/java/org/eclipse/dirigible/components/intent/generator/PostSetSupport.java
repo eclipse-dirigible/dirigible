@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.intent.generator;
 
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -112,11 +113,11 @@ public final class PostSetSupport {
      * {@code Integer}, or a {@code Long} where that entity's key is a {@code long}.
      *
      * @param entity the target entity ({@code into}), or null
-     * @param byName every entity of the model by name, to read a relation target's key type
+     * @param keySqlType the SQL type of the key a relation points at
      * @param key the authored {@code set:} key
      * @return the column's type, never null
      */
-    public static TargetType targetType(EntityIntent entity, Map<String, EntityIntent> byName, String key) {
+    public static TargetType targetType(EntityIntent entity, Function<RelationIntent, String> keySqlType, String key) {
         if (entity == null || key == null) {
             return TargetType.UNKNOWN;
         }
@@ -131,10 +132,7 @@ public final class PostSetSupport {
             if (!toOne || relation.getName() == null || !property.equals(IntentNaming.pascalCase(relation.getName()))) {
                 continue;
             }
-            EntityIntent referenced = byName == null ? null : byName.get(relation.getTo());
-            FieldIntent primaryKey = referenced == null ? null : IntentEntities.primaryKeyOf(referenced);
-            TargetType keyType = primaryKey == null ? TargetType.INTEGER : ofIntentType(primaryKey.getType());
-            return keyType == TargetType.LONG ? TargetType.LONG : TargetType.INTEGER;
+            return "BIGINT".equals(keySqlType.apply(relation)) ? TargetType.LONG : TargetType.INTEGER;
         }
         return TargetType.UNKNOWN;
     }

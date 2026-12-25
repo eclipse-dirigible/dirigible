@@ -181,7 +181,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         List<Map<String, Object>> sends = buildSends(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> postings = buildPostings(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> postingReopens = buildPostingReopens(postings);
-        List<Map<String, Object>> posts = buildPosts(model, byName, compositionParents);
+        List<Map<String, Object>> posts = buildPosts(model, byName, compositionParents, context);
         List<Map<String, Object>> postReopens = buildPostReopens(posts);
         List<Map<String, Object>> periodReopenNotices = buildPeriodReopenNotices(model, compositionParents);
         List<Map<String, Object>> aggregates = buildAggregates(model, byName, compositionParents);
@@ -414,7 +414,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 entry.put("fieldAssignments",
                         childAssignments(java.util.Map.of(), child.getDefaults(), rowVar,
                                 temporalKinds(crossModel ? null : byName.get(child.getTo()), target),
-                                relationProperties(crossModel ? null : byName.get(child.getTo()), target)));
+                                relationKeys(crossModel ? null : byName.get(child.getTo()), target, model, byName, context)));
             } else {
                 entry.put("kind", "entity");
                 String collection = String.valueOf(child.getForEach()
@@ -459,7 +459,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 entry.put("fieldAssignments",
                         childAssignments(toStringMap(child.getMap()), child.getDefaults(), rowVar,
                                 temporalKinds(crossModel ? null : byName.get(child.getTo()), target),
-                                relationProperties(crossModel ? null : byName.get(child.getTo()), target)));
+                                relationKeys(crossModel ? null : byName.get(child.getTo()), target, model, byName, context)));
             }
             entry.put("rowVar", rowVar);
             if ("skip".equals(child.getOnRefused())) {
@@ -1617,7 +1617,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // One row per report row (#8329): its map reads the report's columns (ReportItemsSupport), so only
             // the literal defaults are assignments here.
             List<Map<String, Object>> fieldAssignments = assignments(g.hasReportRows() ? Map.of() : g.getMap(), g.getDefaults(), "source",
-                    temporalKinds(crossModel ? null : byName.get(g.getTo()), target), hops);
+                    temporalKinds(crossModel ? null : byName.get(g.getTo()), target),
+                    relationKeys(crossModel ? null : byName.get(g.getTo()), target, model, byName, context), hops);
             if (fieldAssignments == null) {
                 reportDroppedGlue(context, "generates [" + g.getName() + "] map [" + firstHop(g.getMap())
                         + "] is not a resolvable one-hop relation.field of [" + g.getFrom() + "] - the create-from was NOT generated");
@@ -1757,7 +1758,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 e.put("itemFieldAssignments",
                         childAssignments(items.getMap(), items.getDefaults(), "srcItem",
                                 temporalKinds(crossModel ? null : byName.get(items.getTo()), itemTarget),
-                                relationProperties(crossModel ? null : byName.get(items.getTo()), itemTarget)));
+                                relationKeys(crossModel ? null : byName.get(items.getTo()), itemTarget, model, byName, context)));
                 e.put("itemLines", new ArrayList<>());
                 // The source-row rule (issue #7091), as the clauses the template layer appends to the
                 // Criteria that already selects the source's item rows by their master foreign key - so
@@ -1848,8 +1849,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 // The lines are a report's result rows (#8329), each cell read off the row; the items
                 // `defaults` ride the same key as a mirror block's assignments, owner-less literals.
                 EntityIntent line = byName.get(items.getTo());
-                e.put("itemFieldAssignments",
-                        childAssignments(Map.of(), items.getDefaults(), "row", temporalKinds(line, null), relationProperties(line, null)));
+                e.put("itemFieldAssignments", childAssignments(Map.of(), items.getDefaults(), "row", temporalKinds(line, null),
+                        relationKeys(line, null, model, byName, context)));
             }
             e.put("hasPrompt", g.hasPrompt());
             e.put("promptFields", promptFields(g, crossModel ? null : byName.get(g.getTo()), target, source,
@@ -2602,13 +2603,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      */
     private static String promptType(RelationIntent relation, IntentModel model, Map<String, EntityIntent> byName,
             IntentGenerationContext context) {
-        if (!relation.isCrossModel()) {
-            return promptType(IntentEntities.keySqlType(byName.get(relation.getTo())));
-        }
-        UsesIntent uses = findUses(model, relation.getModel());
-        return promptType(uses == null ? null
-                : CrossModelSupport.resolve(context, uses, relation.getTo())
-                                   .fkType());
+        return promptType(CrossModelSupport.keySqlType(relation, model, byName, context));
     }
 
     /** The type a relation input is read as, by the SQL type of its target's key. */
@@ -3174,7 +3169,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * the next stage.
      */
     private static List<Map<String, Object>> buildPosts(IntentModel model, Map<String, EntityIntent> byName,
-            Map<String, String> compositionParents) {
+            Map<String, String> compositionParents, IntentGenerationContext context) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (org.eclipse.dirigible.components.intent.model.PostIntent p : model.getPosts()) {
             if (p.getName() == null || p.getName()
@@ -3266,7 +3261,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                                                 .entrySet()) {
                 Map<String, Object> pair = new LinkedHashMap<>();
                 pair.put("field", IntentNaming.pascalCase(f.getKey()));
-                pair.put("reading", PostSetSupport.reading(f.getValue(), PostSetSupport.targetType(target, byName, f.getKey())));
+                pair.put("reading", PostSetSupport.reading(f.getValue(), PostSetSupport.targetType(target,
+                        relation -> CrossModelSupport.keySqlType(relation, model, byName, context), f.getKey())));
                 assigns.add(pair);
             }
             e.put("assigns", assigns);
@@ -3371,7 +3367,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
 
     /** Test hook: build the {@code posts} glue collection without a repository. */
     static List<Map<String, Object>> buildPostsForTest(IntentModel model) {
-        return buildPosts(model, IntentEntities.byName(model), IntentEntities.compositionParents(model));
+        return buildPosts(model, IntentEntities.byName(model), IntentEntities.compositionParents(model), null);
     }
 
     /**
@@ -4030,7 +4026,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             if (effective.getMap() != null) {
                 for (Map.Entry<String, String> entry : effective.getMap()
                                                                 .entrySet()) {
+                    RelationIntent relation = relationOfProperty(creates, IntentNaming.pascalCase(entry.getKey()));
                     Map<String, Object> assignment = postingAssignment(entry.getKey(), entry.getValue(),
+                            relation == null ? null : CrossModelSupport.keySqlType(relation, model, byName, context),
                             catalogKey(model, context, WrittenTexts.postingPath(effective.getName(), entry.getKey())));
                     // The local the handler evaluates the expression INTO, so the amend comparison and
                     // the assignment further down see one value rather than two evaluations of the same
@@ -4884,9 +4882,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
 
     /**
      * One header assignment of a posting: a copy of a source property, a text, or a literal. A text
-     * (#9697) is a catalog message under {@code textKey}, written in the application's language.
+     * (#9697) is a catalog message under {@code textKey}, written in the application's language. A
+     * constant given to a relation is the key of its target, of the SQL type {@code keySqlType}.
      */
-    private static Map<String, Object> postingAssignment(String targetProperty, String value, String textKey) {
+    private static Map<String, Object> postingAssignment(String targetProperty, String value, String keySqlType, String textKey) {
         Map<String, Object> a = new LinkedHashMap<>();
         a.put("targetProp", IntentNaming.pascalCase(targetProperty));
         String v = value == null ? "" : value.trim();
@@ -4895,7 +4894,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         } else if (WrittenTexts.isText(v)) {
             a.put("reading", writtenText(textKey, v, token -> Readings.read("source", IntentNaming.pascalCase(token))));
         } else {
-            a.put("reading", literalReading(v));
+            a.put("reading", relationKey(literalReading(v), keySqlType));
         }
         return a;
     }
@@ -5026,8 +5025,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * load.
      */
     private static List<Map<String, Object>> assignments(Map<String, String> map, Map<String, String> defaults, String sourceVar,
-            java.util.function.Function<String, String> temporalKinds) {
-        return assignments(map, defaults, sourceVar, temporalKinds, null);
+            Function<String, String> temporalKinds, Function<String, String> relationKeys) {
+        return assignments(map, defaults, sourceVar, temporalKinds, relationKeys, null);
     }
 
     /**
@@ -5042,7 +5041,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      *         and skips the entry rather than emitting a read that does not compile
      */
     private static List<Map<String, Object>> assignments(Map<String, String> map, Map<String, String> defaults, String sourceVar,
-            java.util.function.Function<String, String> temporalKinds, NotificationSupport.Resolver hops) {
+            Function<String, String> temporalKinds, Function<String, String> relationKeys, NotificationSupport.Resolver hops) {
         List<Map<String, Object>> list = new ArrayList<>();
         if (map != null) {
             for (Map.Entry<String, String> entry : map.entrySet()) {
@@ -5066,8 +5065,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                                                      .isBlank()) {
                     continue;
                 }
+                String property = IntentNaming.pascalCase(entry.getKey());
                 list.add(assignment(entry.getKey(),
-                        literalReading(entry.getValue(), temporalKinds.apply(IntentNaming.pascalCase(entry.getKey())))));
+                        relationKey(literalReading(entry.getValue(), temporalKinds.apply(property)), relationKeys.apply(property))));
             }
         }
         return list;
@@ -5079,22 +5079,25 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * generated {@code BigDecimal} field.
      */
     private static List<Map<String, Object>> childAssignments(Map<String, String> map, Map<String, String> defaults, String sourceVar,
-            java.util.function.Function<String, String> temporalKinds, java.util.Set<String> relationProperties) {
+            Function<String, String> temporalKinds, Function<String, String> relationKeys) {
         Map<String, String> typedDefaults = new LinkedHashMap<>();
         if (defaults != null) {
             typedDefaults.putAll(defaults);
         }
-        List<Map<String, Object>> list = assignments(map, java.util.Map.of(), sourceVar, temporalKinds);
+        List<Map<String, Object>> list = assignments(map, java.util.Map.of(), sourceVar, temporalKinds, relationKeys);
         for (Map.Entry<String, String> entry : typedDefaults.entrySet()) {
             if (entry.getValue() == null || entry.getValue()
                                                  .isBlank()) {
                 continue;
             }
-            Map<String, Object> reading = literalReading(entry.getValue(), temporalKinds.apply(IntentNaming.pascalCase(entry.getKey())));
-            // A to-one relation default is a foreign-key ID - the generated field is Integer, so the
-            // decimal-column reading below would not even compile against it.
-            boolean relation = relationProperties != null && relationProperties.contains(IntentNaming.pascalCase(entry.getKey()));
-            if (!relation && "number".equals(reading.get("kind")) && !reading.containsKey("type")) {
+            String property = IntentNaming.pascalCase(entry.getKey());
+            Map<String, Object> reading = literalReading(entry.getValue(), temporalKinds.apply(property));
+            // A to-one relation default is a foreign-key ID - the generated field is an Integer or a Long, so
+            // the decimal-column reading below would not even compile against it.
+            String keyType = relationKeys.apply(property);
+            if (keyType != null) {
+                reading = relationKey(reading, keyType);
+            } else if ("number".equals(reading.get("kind")) && !reading.containsKey("type")) {
                 reading = Readings.number(String.valueOf(reading.get("text")), "decimal");
             }
             list.add(assignment(entry.getKey(), reading));
@@ -5103,32 +5106,41 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
-     * The pascal-cased names of the item target's to-one relations - locally from its intent relations,
-     * cross-model from the owner {@code .model}'s widget types (the edm generator gives every to-one FK
-     * the DROPDOWN - or, for the EntityStatus one, DOCUMENT_STATUS - widget, so the owner model carries
-     * the fact without a new attribute).
+     * The SQL type of the key behind each to-one relation of a target, by the relation's pascal-cased
+     * name; {@code null} for any other property. A target of this model is read off its intent
+     * relations, one of another model off the owner {@code .model}'s widget types (the edm generator
+     * gives every to-one FK the DROPDOWN - or, for the EntityStatus one, DOCUMENT_STATUS - widget, so
+     * the owner model carries the fact without a new attribute). A relation is resolved only when it is
+     * asked for.
      */
-    private static java.util.Set<String> relationProperties(EntityIntent local, CrossModelSupport.TargetInfo target) {
-        java.util.Set<String> names = new java.util.LinkedHashSet<>();
-        if (local != null && local.getRelations() != null) {
-            for (RelationIntent relation : local.getRelations()) {
-                boolean toOne = "manyToOne".equals(relation.getKind()) || "oneToOne".equals(relation.getKind());
-                if (toOne && relation.getName() != null) {
-                    names.add(IntentNaming.pascalCase(relation.getName()));
-                }
+    private static Function<String, String> relationKeys(EntityIntent local, CrossModelSupport.TargetInfo target, IntentModel model,
+            Map<String, EntityIntent> byName, IntentGenerationContext context) {
+        return property -> {
+            RelationIntent relation = relationOfProperty(local, property);
+            if (relation != null) {
+                return CrossModelSupport.keySqlType(relation, model, byName, context);
             }
-        }
-        if (target != null && target.propertyWidgets() != null) {
-            for (Map.Entry<String, String> widget : target.propertyWidgets()
-                                                          .entrySet()) {
-                // MULTISELECT is deliberately excluded: this set identifies FK relation properties, and
-                // a subset relation's property is a plain VARCHAR value list, never an FK.
-                if ("DROPDOWN".equals(widget.getValue()) || "DOCUMENT_STATUS".equals(widget.getValue())) {
-                    names.add(widget.getKey());
-                }
+            if (target == null || target.propertyWidgets() == null) {
+                return null;
             }
-        }
-        return names;
+            // MULTISELECT is deliberately excluded: a subset relation's property is a plain VARCHAR value
+            // list, never an FK.
+            String widget = target.propertyWidgets()
+                                  .get(property);
+            return "DROPDOWN".equals(widget) || "DOCUMENT_STATUS".equals(widget) ? target.propertyTypes()
+                                                                                         .getOrDefault(property, "INTEGER")
+                    : null;
+        };
+    }
+
+    /**
+     * The reading of a constant given to a relation: a whole number is typed where the key of the
+     * relation's target is a {@code long} (#9827) - a bare one is an int, which a {@code Long} does not
+     * take. Every other reading, and an integer key's, is left as it is.
+     */
+    private static Map<String, Object> relationKey(Map<String, Object> reading, String keySqlType) {
+        boolean bareNumber = "number".equals(reading.get("kind")) && !reading.containsKey("type");
+        return bareNumber && "BIGINT".equals(keySqlType) ? Readings.number(String.valueOf(reading.get("text")), "long") : reading;
     }
 
     /**
@@ -5736,6 +5748,20 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         return null;
     }
 
+    /** The to-one relation generated as a pascal-cased property, or {@code null} when it is none. */
+    private static RelationIntent relationOfProperty(EntityIntent owner, String property) {
+        if (owner == null) {
+            return null;
+        }
+        for (RelationIntent relation : owner.getRelations()) {
+            boolean toOne = "manyToOne".equals(relation.getKind()) || "oneToOne".equals(relation.getKind());
+            if (toOne && relation.getName() != null && property.equals(IntentNaming.pascalCase(relation.getName()))) {
+                return relation;
+            }
+        }
+        return null;
+    }
+
     private static List<Map<String, Object>> buildInbound(IntentModel model, Map<String, EntityIntent> byName,
             Map<String, String> compositionParents, IntentSettings settings, IntentGenerationContext context) {
         List<Map<String, Object>> inbound = new ArrayList<>();
@@ -6204,8 +6230,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 }
                 NotificationSupport.Resolver hops = rowEntity == null ? null
                         : NotificationSupport.resolver(rowEntity, byName, compositionParents, crossModelLookup(model, context));
-                List<Map<String, Object>> genFieldAssignments = assignments(g.getMap(), g.getDefaults(), "entity",
-                        temporalKinds(crossModel ? null : byName.get(g.getTo()), target), hops);
+                List<Map<String, Object>> genFieldAssignments =
+                        assignments(g.getMap(), g.getDefaults(), "entity", temporalKinds(crossModel ? null : byName.get(g.getTo()), target),
+                                relationKeys(crossModel ? null : byName.get(g.getTo()), target, model, byName, context), hops);
                 if (genFieldAssignments == null) {
                     reportDroppedGlue(context, "Schedule [" + schedule.getName() + "] generate map [" + firstHop(g.getMap())
                             + "] is not a resolvable one-hop relation.field of [" + entity + "] - the schedule was NOT generated");
