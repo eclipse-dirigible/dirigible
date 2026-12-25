@@ -61,6 +61,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.annotation.DirtiesContext;
+import io.restassured.path.json.JsonPath;
 import io.restassured.response.ValidatableResponse;
 import io.modelcontextprotocol.modern.McpSchema.CallToolResult;
 import io.modelcontextprotocol.modern.McpSchema.TextContent;
@@ -297,6 +298,121 @@ class IntentProposalsIT extends IntegrationTest {
                 language: bg
                 rows:
                   - { id: 2, name: "Ток" }
+            """;
+
+    private static final String LONG_KEYS_PROJECT = "longkeydesk";
+    private static final String CARRIERS_PROJECT = "longkey-carriers";
+    private static final String DISPATCHER = "long-key-dispatcher";
+    /** The first key of the long-keyed targets: no int holds it. */
+    private static final long KEY_FLOOR = 3_000_000_000L;
+
+    /** Another model's target with a long key (#9797). */
+    private static final String CARRIERS_YAML = """
+            name: carriers
+            description: who carries a parcel
+
+            entities:
+              - name: Carrier
+                fields:
+                  - { name: id,   type: long, primaryKey: true, generated: { from: 3000000000 } }
+                  - { name: name, type: string, required: true, length: 80 }
+              - name: Booking
+                fields:
+                  - { name: id,    type: integer, primaryKey: true, generated: true }
+                  - { name: title, type: string, length: 80 }
+                relations:
+                  - { name: carrier, kind: manyToOne, to: Carrier }
+            """;
+
+    /**
+     * A move, create-froms and an export asked for relations, to targets of a long key and of an
+     * integer one.
+     */
+    private static final String LONG_KEYS_YAML = """
+            name: longkeydesk
+            description: parcels sent to depots whose keys no int holds
+
+            uses:
+              - { model: carriers, project: longkey-carriers }
+
+            entities:
+              - name: ParcelStatus
+                kind: setting
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, required: true, length: 100 }
+              - name: Depot
+                fields:
+                  - { name: id,   type: long, primaryKey: true, generated: { from: 3000000000 } }
+                  - { name: name, type: string, required: true, length: 80 }
+              - name: Zone
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, required: true, length: 80 }
+              - name: Parcel
+                fields:
+                  - { name: id,    type: integer, primaryKey: true, generated: true }
+                  - { name: title, type: string, length: 80 }
+                relations:
+                  - { name: depot, kind: manyToOne, to: Depot }
+                  - { name: carrier, kind: manyToOne, to: Carrier, model: carriers }
+                  - { name: zone, kind: manyToOne, to: Zone }
+                  - { name: Status, kind: manyToOne, to: ParcelStatus, function: EntityStatus, init: 1 }
+              - name: Pickup
+                fields:
+                  - { name: id,    type: integer, primaryKey: true, generated: true }
+                  - { name: title, type: string, length: 80 }
+                relations:
+                  - { name: parcel, kind: manyToOne, to: Parcel }
+                  - { name: depot, kind: manyToOne, to: Depot }
+              - name: ExportRun
+
+            transitions:
+              - name: SendParcel
+                forEntity: Parcel
+                from: [1]
+                setStatus: 2
+                label: Send
+                prompt:
+                  - { field: depot, required: true }
+                  - { field: carrier }
+                  - { field: zone }
+
+            generates:
+              - name: RequestPickup
+                from: Parcel
+                to: Pickup
+                map: { parcel: id, title: title }
+                prompt:
+                  - { field: depot, required: true }
+              - name: BookCarrier
+                from: Parcel
+                to: Booking
+                uses: carriers
+                map: { title: title }
+                prompt:
+                  - { field: carrier, required: true }
+
+            exports:
+              - name: ParcelsOfDepot
+                source: Parcel
+                format: delimited
+                lineEnding: lf
+                ledger: ExportRun
+                parameters: [{ name: depot }]
+                records:
+                  - type: line
+                    fields: [{ from: title }]
+
+            tools:
+              - { name: send_parcel, description: Sends a parcel to a depot., action: SendParcel }
+
+            seeds:
+              - name: parcel-statuses
+                entity: ParcelStatus
+                rows:
+                  - { id: 1, name: New }
+                  - { id: 2, name: Sent }
             """;
 
     @LocalServerPort
@@ -796,6 +912,115 @@ class IntentProposalsIT extends IntegrationTest {
         }
     }
 
+    /**
+     * #9797: an input that asks for a relation takes the key of its target whatever the key's type - by
+     * the button, by a confirmed proposal and by a create-from.
+     */
+    @Test
+    void a_relation_input_takes_a_key_no_int_holds() {
+        generateProject(CARRIERS_PROJECT, CARRIERS_YAML);
+        generateProject(LONG_KEYS_PROJECT, LONG_KEYS_YAML);
+        publishProject(CARRIERS_PROJECT);
+        publishProject(LONG_KEYS_PROJECT);
+        synchronizationProcessor.forceProcessSynchronizers();
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get("/services/ide/problems")
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("findAll { it.location.startsWith('/" + LONG_KEYS_PROJECT + "/') }", empty()));
+        userService.assignUserRoles(securityUtil.createUserInDefaultTenant(DISPATCHER, PASSWORD),
+                roleService.findByName(LONG_KEYS_PROJECT + ".Parcel.ParcelFullAccess"),
+                roleService.findByName(LONG_KEYS_PROJECT + ".Depot.DepotReadOnly"));
+        String api = "/services/java/" + LONG_KEYS_PROJECT + "/gen/" + LONG_KEYS_PROJECT + "/api/";
+        String events = "/services/java/" + LONG_KEYS_PROJECT + "/gen/events/" + LONG_KEYS_PROJECT + "/";
+        String parcels = api + "parcel/ParcelController";
+        long depot = createKey(api + "depot/DepotController", "{\"Name\":\"North\"}");
+        long carrier =
+                createKey("/services/java/" + CARRIERS_PROJECT + "/gen/carriers/api/carrier/CarrierController", "{\"Name\":\"Post\"}");
+        int zone = create(api + "zone/ZoneController", "{\"Name\":\"A\"}");
+        assertThat(List.of(depot, carrier)).allMatch(key -> key >= KEY_FLOOR);
+
+        // the button: a key as the dialog's dropdown sends it, as text, and as a number
+        int byButton = create(parcels, "{\"Title\":\"By button\"}");
+        run(events + "SendParcelTransition/run", "{\"id\":" + byButton + ",\"values\":{\"Depot\":\"" + depot + "\",\"Carrier\":" + carrier
+                + ",\"Zone\":\"" + zone + "\"}}").statusCode(200);
+        sent(parcels, byButton, depot, carrier, zone);
+
+        // an integer key still takes none beyond its range, and a key of no record is still refused
+        int refused = create(parcels, "{\"Title\":\"Refused\"}");
+        run(events + "SendParcelTransition/run",
+                "{\"id\":" + refused + ",\"values\":{\"Depot\":" + depot + ",\"Zone\":" + KEY_FLOOR + "}}").statusCode(400)
+                                                                                                           .body("field", equalTo("Zone"));
+        run(events + "SendParcelTransition/run", "{\"id\":" + refused + ",\"values\":{\"Depot\":" + (depot + 99) + "}}").statusCode(400)
+                                                                                                                        .body("field",
+                                                                                                                                equalTo("Depot"));
+
+        // the tool: its schema names the type of each key, and the confirmed proposal writes it
+        McpSyncClient assistant = assistant(LONG_KEYS_PROJECT, DISPATCHER, PASSWORD);
+        Map<String, Map<String, Object>> inputs = properties(toolsOf(assistant).get("send_parcel")
+                                                                               .inputSchema());
+        assertThat(inputs.get("Depot")).containsEntry("format", "int64");
+        assertThat(inputs.get("Carrier")).containsEntry("format", "int64");
+        assertThat(inputs.get("Zone")).containsEntry("format", "int32");
+        int byProposal = create(parcels, "{\"Title\":\"By proposal\"}");
+        long proposal = proposalOf(assistant, "send_parcel", Map.of("id", byProposal, "Depot", depot, "Carrier", carrier, "Zone", zone));
+        asPerson(DISPATCHER, () -> review(proposal).body(field("Depot", "proposed"), equalTo(depot))
+                                                   .body(field("Depot", "proposedText"), equalTo("North")));
+        asPersonOnce(DISPATCHER, () -> given().when()
+                                              .post(PROPOSALS + "/" + proposal + "/confirm")
+                                              .then()
+                                              .statusCode(200));
+        sent(parcels, byProposal, depot, carrier, zone);
+
+        // a create-from asks for its target's relations by the same grammar
+        assertThat(
+                created(events + "RequestPickupGenerate/run", "{\"id\":" + byButton + ",\"values\":{\"Depot\":\"" + depot + "\"}}").getLong(
+                        "Depot")).isEqualTo(depot);
+        assertThat(created(events + "BookCarrierGenerate/run",
+                "{\"id\":" + byButton + ",\"values\":{\"Carrier\":\"" + carrier + "\"}}").getLong("Carrier")).isEqualTo(carrier);
+
+        // and an export filtered by a relation compares the whole key, not the int it is cut to
+        create(parcels, "{\"Title\":\"Elsewhere\"}");
+        AtomicReference<String> file = new AtomicReference<>();
+        asPersonOnce(ADMIN, () -> file.set(given().when()
+                                                  .get(events + "ParcelsOfDepotExport/download?depot=" + depot)
+                                                  .then()
+                                                  .statusCode(200)
+                                                  .extract()
+                                                  .asString()));
+        assertThat(file.get()
+                       .lines()).containsExactly("By button", "By proposal");
+    }
+
+    private void sent(String parcels, int parcel, long depot, long carrier, int zone) {
+        asPerson(ADMIN, () -> given().when()
+                                     .get(parcels + "/" + parcel)
+                                     .then()
+                                     .statusCode(200)
+                                     .body("Status", equalTo(2))
+                                     .body("Depot", equalTo(depot))
+                                     .body("Carrier", equalTo(carrier))
+                                     .body("Zone", equalTo(zone)));
+    }
+
+    /** One run of an action by the administrator, made exactly once. */
+    private ValidatableResponse run(String endpoint, String body) {
+        AtomicReference<ValidatableResponse> response = new AtomicReference<>();
+        asPersonOnce(ADMIN, () -> response.set(given().contentType("application/json")
+                                                      .body(body)
+                                                      .when()
+                                                      .post(endpoint)
+                                                      .then()));
+        return response.get();
+    }
+
+    /** The record a create-from answers. */
+    private JsonPath created(String endpoint, String body) {
+        return JsonPath.from(run(endpoint, body).statusCode(200)
+                                                .extract()
+                                                .asString());
+    }
+
     private static long proposalOf(McpSyncClient assistant, String tool, Map<String, Object> arguments) {
         return idOf(assistant.tool(tool)
                              .arguments(arguments)
@@ -971,7 +1196,11 @@ class IntentProposalsIT extends IntegrationTest {
     }
 
     private int create(String controller, String body) {
-        AtomicInteger id = new AtomicInteger();
+        return Math.toIntExact(createKey(controller, body));
+    }
+
+    private long createKey(String controller, String body) {
+        AtomicReference<Number> id = new AtomicReference<>();
         asPersonOnce(ADMIN, () -> id.set(given().contentType("application/json")
                                                 .body(body)
                                                 .when()
@@ -980,7 +1209,8 @@ class IntentProposalsIT extends IntegrationTest {
                                                 .statusCode(200)
                                                 .extract()
                                                 .path("Id")));
-        return id.get();
+        return id.get()
+                 .longValue();
     }
 
     private void generateProject() {
@@ -1037,7 +1267,7 @@ class IntentProposalsIT extends IntegrationTest {
 
     @AfterEach
     void cleanup() {
-        for (String project : List.of(PROJECT, REVIEW_PROJECT, PEOPLE_PROJECT)) {
+        for (String project : List.of(PROJECT, REVIEW_PROJECT, PEOPLE_PROJECT, LONG_KEYS_PROJECT, CARRIERS_PROJECT)) {
             if (!repository.hasCollection(projectPath(project))) {
                 continue;
             }

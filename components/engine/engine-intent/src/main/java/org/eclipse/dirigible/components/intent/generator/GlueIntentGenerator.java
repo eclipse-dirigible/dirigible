@@ -15,6 +15,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 import org.eclipse.dirigible.components.base.helpers.JsonHelper;
 import org.eclipse.dirigible.components.ide.template.service.model.JavaLiterals;
@@ -740,9 +741,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 return;
             }
             key = IntentEntities.keyFieldName(entity);
-            keyType = entity.getFields()
-                            .stream()
-                            .anyMatch(field -> field.isPrimaryKey() && "long".equals(field.getType())) ? "long" : "integer";
+            keyType = "BIGINT".equals(IntentEntities.keySqlType(entity)) ? "long" : "integer";
             label = IntentEntities.viewLabelFieldOf(entity, relation);
             String rolePerspective = IntentEntities.compositionPerspective(relation.getTo(), compositionParents);
             target.put("perspective", IntentEntities.resolvePerspective(relation.getTo(), compositionParents, model));
@@ -1850,7 +1849,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             }
             e.put("hasPrompt", g.hasPrompt());
             e.put("promptFields", promptFields(g, crossModel ? null : byName.get(g.getTo()), target, source,
-                    refusalCatalog(model, context, projectName)));
+                    refusalCatalog(model, context, projectName), relation -> promptType(relation, model, byName, context)));
             putLink(g, e, byName, compositionParents, model, target);
             putReversal(g, e, source, byName);
             out.add(e);
@@ -2527,12 +2526,13 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * PascalCase name, the required flag, the Java expression converting the posted JSON value (an
      * {@code Object raw} local - Gson delivers numbers as Double, everything else as String/Boolean) to
      * the generated entity field's Java type, and the PascalCase SOURCE property an input left empty
-     * defaults to (issue #7748; empty for none). A to-one relation is its integer FK. A local target
-     * was checked by the parser; a cross-model one (issue #7748) is typed - and checked - here, against
-     * the owner model.
+     * defaults to (issue #7748; empty for none). A to-one relation is its target's key, integer or
+     * long. A local target was checked by the parser; a cross-model one (issue #7748) is typed - and
+     * checked - here, against the owner model.
      */
     private static List<Map<String, Object>> promptFields(GeneratesIntent g, EntityIntent target,
-            CrossModelSupport.TargetInfo crossModelTarget, EntityIntent source, String catalog) {
+            CrossModelSupport.TargetInfo crossModelTarget, EntityIntent source, String catalog,
+            Function<RelationIntent, String> relationType) {
         List<Map<String, Object>> out = new ArrayList<>();
         if (!g.hasPrompt() || (target == null && crossModelTarget == null)) {
             return out;
@@ -2544,7 +2544,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 continue; // parser already reported it
             }
             if (target != null) {
-                Map<String, Object> entry = localPromptField(p, target, catalog);
+                Map<String, Object> entry = localPromptField(p, target, catalog, relationType);
                 if (entry != null) {
                     out.add(entry);
                 }
@@ -2560,7 +2560,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             }
             // A cross-model target's labels are in its own model's catalog, which this one cannot name:
             // the input is named by its humanized name.
-            out.add(promptField(p, prop, type, IntentNaming.humanize(field), ""));
+            String read = "relation".equals(type) ? promptType(crossModelTarget.propertyTypes()
+                                                                               .get(prop))
+                    : type;
+            out.add(promptField(p, prop, read, IntentNaming.humanize(field), ""));
         }
         if (!problems.isEmpty()) {
             throw new org.eclipse.dirigible.components.intent.parser.IntentValidationException(problems);
@@ -2575,7 +2578,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
      * required input is refused with (dirigible #8646).
      */
     private static Map<String, Object> localPromptField(org.eclipse.dirigible.components.intent.model.PromptFieldIntent p,
-            EntityIntent entity, String catalog) {
+            EntityIntent entity, String catalog, Function<RelationIntent, String> relationType) {
         FieldIntent field = fieldNamed(entity, p.getField());
         RelationIntent relation = field == null ? toOneRelation(entity, p.getField()) : null;
         if (field == null && relation == null) {
@@ -2585,7 +2588,28 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         String label = authored != null && !authored.isBlank() ? authored.trim() : IntentNaming.humanize(p.getField());
         String labelKey = catalog + ".t." + IntentNaming.upperSnake(entity.getName()) + "_"
                 + IntentNaming.upperSnake(field != null ? field.getName() : relation.getName());
-        return promptField(p, IntentNaming.pascalCase(p.getField()), field == null ? "relation" : field.getType(), label, labelKey);
+        return promptField(p, IntentNaming.pascalCase(p.getField()), field == null ? relationType.apply(relation) : field.getType(), label,
+                labelKey);
+    }
+
+    /**
+     * The type a prompted to-one relation is read as: {@code long} where the key of its target is one
+     * (#9797), {@code relation} - an integer key - otherwise.
+     */
+    private static String promptType(RelationIntent relation, IntentModel model, Map<String, EntityIntent> byName,
+            IntentGenerationContext context) {
+        if (!relation.isCrossModel()) {
+            return promptType(IntentEntities.keySqlType(byName.get(relation.getTo())));
+        }
+        UsesIntent uses = findUses(model, relation.getModel());
+        return promptType(uses == null ? null
+                : CrossModelSupport.resolve(context, uses, relation.getTo())
+                                   .fkType());
+    }
+
+    /** The type a relation input is read as, by the SQL type of its target's key. */
+    private static String promptType(String keySqlType) {
+        return "BIGINT".equals(keySqlType) ? "long" : "relation";
     }
 
     private static Map<String, Object> promptField(org.eclipse.dirigible.components.intent.model.PromptFieldIntent p, String prop,
@@ -2749,7 +2773,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 // a create-from's prompt is, in the model catalog's language.
                 List<Map<String, Object>> prompted = new ArrayList<>();
                 for (org.eclipse.dirigible.components.intent.model.PromptFieldIntent p : t.getPrompt()) {
-                    Map<String, Object> field = p.getField() == null ? null : localPromptField(p, entity, catalog);
+                    Map<String, Object> field = p.getField() == null ? null
+                            : localPromptField(p, entity, catalog, relation -> promptType(relation, model, byName, context));
                     if (field != null) {
                         prompted.add(field);
                     }
@@ -2771,7 +2796,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                     }
                     Map<String, Object> input = new LinkedHashMap<>();
                     input.put("prop", IntentNaming.pascalCase(p.getField()));
-                    input.put("type", field == null ? "relation" : field.getType());
+                    input.put("type", field == null ? promptType(relation, model, byName, context) : field.getType());
                     if (relation != null) {
                         putReviewLabel(input, relation, model, byName, compositionParents, gates, projectName, context);
                     }

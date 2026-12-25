@@ -685,6 +685,34 @@ class ToolsIntentTest {
                       .get("target"));
     }
 
+    /**
+     * #9797: a relation input is of the type of its target's key, in the move's own reading of the
+     * answer and in the argument of the tool that proposes it.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aTransitionsRelationInputIsOfTheTypeOfItsTargetsKey() {
+        String asking = WRITES.replace("- { field: cancelReason, required: true }",
+                "- { field: cancelReason, required: true }\n      - { field: customer }")
+                + "tools:\n  - { name: cancel_order, description: Cancels an order., action: CancelOrder }\n";
+        String customer = "- name: Customer\n    fields:\n      - { name: id, type: ";
+        assertTrue(asking.contains(customer + "integer"), "the fixture's customer");
+
+        for (Map.Entry<String, String> read : Map.of("integer", "relation", "long", "long")
+                                                 .entrySet()) {
+            Map<String, Object> transition = GlueIntentGenerator
+                                                                .buildTransitionsForTest(IntentParser.parse(
+                                                                        asking.replace(customer + "integer", customer + read.getKey())))
+                                                                .get(0);
+            Map<String, Object> prompted = ((List<Map<String, Object>>) transition.get("promptFields")).get(1);
+            assertEquals(Map.of("kind", "convert", "type", read.getValue()), prompted.get("reading"));
+            Map<String, Object> tool = ((List<Map<String, Object>>) transition.get("tools")).get(0);
+            Map<String, Object> input = ((List<Map<String, Object>>) tool.get("inputs")).get(1);
+            assertEquals(read.getValue(), input.get("type"));
+            assertEquals(read.getKey(), ((Map<String, Object>) input.get("target")).get("keyType"));
+        }
+    }
+
     @Test
     void aToolThatProposesNamesEveryFieldItMayWrite() {
         assertWriteRefused("  - { name: a, description: d, create: Customer }\n", "tool [a] creates [Customer] without fields");

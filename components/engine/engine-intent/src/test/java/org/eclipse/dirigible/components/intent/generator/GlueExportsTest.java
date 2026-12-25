@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.intent.generator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.util.List;
@@ -78,6 +79,29 @@ class GlueExportsTest {
                     element: Supplier
                     fields: [{ from: sum(taxBase), name: TaxBase, scale: 2 }]
             """;
+
+    /**
+     * #9797: a filter by a relation reads the key as its target's type, or a long key is cut to an int.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aRelationParameterIsReadAsTheKeyOfItsTarget() {
+        String byRelation = INTENT.replace("- { name: fromDate, field: documentDate, op: ge, required: true }",
+                "- { name: fromDate, field: documentDate, op: ge, required: true }\n      - { name: supplier }");
+        String supplier = "- name: Supplier\n    fields:\n      - { name: id, type: ";
+        assertTrue(byRelation.contains(supplier + "integer"), "the fixture's supplier");
+
+        for (Map.Entry<String, String> read : Map.of("integer", "Integer.valueOf(", "long", "Long.valueOf(")
+                                                 .entrySet()) {
+            IntentModel model = IntentParser.parse(byRelation.replace(supplier + "integer", supplier + read.getKey()));
+            Map<String, Object> parameter = ((List<Map<String, Object>>) GlueIntentGenerator.buildExportsForTest(model)
+                                                                                            .get(0)
+                                                                                            .get("parameters")).get(1);
+            assertTrue(JavaExpressions.expression(parameter.get("convert"))
+                                      .startsWith(read.getValue()),
+                    read.getKey());
+        }
+    }
 
     @Test
     @SuppressWarnings("unchecked")
