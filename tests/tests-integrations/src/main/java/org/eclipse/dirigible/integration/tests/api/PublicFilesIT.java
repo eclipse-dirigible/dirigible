@@ -86,6 +86,9 @@ class PublicFilesIT extends IntegrationTest {
                 "private", "salaries.pdf", "application/pdf", "%PDF-1.7".getBytes(StandardCharsets.US_ASCII));
         store(otherTenant.getId(), "images", "logo.png", "image/png", OTHER_LOGO);
         store(otherTenant.getId(), "images", "only-other.png", "image/png", OTHER_LOGO);
+        store(DirigibleTestTenant.createDefaultTenant()
+                                 .getId(),
+                "images/team", "photo.png", "image/png", DEFAULT_LOGO);
 
         // (1) A file under the declared folder is served to a visitor without a user, in the tenant of
         // the host, with headers a CDN can hold.
@@ -135,11 +138,24 @@ class PublicFilesIT extends IntegrationTest {
         // (4) Another tenant's file is nobody's on this tenant's host.
         assertMiss(FILES + "/" + PROJECT + "/images/only-other.png", DEFAULT_HOST);
         assertMiss(FILES + "/" + otherTenant.getId() + "/" + PROJECT + "/images/only-other.png", DEFAULT_HOST);
+
+        // (5) A file is served under the spelling it is stored in, and under no other: the access rules of
+        // a folder name the path as it is written, whatever the store's file system takes for one name.
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get(FILES + "/" + PROJECT + "/images/team/photo.png")
+                                                 .then()
+                                                 .statusCode(200),
+                DEFAULT_HOST);
+        assertMiss(FILES + "/" + PROJECT + "/images/Team/photo.png", DEFAULT_HOST);
+        assertMiss(FILES + "/" + PROJECT + "/images/team/Photo.png", DEFAULT_HOST);
     }
 
-    private void store(String tenantId, String folder, String name, String type, byte[] content) throws Exception {
+    private void store(String tenantId, String folderPath, String name, String type, byte[] content) throws Exception {
         tenantContext.execute(tenantId, () -> {
-            CmisFolder parent = folder(folder(cmsService.getRootFolder(), PROJECT), folder);
+            CmisFolder parent = folder(cmsService.getRootFolder(), PROJECT);
+            for (String folder : folderPath.split("/")) {
+                parent = folder(parent, folder);
+            }
             cmsService.createDocument(parent, name, type, content.length, new ByteArrayInputStream(content));
             return null;
         });

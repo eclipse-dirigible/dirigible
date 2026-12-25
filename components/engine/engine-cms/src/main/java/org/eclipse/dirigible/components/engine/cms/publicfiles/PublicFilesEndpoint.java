@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Optional;
+import java.util.concurrent.Semaphore;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
@@ -68,6 +69,14 @@ import jakarta.servlet.http.HttpServletResponse;
  * changed (a weak {@code ETag}, with {@code Last-Modified}) - and an unchanged file is answered 304
  * before a byte of it is read. Otherwise the content goes from the store to the response as it is
  * read. A store that records neither serves the file without a validator.
+ *
+ * <p>
+ * <b>Only so many files are on their way at one time.</b> A file being sent holds a connection of
+ * the store for as long as its visitor takes to read it, and anybody may ask, slowly. Beyond
+ * {@link DirigibleConfig#DOCUMENTS_PUBLIC_FILES_MAX_CONCURRENT_STREAMS} a request for content is
+ * answered 503 with {@code Retry-After} at once - it never waits for a place, which would hold a
+ * request thread instead - and, when it is a plain {@code GET}, before the store is asked for the
+ * content. An answer without content takes no place.
  */
 @RestController
 @RequestMapping(BaseEndpoint.PREFIX_ENDPOINT_PUBLIC + "files")
@@ -79,21 +88,33 @@ class PublicFilesEndpoint {
 
     private static final String NO_SNIFF = "nosniff";
 
+    /**
+     * How long a visitor refused for want of a place is told to wait: one is free as soon as a file is
+     * sent.
+     */
+    private static final String RETRY_AFTER_SECONDS = "1";
+
     private final PublicFolders publicFolders;
 
     private final DocumentAccessEvaluator accessEvaluator;
 
     private final CmsService cmsService;
 
+    /** The places for files on their way to visitors; null when their number is not capped. */
+    private final Semaphore streams;
+
     PublicFilesEndpoint(PublicFolders publicFolders, DocumentAccessEvaluator accessEvaluator, CmsService cmsService) {
         this.publicFolders = publicFolders;
         this.accessEvaluator = accessEvaluator;
         this.cmsService = cmsService;
+        int cap = DirigibleConfig.DOCUMENTS_PUBLIC_FILES_MAX_CONCURRENT_STREAMS.getIntValue();
+        this.streams = cap > 0 ? new Semaphore(cap) : null;
     }
 
     /**
      * Serves a public file of a project's site: the file, 304 when the caller holds it already, 404
-     * when it is not a public file of the project, 500 when the store cannot be read.
+     * when it is not a public file of the project, 503 when as many files as may be are on their way
+     * already, 500 when the store cannot be read.
      *
      * @param project the project that declares the file's folder public
      * @param path the file's path in the tenant's document store
@@ -110,11 +131,20 @@ class PublicFilesEndpoint {
             refuse(response, HttpStatus.NOT_FOUND);
             return;
         }
+        boolean streaming = false;
         try {
             Optional<CmisDocument> document = document(canonical.get());
             if (document.isEmpty()) {
                 refuse(response, HttpStatus.NOT_FOUND);
                 return;
+            }
+            if (isCertainToCarryContent(request)) {
+                // before the store is asked for the content: a request beyond the cap takes no connection at all
+                streaming = takePlace();
+                if (!streaming) {
+                    busy(response);
+                    return;
+                }
             }
             CmisContentStream stream = document.get()
                                                .getContentStream();
@@ -131,9 +161,18 @@ class PublicFilesEndpoint {
                 if (stream.getLength() >= 0) {
                     response.setContentLengthLong(stream.getLength());
                 }
-                if (!HttpMethod.HEAD.matches(request.getMethod())) {
-                    content.transferTo(response.getOutputStream());
+                if (HttpMethod.HEAD.matches(request.getMethod())) {
+                    return;
                 }
+                if (!streaming) {
+                    // a conditional request that turned out to need the content after all
+                    streaming = takePlace();
+                    if (!streaming) {
+                        busy(response);
+                        return;
+                    }
+                }
+                content.transferTo(response.getOutputStream());
             }
         } catch (IOException | RuntimeException e) {
             if (response.isCommitted()) {
@@ -144,7 +183,35 @@ class PublicFilesEndpoint {
                     LogSanitizer.sanitize(project), e);
             response.reset();
             refuse(response, HttpStatus.INTERNAL_SERVER_ERROR);
+        } finally {
+            // after the content is closed, however the answer ended: the store's connection is back by now
+            if (streaming && streams != null) {
+                streams.release();
+            }
         }
+    }
+
+    /**
+     * Whether the request can only be answered with the file's content, if the file is there: a
+     * {@code GET} without a condition. A {@code HEAD} never carries content, and a conditional request
+     * only when the store's record of the file says the caller's copy is stale.
+     */
+    private static boolean isCertainToCarryContent(HttpServletRequest request) {
+        return HttpMethod.GET.matches(request.getMethod()) && request.getHeader(HttpHeaders.IF_NONE_MATCH) == null
+                && request.getHeader(HttpHeaders.IF_MODIFIED_SINCE) == null && request.getHeader(HttpHeaders.IF_MATCH) == null
+                && request.getHeader(HttpHeaders.IF_UNMODIFIED_SINCE) == null;
+    }
+
+    /** Takes a place for a file on its way, if one is free; never waits for one. */
+    private boolean takePlace() {
+        return streams == null || streams.tryAcquire();
+    }
+
+    /** The answer when every place is taken: nothing of the file, and when to ask again. */
+    private static void busy(HttpServletResponse response) {
+        response.reset();
+        refuse(response, HttpStatus.SERVICE_UNAVAILABLE);
+        response.setHeader(HttpHeaders.RETRY_AFTER, RETRY_AFTER_SECONDS);
     }
 
     /**

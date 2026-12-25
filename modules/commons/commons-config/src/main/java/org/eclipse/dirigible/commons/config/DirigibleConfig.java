@@ -243,6 +243,18 @@ public enum DirigibleConfig {
     DOCUMENTS_PUBLIC_FILES_MAX_AGE_SECONDS("DIRIGIBLE_DOCUMENTS_PUBLIC_FILES_MAX_AGE_SECONDS", "3600", meta().type(ConfigType.INT)),
 
     /**
+     * How many public files of sites ({@code /public/files/<project>/<path>}) may be on their way to
+     * visitors at one time, over all tenants: a file being sent holds a connection of the document
+     * store for as long as its visitor takes to read it, and with S3 that connection is one of the pool
+     * every tenant's documents share. A request beyond the cap is answered {@code 503} with
+     * {@code Retry-After} at once and never waits for a place; an answer that carries no content (a
+     * {@code HEAD}, a {@code 304}, a {@code 404}) takes no place. {@code 0} or less is no cap. The
+     * default leaves room in the S3 client's default pool of 50 connections. Read once, at start.
+     */
+    DOCUMENTS_PUBLIC_FILES_MAX_CONCURRENT_STREAMS("DIRIGIBLE_DOCUMENTS_PUBLIC_FILES_MAX_CONCURRENT_STREAMS", "32",
+            meta().type(ConfigType.INT)),
+
+    /**
      * How many unknown, expired or revoked links one remote address may ask the public share route for
      * within ten minutes before every further one is answered 429 for the rest of them. A link that
      * answers is served whatever the address has missed.
