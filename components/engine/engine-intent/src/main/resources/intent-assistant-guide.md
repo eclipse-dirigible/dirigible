@@ -1628,8 +1628,9 @@ who created a row and when (`list: [subject, Status, CreatedAt, CreatedBy]`); on
 are refused, naming the flag.
 
 Names match like `order:` (case-insensitive, no name twice) and must be a field, a `manyToOne` /
-`oneToOne` / `subset` relation, or the `Name` a `label:` generates - a `oneToMany` / `manyToMany` has no
-column. Without `list:` the list shows the `major` properties (every one unless `major: false`) in
+`oneToOne` / `subset` relation, or the `Name` a `label:` generates. A `oneToMany` / `manyToMany` has no
+column of its own, but a list may show its child rows by a path of one hop, `list: [name, skills.skill]`.
+That column is empty for a user who may not read the child rows, or the record they point at. Without `list:` the list shows the `major` properties (every one unless `major: false`) in
 control order, as before.
 
 **Default row order (`orderBy:` on an entity):** `list:` says WHICH columns a list shows, `order:` the

@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import com.google.gson.Gson;
@@ -1031,7 +1032,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         // same-model source may be declared after the entity that lists it, so every entity has to be
         // built before any register can read one. The collection columns go first: a register
         // reproduces its source's list columns, and they are some of them.
-        buildCollectionColumns(entities, builtByName, compositionParents, settingEntities);
+        buildCollectionColumns(entities, builtByName, byName, compositionParents, settingEntities,
+                relation -> readRules(context, usesByAlias.get(relation.getModel()), relation));
         buildRelatedRegisters(context, entities, builtByName, usesByAlias);
         // Record-page banners (#8371) read the registers just built, for the foreign key and the key of
         // the rows they test.
@@ -1931,20 +1933,24 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
      * pipeline turns into the controller's batched read and the list cells: the column's name, header
      * and catalog key, the child entity and its perspective, the child's foreign key back to this
      * entity, the child property shown, and - when that property is a to-one - its target's display
-     * property, the text its dropdown shows. Each entry is also shaped as a list column
-     * ({@code widgetIsMajor}, {@code collectionColumn}), so wherever the list columns are reproduced it
-     * takes the place {@code listOrder} gives it.
+     * property, the text its dropdown shows. A target of another model brings the roles that may read
+     * it ({@code collectionTargetGate}, issue #9825), which this model does not hold. Each entry is
+     * also shaped as a list column ({@code widgetIsMajor}, {@code collectionColumn}), so wherever the
+     * list columns are reproduced it takes the place {@code listOrder} gives it.
      *
      * <p>
      * A sweep after every entity is built: the child may be declared after its parent.
      *
      * @param entities the authored entities
      * @param builtByName every built entity map, by name
+     * @param byName every authored entity, by name
      * @param compositionParents the composition parent of each child entity
      * @param settingEntities the entities rendered under the settings perspective
+     * @param otherModels who may read a relation's target of another model, or {@code null} unknown
      */
     private static void buildCollectionColumns(List<EntityIntent> entities, Map<String, Map<String, Object>> builtByName,
-            Map<String, String> compositionParents, Set<String> settingEntities) {
+            Map<String, EntityIntent> byName, Map<String, String> compositionParents, Set<String> settingEntities,
+            Function<RelationIntent, ToolSupport.ReadRules> otherModels) {
         for (EntityIntent entity : entities) {
             Map<String, Object> entityMap = builtByName.get(entity.getName());
             if (entityMap == null || entity.getList() == null) {
@@ -1953,7 +1959,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             List<Map<String, Object>> columns = new ArrayList<>();
             for (String entry : entity.getList()) {
                 Map<String, Object> column = entry == null || propertyNamed(propertiesOf(entityMap), entry.trim()) != null ? null
-                        : collectionColumn(entity, entry.trim(), builtByName, compositionParents, settingEntities);
+                        : collectionColumn(entity, entry.trim(), builtByName, byName, compositionParents, settingEntities, otherModels);
                 if (column != null) {
                     columns.add(column);
                 }
@@ -1966,7 +1972,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
 
     /** One collection column, or {@code null} when the entry is not one (the parser reported why). */
     private static Map<String, Object> collectionColumn(EntityIntent entity, String entry, Map<String, Map<String, Object>> builtByName,
-            Map<String, String> compositionParents, Set<String> settingEntities) {
+            Map<String, EntityIntent> byName, Map<String, String> compositionParents, Set<String> settingEntities,
+            Function<RelationIntent, ToolSupport.ReadRules> otherModels) {
         RelationIntent collection = collectionOf(entity, entry);
         Map<String, Object> child = collection == null ? null : builtByName.get(collection.getTo());
         if (child == null) {
@@ -2001,6 +2008,22 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         if (shown.get("relationshipEntityName") != null) {
             column.put("collectionToOne", "true");
             column.put("collectionDisplayProperty", shown.get("widgetDropDownValue"));
+            ToolSupport.ReadRules rules = byName.get(collection.getTo())
+                                                .getRelations()
+                                                .stream()
+                                                .filter(relation -> relation.isCrossModel() && relation.getName() != null
+                                                        && IntentNaming.pascalCase(relation.getName())
+                                                                       .equals(shown.get("name")))
+                                                .findFirst()
+                                                .map(otherModels)
+                                                .orElse(null);
+            if (rules != null) {
+                Map<String, Object> gate = new LinkedHashMap<>();
+                gate.put("roleRead", rules.roleRead());
+                gate.put("roleWrite", rules.roleWrite());
+                gate.put("perspectiveRole", rules.perspectiveRole());
+                column.put("collectionTargetGate", gate);
+            }
         }
         return column;
     }

@@ -75,6 +75,21 @@ public final class WithheldFields {
         return record;
     }
 
+    /**
+     * Whether an entity withholds one of its properties from the caller - what a surface that answers
+     * the property's values alone, and no record, asks before it reads them.
+     *
+     * @param type the entity type
+     * @param property the property name
+     * @return {@code true} when the caller may not read the property; {@code false} for an entity that
+     *         declares no rule
+     * @throws IllegalStateException when the rule cannot be asked
+     */
+    public static boolean isWithheld(Class<?> type, String property) {
+        Optional<Method> rule = RULES.get(type);
+        return rule.isPresent() && isWithheld(rule.get(), property);
+    }
+
     private static boolean isWithheld(Method rule, String property) {
         try {
             return (boolean) rule.invoke(null, property);

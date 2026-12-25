@@ -708,11 +708,17 @@ class ModelParameterProcessorTest {
         skill.put("widgetDropDownKey", "Id");
         skill.put("widgetDropDownValue", "Name");
         Map<String, Object> child = entity("TeamMemberSkill", "team", childId, skill);
+        child.put("roleRead", "app.Team.TeamMemberSkillReadOnly");
+        child.put("roleWrite", "app.Team.TeamMemberSkillFullAccess");
         Map<String, Object> other = entity("Skill", "Settings", property("Id", "INTEGER"));
+        other.put("perspectiveRole", "Settings");
+        other.put("roleRead", "app.Skill.SkillReadOnly");
         Map<String, Object> parameters = javaParameters();
 
         ModelParameterProcessor.process(model(member, child, other), parameters);
 
+        assertEquals(List.of("app.Team.TeamMemberSkillReadOnly,app.Team.TeamMemberSkillFullAccess", "Settings", "app.Skill.SkillReadOnly"),
+                skills.get("readGatesJava"), "who reads the child rows, and the target they point at");
         List<Map<String, Object>> listed = (List<Map<String, Object>>) member.get("listProperties");
         assertSame(skills, listed.get(0), "the column stands where listOrder puts it");
         assertSame(email, listed.get(1));
@@ -731,6 +737,36 @@ class ModelParameterProcessorTest {
                         Map.of("className", data + "settings.SkillRepository", "field", "skillRepository")),
                 member.get("collectionRepositories"));
         assertEquals(Boolean.TRUE, child.get("rendersCollectionColumns"), "a master page renders its child's panel");
+    }
+
+    /**
+     * A collection column showing a to-one of another model is gated by the roles the intent put on it
+     * (#9825): the projection standing for the target here has none. A model generated before they were
+     * carried is refused, rather than answering the column to everybody.
+     */
+    @Test
+    void aCollectionColumnOfAnotherModelsTargetIsGatedByItsRoles() {
+        Map<String, Object> countries = new LinkedHashMap<>(Map.of("name", "StaysCountry", "collectionColumn", "true", "collectionEntity",
+                "Stay", "collectionEntityPerspectiveName", "stay", "collectionForeignKey", "Guest", "collectionProperty", "Country",
+                "collectionToOne", "true", "collectionDisplayProperty", "Name"));
+        Map<String, Object> guestId = property("Id", "INTEGER");
+        guestId.put("dataPrimaryKey", "true");
+        Map<String, Object> guest = entity("Guest", "guest", guestId);
+        guest.put("collectionColumns", List.of(countries));
+        Map<String, Object> stay = entity("Stay", "stay", property("Id", "INTEGER"), dropdown("Country"));
+        Map<String, Object> projection = entity("Country", "", property("Id", "INTEGER"));
+        projection.put("type", "PROJECTION");
+        projection.put("projectionReferencedModel", "/places/places.model");
+
+        IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class,
+                () -> ModelParameterProcessor.process(model(guest, stay, projection), javaParameters()));
+        assertTrue(refusal.getMessage()
+                          .contains("Guest.StaysCountry"),
+                refusal.getMessage());
+
+        countries.put("collectionTargetGate", Map.of("roleRead", "places.Country.CountryReadOnly", "roleWrite", "", "perspectiveRole", ""));
+        ModelParameterProcessor.process(model(guest, stay, projection), javaParameters());
+        assertEquals(List.of("places.Country.CountryReadOnly"), countries.get("readGatesJava"));
     }
 
     /**

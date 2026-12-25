@@ -10,9 +10,11 @@
 package org.eclipse.dirigible.sdk.security;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
 
@@ -88,5 +90,12 @@ class WithheldFieldsTest {
         counter.Count = 3;
 
         assertThrows(IllegalStateException.class, () -> WithheldFields.redact(counter));
+    }
+
+    @Test
+    void the_rule_is_asked_of_one_property_without_a_record() {
+        assertTrue(WithheldFields.isWithheld(Quote.class, "Margin"));
+        assertFalse(WithheldFields.isWithheld(Quote.class, "Title"));
+        assertFalse(WithheldFields.isWithheld(Unit.class, "Name"));
     }
 }

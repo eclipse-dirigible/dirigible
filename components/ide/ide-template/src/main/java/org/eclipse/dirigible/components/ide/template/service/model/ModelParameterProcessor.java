@@ -3044,8 +3044,9 @@ final class ModelParameterProcessor {
      * {@code list:} collection path, dirigible #8295): the child's generated entity and repository, the
      * order its rows are read in - its {@code orderBy:}, else its primary key - and, for a column
      * showing a to-one, the target's entity, repository, key and display property: the target the
-     * to-one's own dropdown reads, a cross-model one included. Each repository the controller injects
-     * is collected once on the entity as {@code collectionRepositories}.
+     * to-one's own dropdown reads, a cross-model one included. The roles that may read the child and
+     * the target go with it (#9825). Each repository the controller injects is collected once on the
+     * entity as {@code collectionRepositories}.
      *
      * @param entities every entity in the model
      * @param parameters the generation parameters
@@ -3075,6 +3076,7 @@ final class ModelParameterProcessor {
                 column.put("childEntityClass", childPackage + str(child, "name") + "Entity");
                 column.put("childRepository", repositoryField(repositories, childPackage + str(child, "name") + "Repository"));
                 column.put("childOrderCriteria", strOr(child, "orderByCriteria", ".orderByAsc(\"" + primaryKeyName(child) + "\")"));
+                List<String> gates = new ArrayList<>(readGates(child));
                 if (isTrue(column, "collectionToOne")) {
                     Map<String, Object> shown = findProperty(child, str(column, "collectionProperty"));
                     String targetRepositoryClass = shown == null ? null : str(shown, "targetRepositoryClass");
@@ -3088,10 +3090,40 @@ final class ModelParameterProcessor {
                     column.put("targetRepository", repositoryField(repositories, targetRepositoryClass));
                     column.put("targetKey", strOr(shown, "widgetDropDownKey", "Id"));
                     column.put("targetText", strOr(column, "collectionDisplayProperty", strOr(shown, "widgetDropDownValue", "Name")));
+                    gates.addAll(readGates(collectionTargetGate(column, shown, entities, owner)));
                 }
+                column.put("readGatesJava", gates);
             }
             entity.put("collectionRepositories", new ArrayList<>(repositories.values()));
         }
+    }
+
+    /**
+     * The holder of the read roles of the to-one target a collection column shows: the {@code
+     * collectionTargetGate} the intent put on the column for a target of another model, whose roles
+     * this model does not hold, else the target itself.
+     */
+    private static Map<String, Object> collectionTargetGate(Map<String, Object> column, Map<String, Object> shown,
+            List<Map<String, Object>> entities, String owner) {
+        if (column.get("collectionTargetGate") instanceof Map<?, ?> gate) {
+            return asMap(gate);
+        }
+        Map<String, Object> target = findEntity(entities, str(shown, "relationshipEntityName"));
+        if (target == null || "PROJECTION".equals(str(target, "type"))) {
+            throw new IllegalArgumentException("Collection column [" + owner + "] shows the to-one [" + str(shown, "name")
+                    + "] of another model, and this model does not say who may read it - generate the model from its intent again.");
+        }
+        return target;
+    }
+
+    /**
+     * The role lists a caller must hold one of each to read an entity's records, as its controller
+     * asks.
+     */
+    private static List<String> readGates(Map<String, Object> entity) {
+        return Stream.of(JavaLiterals.escape(strOr(entity, "perspectiveRole", "")), ToolLiterals.readRoles(entity))
+                     .filter(roles -> !roles.isBlank())
+                     .toList();
     }
 
     /**
