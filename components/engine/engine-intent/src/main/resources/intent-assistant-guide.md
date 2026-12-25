@@ -4708,7 +4708,7 @@ tools:
   number over many records, and instead of a `report` when the grouping is the caller's choice.
   - `dimensions:` (at least one) names the entity's own members: a `date` / `timestamp` field (grouped
     by day, week, month, quarter or year - the call's `period`, a month by default), a to-one relation
-    (a group per target, named by its label) or a `string` / `integer` / `long` / `boolean` / `uuid` /
+    (a group per target, named by its label - by its key for a caller who may not read the target) or a `string` / `integer` / `long` / `boolean` / `uuid` /
     `month` / `week` field (a group per value). Not a `decimal` or a `text` field, not the primary
     key, not a `subset` or a collection relation, not a relation to another model, not a
     `relation.field` path.

@@ -465,7 +465,7 @@ public class ${name}Controller {
     /** One group of ${name} the tool {@code ${tool.name}} answers. */
     public record ${tool.javaName}Group(
 #foreach($dimension in $tool.dimensions)
-            @Documentation("#if($dimension.grouping == "period")The period of#{else}The value of#end: ${dimension.documentationJava} - absent unless the groups are by it") String ${dimension.name},
+            @Documentation("#if($dimension.grouping == "period")The period of#elseif($dimension.labelled)The name - or the key, when there is no name the caller may read - of#{else}The value of#end: ${dimension.documentationJava} - absent unless the groups are by it") String ${dimension.name},
 #end
             @Documentation("The number of records in the group") long ${tool.countName}#foreach($measure in $tool.measures),
             @Documentation("#if($measure.average)The average of#{else}The sum of#end: ${measure.documentationJava} - absent when too few records of the group have a value") java.math.BigDecimal ${measure.name}#end) {
@@ -611,32 +611,26 @@ public class ${name}Controller {
              .minimumGroupSize(org.eclipse.dirigible.components.data.store.java.repository.GroupLimits.minimumGroupSize(${tool.minGroupJava}))
              .limit(org.eclipse.dirigible.components.data.store.java.repository.GroupLimits.groups(limit));
         org.eclipse.dirigible.components.data.store.java.repository.Groups groups = repository.groups(query);
-#if($tool.hasRelations)
+#if($tool.hasLabels)
         // A group by a to-one is named by its target's display text - the one that relation's dropdown
-        // shows, in the caller's language - read once for the groups answered. Two targets of the same
-        // name stay two groups: the database grouped them by their keys.
-#foreach($dimension in $tool.dimensions)
-#if($dimension.grouping == "relation")
-        Map<Object, String> ${dimension.variable}Labels = new java.util.HashMap<>();
-        if (by.contains(${tool.javaName}Dimension.${dimension.name})) {
-            int position = by.indexOf(${tool.javaName}Dimension.${dimension.name});
-            java.util.Set<Object> targets = new java.util.HashSet<>();
+        // shows, in the caller's language - read once for the groups answered, and by its key for a caller
+        // who may not read the target (#9794). Two targets of the same name stay two groups: the database
+        // grouped them by their keys.
+        List<Map<Object, String>> labels = new java.util.ArrayList<>();
+        for (int position = 0; position < by.size(); position++) {
+            List<Object> targets = new java.util.ArrayList<>();
             for (var group : groups.groups()) {
-                if (group.keys().get(position) != null) {
-                    targets.add(group.keys().get(position));
-                }
+                targets.add(group.keys().get(position));
             }
-            if (!targets.isEmpty()) {
-                for (var target : ${dimension.targetRepository}.findAll(
-                        org.eclipse.dirigible.components.data.store.java.repository.Criteria.create().in("${dimension.targetKey}", targets))) {
-                    if (target.${dimension.targetText} != null) {
-                        ${dimension.variable}Labels.put(target.${dimension.targetKey}, String.valueOf(target.${dimension.targetText}));
-                    }
-                }
-            }
+            labels.add(switch (by.get(position)) {
+#foreach($dimension in $tool.dimensions)
+#if($dimension.labelled)
+                case ${dimension.name} -> toolLabelsOf${dimension.name}(targets);
+#end
+#end
+                default -> Map.of();
+            });
         }
-#end
-#end
 #end
         List<${tool.javaName}Group> answered = new java.util.ArrayList<>();
         for (var group : groups.groups()) {
@@ -644,15 +638,8 @@ public class ${name}Controller {
             for (int position = 0; position < by.size(); position++) {
                 Object key = group.keys().get(position);
                 if (key != null) {
-#if($tool.hasRelations)
-                    keys[by.get(position).ordinal()] = switch (by.get(position)) {
-#foreach($dimension in $tool.dimensions)
-#if($dimension.grouping == "relation")
-                        case ${dimension.name} -> ${dimension.variable}Labels.getOrDefault(key, String.valueOf(key));
-#end
-#end
-                        default -> String.valueOf(key);
-                    };
+#if($tool.hasLabels)
+                    keys[by.get(position).ordinal()] = labels.get(position).getOrDefault(key, String.valueOf(key));
 #else
                     keys[by.get(position).ordinal()] = String.valueOf(key);
 #end
