@@ -439,6 +439,7 @@ public final class IntentParser {
         wrapScalarNumberPer(tree);
         rejectRemovedReportDashboard(tree);
         rejectEmptyVisibleTo(tree);
+        rejectValuelessToolRoles(tree);
         rejectLifecycleOn(tree);
         rejectCheckOn(tree);
         rejectMessageMaps(tree);
@@ -7603,7 +7604,7 @@ public final class IntentParser {
     }
 
     /** The role names the intent declares in its {@code permissions} block. */
-    private static Set<String> declaredRoles(IntentModel model) {
+    static Set<String> declaredRoles(IntentModel model) {
         Set<String> roles = new HashSet<>();
         for (PermissionIntent permission : model.getPermissions()) {
             if (permission.getRole() != null && !permission.getRole()
@@ -10451,6 +10452,17 @@ public final class IntentParser {
                 }
             }
         }
+        if (!issues.isEmpty()) {
+            throw new IntentValidationException(issues);
+        }
+    }
+
+    /**
+     * A tool's {@code roles:} written without a value - see {@link ToolValidator#rejectValuelessRoles}.
+     */
+    private static void rejectValuelessToolRoles(Object tree) {
+        List<String> issues = new ArrayList<>();
+        ToolValidator.rejectValuelessRoles(tree, issues);
         if (!issues.isEmpty()) {
             throw new IntentValidationException(issues);
         }
