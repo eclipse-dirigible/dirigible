@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.eclipse.dirigible.components.base.context.ThreadContextFacade;
+import org.eclipse.dirigible.components.base.http.roles.Roles;
 import org.eclipse.dirigible.components.extensions.modules.ExtensionModuleReader;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -41,11 +42,11 @@ class ProjectionsAggregatorTest {
     @Mock
     private ExtensionModuleReader reader;
 
+    private HttpServletRequest request;
+
     @BeforeEach
-    void signInAsSalesUser() throws Exception {
-        HttpServletRequest request = mock(HttpServletRequest.class);
-        lenient().when(request.isUserInRole("Sales"))
-                 .thenReturn(true);
+    void signIn() throws Exception {
+        request = mock(HttpServletRequest.class);
         ThreadContextFacade.setUp();
         ThreadContextFacade.set(HttpServletRequest.class.getCanonicalName(), request);
     }
@@ -57,6 +58,7 @@ class ProjectionsAggregatorTest {
 
     @Test
     void offers_a_projection_only_to_a_user_holding_one_of_its_roles() {
+        holding("Sales");
         stub(reader, POINT, json("{'id': 'everything', 'label': 'Everything', 'all': true}"),
                 json("{'id': 'sales', 'label': 'Sales', 'roles': ['Sales', 'Manager']}"),
                 json("{'id': 'finance', 'label': 'Finance', 'roles': ['Finance']}"), json("{'id': 'open', 'label': 'Open', 'roles': []}"));
@@ -69,6 +71,54 @@ class ProjectionsAggregatorTest {
         stub(reader, POINT, json("{'id': 'p', 'label': 'First'}"), json("{'id': 'p', 'label': 'Second'}"));
 
         assertEquals(List.of("First"), values(aggregate(), "label"));
+    }
+
+    @Test
+    void confines_a_holder_of_an_exclusive_role_to_the_projections_declaring_it() {
+        holding("Requester");
+        stubExclusiveProjections();
+
+        assertEquals(List.of("desk", "support"), values(aggregate(), "id"),
+                "the open projections, and a projection naming none of the user's roles, are not offered");
+    }
+
+    @Test
+    void offers_as_before_to_a_holder_of_an_exclusive_role_whom_another_projection_names() {
+        holding("Requester", "Sales");
+        stubExclusiveProjections();
+
+        assertEquals(List.of("desk", "everything", "open", "sales", "support"), values(aggregate(), "id"));
+    }
+
+    @Test
+    void offers_as_before_to_a_user_holding_no_exclusive_role() {
+        holding("Sales");
+        stubExclusiveProjections();
+
+        assertEquals(List.of("everything", "open", "sales", "support"), values(aggregate(), "id"),
+                "a projection declaring exclusive roles and no roles is still offered to everybody");
+    }
+
+    @Test
+    void never_confines_an_administrator() {
+        holding(Roles.ADMINISTRATOR.getRoleName());
+        stubExclusiveProjections();
+
+        assertEquals(List.of("desk", "everything", "open", "sales", "support"), values(aggregate(), "id"));
+    }
+
+    private void stubExclusiveProjections() {
+        stub(reader, POINT, json("{'id': 'everything', 'label': 'Everything', 'all': true}"),
+                json("{'id': 'sales', 'label': 'Sales', 'roles': ['Sales']}"), json("{'id': 'open', 'label': 'Open'}"),
+                json("{'id': 'support', 'label': 'Support', 'exclusiveRoles': ['Requester']}"),
+                json("{'id': 'desk', 'label': 'Desk', 'roles': ['Agent'], 'exclusiveRoles': ['Requester']}"));
+    }
+
+    private void holding(String... roles) {
+        for (String role : roles) {
+            lenient().when(request.isUserInRole(role))
+                     .thenReturn(true);
+        }
     }
 
     private List<Map<String, Object>> aggregate() {

@@ -264,7 +264,7 @@ public final class PromptColumns {
     private static Map<String, Object> crossModelLookup(IntentGenerationContext context, UsesIntent uses, String entity) {
         CrossModelSupport.TargetInfo info = CrossModelSupport.resolve(context, uses, entity);
         return lookup(apiBase(uses.resolveProject(), IntentNaming.javaIdentifier(uses.getModel())), info.perspectiveName(), entity,
-                info.keyField(), info.labelField());
+                info.keyField(), info.printLabelField());
     }
 
     private static Map<String, Object> column(String name, String label, String tkey, String widget, Map<String, Object> lookup) {

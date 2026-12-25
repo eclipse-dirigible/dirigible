@@ -18,6 +18,8 @@ import org.eclipse.dirigible.components.git.domain.GitConnectorFactory;
 import org.eclipse.dirigible.components.git.domain.IGitConnector;
 import org.eclipse.dirigible.components.ide.git.model.GitShareModel;
 import org.eclipse.dirigible.components.git.utils.GitFileUtils;
+import org.eclipse.dirigible.components.ide.git.remote.NotRemoteRepositoryException;
+import org.eclipse.dirigible.components.ide.git.remote.RemoteRepositoryRule;
 import org.eclipse.dirigible.components.workspace.domain.Project;
 import org.eclipse.dirigible.components.workspace.domain.Workspace;
 import org.eclipse.dirigible.components.workspace.project.ProjectMetadataManager;
@@ -82,6 +84,7 @@ public class ShareCommand {
      * @throws GitConnectorException in case of exception
      */
     public void execute(final Workspace workspace, final Project project, GitShareModel model) throws GitConnectorException {
+        RemoteRepositoryRule.require("The repository address", model.getRepository());
         String user = UserFacade.getName();
         shareToGitRepository(user, workspace, project, model);
     }
@@ -99,13 +102,11 @@ public class ShareCommand {
             throws GitConnectorException {
         String errorMessage = String.format("Error occurred while sharing project [%s].", project.getName());
 
+        final String repositoryName = GitFileUtils.generateGitRepositoryName(model.getRepository());
         projectMetadataManager.ensureProjectMetadata(workspace, project.getName());
 
         File tempGitDirectory = null;
         try {
-            final String repositoryName = GitFileUtils.generateGitRepositoryName(model.getRepository()); // gitRepositoryURI.substring(gitRepositoryURI.lastIndexOf("/")
-                                                                                                         // + 1,
-                                                                                                         // gitRepositoryURI.lastIndexOf(DOT_GIT));
             tempGitDirectory = GitFileUtils.getGitDirectory(user, workspace.getName(), repositoryName);
             boolean isExistingGitRepository = tempGitDirectory != null;
             if (!isExistingGitRepository) {
@@ -134,7 +135,8 @@ public class ShareCommand {
                 }
             }
 
-            IGitConnector gitConnector = GitConnectorFactory.getConnector(tempGitDirectory.getCanonicalPath());
+            IGitConnector gitConnector =
+                    GitConnectorFactory.getConnector(tempGitDirectory.getCanonicalPath(), RemoteRepositoryRule.ON_TRANSPORT);
 
             GitFileUtils.copyProjectToDirectory(project, tempGitDirectory, model.isShareInRootFolder());
             try {
@@ -173,6 +175,8 @@ public class ShareCommand {
             if (logger.isInfoEnabled()) {
                 logger.info(message);
             }
+        } catch (NotRemoteRepositoryException e) {
+            throw e;
         } catch (Exception e) {
             Throwable rootCause = e.getCause();
             if (rootCause != null) {

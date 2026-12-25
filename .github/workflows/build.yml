@@ -237,8 +237,9 @@ jobs:
   # The full IT suite is split ("sharded") into four disjoint slices selected by JUnit 5 tags, so
   # the wall-clock time of a run is the slowest shard instead of the whole suite (~2h30 serial):
   #   api     - every HTTP-level IT (untagged, i.e. everything not tagged "ui") bar the long poles,
-  #             run as two jobs (api-1, api-2) - see the partition note below
-  #   ui      - the browser-driven ITs except the sample-project, camel and long-pole families
+  #             run as three jobs (api-1, api-2, api-3) - see the partition note below
+  #   ui      - the browser-driven ITs except the sample-project, camel and long-pole families,
+  #             run as two jobs (ui-1, ui-2) for the same reason as api
   #   samples - the sample-project clone/publish ITs ("sample") + the camel journeys still driven
   #             through the browser ("camel"), which is now only the two template starters - the
   #             route ITs themselves publish over HTTP and so live in "api"
@@ -263,7 +264,13 @@ jobs:
   # JUnit PostDiscoveryFilter applied after the tag filter). The partitions are disjoint and complete
   # by construction - a new IT lands in exactly one of them without being tagged - and, the class
   # costs being near-uniform, about even (on the 2026-10-05 h2 shard log: 64 classes / 38.5 min
-  # against 69 / 44.7). Add a third partition (1/3, 2/3, 3/3) when one of them nears the cap again.
+  # against 69 / 44.7). By December 2026 the two partitions took 52-89 minutes and one was cancelled at
+  # the cap (run 51675646332, still starting a class every minute or so), so there are three:
+  # 46 / 44 / 48 minutes by the class times of that run's h2 logs. Add a fourth (1/4 .. 4/4) when one
+  # of them nears the cap again.
+  # "ui" followed in December 2026: 134 classes, 58-82 min on h2 and 60-83 on PostgreSQL depending on
+  # the runner, and cancelled at the cap on PostgreSQL in run 51287349307. Its two partitions hold
+  # 34 / 34 min of test time on h2 and 40 / 42 on PostgreSQL in that run's logs.
   integration-tests-h2:
     runs-on: ubuntu-latest
     strategy:
@@ -272,12 +279,19 @@ jobs:
         shard:
           - name: api-1
             groups: "!ui & !slow & !upgrade & !perf"
-            partition: "1/2"
+            partition: "1/3"
           - name: api-2
             groups: "!ui & !slow & !upgrade & !perf"
-            partition: "2/2"
-          - name: ui
+            partition: "2/3"
+          - name: api-3
+            groups: "!ui & !slow & !upgrade & !perf"
+            partition: "3/3"
+          - name: ui-1
             groups: "ui & !slow & !sample & !camel"
+            partition: "1/2"
+          - name: ui-2
+            groups: "ui & !slow & !sample & !camel"
+            partition: "2/2"
           - name: samples
             groups: "ui & !slow & (sample | camel)"
           - name: slow
@@ -374,12 +388,19 @@ jobs:
         shard:
           - name: api-1
             groups: "!ui & !slow & !upgrade & !perf"
-            partition: "1/2"
+            partition: "1/3"
           - name: api-2
             groups: "!ui & !slow & !upgrade & !perf"
-            partition: "2/2"
-          - name: ui
+            partition: "2/3"
+          - name: api-3
+            groups: "!ui & !slow & !upgrade & !perf"
+            partition: "3/3"
+          - name: ui-1
             groups: "ui & !slow & !sample & !camel"
+            partition: "1/2"
+          - name: ui-2
+            groups: "ui & !slow & !sample & !camel"
+            partition: "2/2"
           - name: samples
             groups: "ui & !slow & (sample | camel)"
           - name: slow

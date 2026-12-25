@@ -234,4 +234,19 @@ class TemplateDescriptorsTest {
     private static Optional<ExtensionModuleExport> export(String name) {
         return Optional.of(new ExtensionModuleExport("getTemplate", Map.of("name", name)));
     }
+
+    @Test
+    void aTemplateIdOrIncludeOutsideTheRegistryIsRefused() {
+        publish("app/template.json", "{\"sources\": [{\"include\": \"../../users/other/template.json\"}]}");
+
+        for (String templateId : List.of("../../users/other/template.json", "../../users/other/template.js", "app/template.js")) {
+            IllegalArgumentException refusal = assertThrows(IllegalArgumentException.class, () -> read(templateId, Map.of()));
+
+            assertTrue(refusal.getMessage()
+                              .contains("points outside"),
+                    refusal.getMessage());
+        }
+        verify(evaluatorProvider, never()).getIfAvailable();
+    }
+
 }

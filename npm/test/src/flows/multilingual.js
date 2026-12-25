@@ -1,9 +1,10 @@
 import { expect, test } from '../fixtures.js';
+import { isListRead } from '../list-read.js';
 import { listCrumb } from './list.js';
 
 const LANGUAGE_KEY = 'codbex.harmonia.language';
 // A reload in another language is three round trips on a cold instance - the page, the list's
-// data GET and the translation overlay behind it - so the 5 s default flaked on slower runners.
+// data read and the translation overlay behind it - so the 5 s default flaked on slower runners.
 const OVERLAY_TIMEOUT = 15_000;
 
 // The read-time translation overlay: switch the shared language key (what the Region &
@@ -23,22 +24,23 @@ export function multilingualFlow(manifest, entity) {
   });
 }
 
-// Set the language key and reload, waiting for the list's own data GET (the paged getAll on the
-// entity's controller) so the assertion starts once the rows are on their way, and answering what
-// that read asked for and got back - which is what tells a slow render from a missing translation.
+// Set the language key and reload, waiting for the list's own data read (POST <controller>/search for
+// a paged list since #9273, GET <controller> for a tree, a calendar or an older template - #9310) so
+// the assertion starts once the rows are on their way, and answering what that read asked for and got
+// back - which is what tells a slow render from a missing translation.
 // The wait is registered only once the reload has committed: registered before it, it also matched
-// a list GET still in flight from the document the reload replaced, whose body is gone (#7584). The
-// new document issues its own GET only after its scripts have loaded, so it cannot slip past.
+// a list read still in flight from the document the reload replaced, whose body is gone (#7584). The
+// new document issues its own read only after its scripts have loaded, so it cannot slip past.
 async function reloadIn(page, manifest, entity, language) {
   await page.evaluate(([key, lang]) => localStorage.setItem(key, lang), [LANGUAGE_KEY, language]);
   const controllerPath = manifest.restBase + entity.api;
   await page.reload({ waitUntil: 'commit' });
-  const response = await page.waitForResponse(
-    (candidate) => candidate.request().method() === 'GET' && new URL(candidate.url()).pathname === controllerPath,
-    { timeout: OVERLAY_TIMEOUT },
-  );
+  const response = await page.waitForResponse((candidate) => isListRead(candidate.request(), controllerPath), {
+    timeout: OVERLAY_TIMEOUT,
+  });
   return {
     language,
+    request: `${response.request().method()} ${new URL(response.url()).pathname}`,
     acceptLanguage: await response.request().headerValue('accept-language'),
     status: response.status(),
     // Only the diagnostic reads the body, so a body the browser no longer holds must not fail the flow.
@@ -53,8 +55,8 @@ async function expectRowShowing(page, text, read) {
   } catch (error) {
     const firstRow = (await rows.allInnerTexts())[0]?.replace(/\s+/g, ' ').trim();
     throw new Error(
-      `no list row shows '${text}' after reloading in '${read.language}': the list GET sent Accept-Language ` +
-        `${read.acceptLanguage ?? '(none)'} and answered ${read.status}, ` +
+      `no list row shows '${text}' after reloading in '${read.language}': the list's ${read.request} sent ` +
+        `Accept-Language ${read.acceptLanguage ?? '(none)'} and answered ${read.status}, ` +
         `${describeBody(read.body, text)}; the table's first row reads ` +
         `${firstRow ? `'${firstRow}'` : '(no rows)'}`,
       { cause: error },

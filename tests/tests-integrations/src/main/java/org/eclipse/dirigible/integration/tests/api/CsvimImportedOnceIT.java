@@ -40,7 +40,7 @@ import org.springframework.test.util.ReflectionTestUtils;
  * the tenant deleted stays deleted when a new container starts over the same databases, however the
  * container gets its content, and when anything else is published. A changed CSV, a tenant
  * provisioned later, an import that did not finish and a decision recorded by an earlier version
- * are still imported.
+ * are still imported. The same holds for a seed without {@code importInto} (#9631).
  *
  * <p>
  * The first synchronization of a process runs every artefact through its phases. The test repeats
@@ -57,6 +57,8 @@ class CsvimImportedOnceIT extends IntegrationTest {
     private static final String THREE_ROWS = TWO_ROWS + "3,Three\n";
     private static final String FOUR_ROWS = THREE_ROWS + "4,Four\n";
     private static final Duration WAIT = Duration.ofSeconds(120);
+    /** The demo's row among a tenant's rows: every csvim has one (#9631). */
+    private static final String DEMO_KEY = "%/" + PROJECT + "/demo.csvim%";
 
     @Autowired
     private IRepository repository;
@@ -95,7 +97,7 @@ class CsvimImportedOnceIT extends IntegrationTest {
         deleteRow(first, PLAIN, 1);
         startSynchronizationOfANewProcess();
         assertEquals("2", ids(first, GUARDED), "an unchanged demo is not imported again");
-        assertEquals("1,2", ids(first, PLAIN), "a csvim without importInto is imported as before");
+        assertEquals("2", ids(first, PLAIN), "an unchanged seed without importInto is not imported again either (#9631)");
         assertEquals("1,2", ids(second, GUARDED));
 
         // a new container whose content arrives after it: the artefacts are gone and then new again
@@ -113,6 +115,7 @@ class CsvimImportedOnceIT extends IntegrationTest {
         publish(THREE_ROWS);
         startSynchronizationOfANewProcess();
         assertEquals("1,2,3", ids(first, GUARDED), "a changed demo is imported create-if-absent");
+        assertEquals("1,2,3", ids(first, PLAIN), "and so is a changed seed");
         assertEquals("1,2,3", ids(second, GUARDED));
         deleteRow(first, GUARDED, 1);
         startWithAnEmptyRegistry();
@@ -232,9 +235,10 @@ class CsvimImportedOnceIT extends IntegrationTest {
     private String decision(DirigibleTestTenant tenant, String column) throws SQLException {
         try (Connection connection = dataSourcesManager.getSystemDataSource()
                                                        .getConnection();
-                PreparedStatement statement = connection.prepareStatement(
-                        "SELECT " + column + " FROM DIRIGIBLE_CSVIM_IMPORT_GUARDS WHERE CSVGUARD_TENANT_ID = ?")) {
+                PreparedStatement statement = connection.prepareStatement("SELECT " + column
+                        + " FROM DIRIGIBLE_CSVIM_IMPORT_GUARDS WHERE CSVGUARD_TENANT_ID = ? AND CSVGUARD_CSVIM_KEY LIKE ?")) {
             statement.setString(1, tenant.getId());
+            statement.setString(2, DEMO_KEY);
             try (ResultSet rows = statement.executeQuery()) {
                 rows.next();
                 return rows.getString(1);
@@ -246,8 +250,9 @@ class CsvimImportedOnceIT extends IntegrationTest {
         try (Connection connection = dataSourcesManager.getSystemDataSource()
                                                        .getConnection();
                 PreparedStatement statement = connection.prepareStatement(
-                        "UPDATE DIRIGIBLE_CSVIM_IMPORT_GUARDS SET CSVGUARD_IMPORTED_CHECKSUM = NULL WHERE CSVGUARD_TENANT_ID = ?")) {
+                        "UPDATE DIRIGIBLE_CSVIM_IMPORT_GUARDS SET CSVGUARD_IMPORTED_CHECKSUM = NULL WHERE CSVGUARD_TENANT_ID = ? AND CSVGUARD_CSVIM_KEY LIKE ?")) {
             statement.setString(1, tenant.getId());
+            statement.setString(2, DEMO_KEY);
             assertEquals(1, statement.executeUpdate());
         }
     }

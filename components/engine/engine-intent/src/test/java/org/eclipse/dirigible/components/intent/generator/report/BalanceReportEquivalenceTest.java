@@ -48,6 +48,10 @@ import org.junit.jupiter.api.Test;
  * reference, and both run over the same seeded books: entries with several accounts on each side,
  * lines carrying both amounts or none, reversals, zero amounts, drafts, one-line entries and
  * accounts used only after the window.
+ *
+ * <p>
+ * A plain balance and the general ledger also read no line dated after their window. Their
+ * reference is the same query without that bound, less the accounts with no line up to it.
  */
 class BalanceReportEquivalenceTest {
 
@@ -59,6 +63,11 @@ class BalanceReportEquivalenceTest {
     private static final int[] LEAVES = {3, 4, 6, 7, 8, 13};
     /** An account whose only lines are after every window that ends. */
     private static final int ACCOUNT_LATER_ONLY = 10;
+    /** An account whose only line stands on an entry without a date. */
+    private static final int ACCOUNT_UNDATED_ONLY = 9;
+    /** The bound on the lines a balance reads: the later end of its window. */
+    private static final String READ_BOUND =
+            "<= CASE WHEN CAST(:toDate AS DATE) < CAST(:fromDate AS DATE)" + " THEN CAST(:fromDate AS DATE) ELSE CAST(:toDate AS DATE) END";
     /** H2 types the two divisors a digit apart, so a quotient differs around its 70th decimal. */
     private static final int COMPARED_DECIMALS = 30;
 
@@ -77,7 +86,7 @@ class BalanceReportEquivalenceTest {
                     + " \"JOURNAL_ENTRY_ITEM_DEBIT\" DECIMAL(18,2), \"JOURNAL_ENTRY_ITEM_CREDIT\" DECIMAL(18,2),"
                     + " \"JOURNAL_ENTRY_ITEM_JOURNAL_ENTRY\" INT, \"JOURNAL_ENTRY_ITEM_ACCOUNT\" INT)",
             "INSERT INTO \"BOOKS_ACCOUNT\" VALUES (3,'411','Customers',NULL), (4,'412','Advances',NULL), (6,'501','Cash',NULL),"
-                    + " (7,'701','Sales',NULL), (8,'401','Suppliers',NULL), (9,'999','Unused',NULL), (10,'998','Later',NULL),"
+                    + " (7,'701','Sales',NULL), (8,'401','Suppliers',NULL), (9,'999','Undated',NULL), (10,'998','Later',NULL),"
                     + " (13,'411','Customers abroad',NULL)"};
 
     private static Connection connection;
@@ -98,6 +107,7 @@ class BalanceReportEquivalenceTest {
             statement.execute("CREATE VIEW \"REFERENCE_CORRESPONDENCE\" AS " + resource("GeneralLedger.view.sql"));
         }
         seedEntries();
+        seedUndatedEntry();
     }
 
     @AfterAll
@@ -110,6 +120,37 @@ class BalanceReportEquivalenceTest {
         String query = query("GeneralLedger");
         assertTrue(query.contains("\"BOOKS_GENERAL_LEDGER_CORRESPONDENCE\""), query);
         assertEquivalent("GeneralLedger", query.replace("\"BOOKS_GENERAL_LEDGER_CORRESPONDENCE\"", "\"REFERENCE_CORRESPONDENCE\""), query);
+    }
+
+    @Test
+    void aBalanceAnswersWhatItDidLessTheAccountsUsedOnlyAfterTheWindow() throws SQLException {
+        assertBoundedAs("TrialBalance", "JournalEntry.\"JOURNAL_ENTRY_ENTRY_DATE\"", " AND ");
+        assertBoundedAs("CashMovement", "JournalEntry.\"JOURNAL_ENTRY_ENTRY_DATE\"", " AND ");
+        assertBoundedAs("GeneralLedger", "JournalEntryItem.\"ENTRY_DATE\"", "");
+    }
+
+    @Test
+    void anAccountUsedOnlyAfterTheWindowIsNotListed() throws SQLException {
+        String query = query("TrialBalance");
+        String[] year = {"2026-01-01", "2026-12-31"};
+        assertFalse(rows(query, year, "").toString()
+                                         .contains("[998, "));
+        assertTrue(rows(query, new String[] {"1900-01-01", "9999-12-31"}, "").toString()
+                                                                             .contains("[998, "));
+        assertTrue(rows(query.replaceFirst("(?m)^WHERE .*$", ""), year, "").toString()
+                                                                           .contains("[998, "),
+                "without the bound it is a row of zeros");
+    }
+
+    @Test
+    void aBalanceReadsOnlyTheLinesUpToTheEndOfItsWindow() throws SQLException {
+        String query = query("TrialBalance");
+        String read = "SELECT COUNT(*)" + query.substring(query.indexOf("\nFROM "), query.indexOf("\nGROUP BY "));
+        String upTo = """
+                SELECT COUNT(*) FROM "BOOKS_JOURNAL_ENTRY_ITEM" JOIN "BOOKS_JOURNAL_ENTRY"
+                    ON "JOURNAL_ENTRY_ITEM_JOURNAL_ENTRY" = "JOURNAL_ENTRY_ID"
+                WHERE "JOURNAL_ENTRY_POSTED" = 1 AND "JOURNAL_ENTRY_ENTRY_DATE" <= DATE '2025-12-31'""";
+        assertEquals(rows(upTo), rows(read, new String[] {"2025-12-01", "2025-12-31"}, ""));
     }
 
     @Test
@@ -153,6 +194,20 @@ class BalanceReportEquivalenceTest {
             }
         }
         assertTrue(compared > 20, "the comparison read only " + compared + " rows");
+    }
+
+    /**
+     * The report's rows are those of its query without the bound on the lines it reads, less the groups
+     * with no line up to that bound.
+     */
+    private static void assertBoundedAs(String report, String date, String joined) throws SQLException {
+        String query = query(report);
+        String bound = date + " " + READ_BOUND;
+        assertTrue(query.contains(bound), query);
+        String unbounded =
+                query.contains(joined + bound) && !joined.isEmpty() ? query.replace(joined + bound, "") : query.replace(bound, "TRUE");
+        assertFalse(unbounded.contains(READ_BOUND), unbounded);
+        assertEquivalent(report, unbounded + "\nHAVING MIN(" + date + ") " + READ_BOUND, query);
     }
 
     /**
@@ -238,6 +293,15 @@ class BalanceReportEquivalenceTest {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         } catch (IOException ex) {
             throw new IllegalStateException("Cannot read [" + name + "]", ex);
+        }
+    }
+
+    /** An account's only line, on a posted entry that has no date yet. */
+    private static void seedUndatedEntry() throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("INSERT INTO \"BOOKS_JOURNAL_ENTRY\" VALUES (" + (ENTRIES + 1) + ", NULL, 1)");
+            statement.execute(
+                    "INSERT INTO \"BOOKS_JOURNAL_ENTRY_ITEM\" VALUES (0, 5, NULL, " + (ENTRIES + 1) + ", " + ACCOUNT_UNDATED_ONLY + ")");
         }
     }
 

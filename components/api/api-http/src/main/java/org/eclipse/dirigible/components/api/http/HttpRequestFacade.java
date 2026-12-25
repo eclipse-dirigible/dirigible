@@ -515,9 +515,13 @@ public class HttpRequestFacade {
     }
 
     /**
-     * Returns the locale.
+     * The servlet's raw locale of the current request - the first {@code Accept-Language} entry, else
+     * the JVM's default - as a JSON string such as {@code "bg_BG"}, quotes included. It is read past
+     * {@code EffectiveLanguage}, so it is not the language the platform works in: it ignores the
+     * offered languages and a language bound to the thread.
      *
-     * @return the locale
+     * @return the request's locale, as a JSON string
+     * @throws InvalidStateException when there is no request
      */
     public static final String getLocale() {
         HttpServletRequest request = getRequest();

@@ -368,6 +368,24 @@ class TenantUserReplicaServiceTest {
     }
 
     @Test
+    void theLinesOfAnApplyNameNoPersonAtAnyLevel() {
+        TenantUser winner = new TenantUser(TENANT, "ann.o'neil@example.com");
+        winner.setStatus(TenantUserStatus.ASSIGNED);
+        winner.setRevision(5);
+        when(users.findForUpdateByTenantIdAndEmail(TENANT, "ann.o'neil@example.com")).thenReturn(Optional.empty(), Optional.of(winner));
+        when(users.saveAndFlush(any())).thenThrow(new DataIntegrityViolationException("UK_DIRIGIBLE_TENANT_USERS_TENANT_EMAIL"));
+
+        List<String> log = LogCapture.of(TenantUserReplicaService.class,
+                () -> service.apply(TENANT, changed(user("Ann.O'Neil@Example.com", 4, "INVITED"))));
+
+        assertEquals(3, log.size(), "the concurrent insert, the ignored snapshot and the summary: " + log);
+        assertFalse(log.toString()
+                       .toLowerCase()
+                       .contains("example.com"),
+                "a line of the apply holds the address: " + log);
+    }
+
+    @Test
     void aBadTenantIdIsA400() {
         ResponseStatusException refused =
                 assertThrows(ResponseStatusException.class, () -> service.apply("-bad-", changed(user("ann@example.com", 1, "INVITED"))));

@@ -396,9 +396,10 @@ function basePage() {
     leaveBusy: false,
     leaveProceed: null,
 
-    dirtySnapshot() {
+    dirtySnapshot(saved) {
       try {
-        return JSON.stringify(typeof this.toPayload === 'function' ? this.toPayload() : this.form);
+        const payload = typeof this.toPayload === 'function' ? this.toPayload() : this.form;
+        return JSON.stringify(saved ? { ...payload, ...saved } : payload);
       } catch (e) {
         console.error('[leaveGuard] could not snapshot the form', e);
         return null;
@@ -407,8 +408,9 @@ function basePage() {
 
     // Declare the current buffer saved. Called after a load and after every successful save; the page
     // registers with the shared guard from here, so the guard is armed exactly while a form is open.
-    markPristine() {
-      this.pristine = this.dirtySnapshot();
+    // `saved` names the values the server holds where the buffer may already hold a later edit.
+    markPristine(saved) {
+      this.pristine = this.dirtySnapshot(saved);
       if (!this.pickerChanges) {
         this.pickerChanges = 1;
         this.listenOnWindow('change', () => { this.pickerChanges++; });
@@ -557,6 +559,115 @@ function basePage() {
      * Only pages that HAVE such a field call load - the endpoint is generated only for those entities.
      */
     restrictedFields: [],
+
+    // ===== Values that follow an input, on a form that does not preview them (#9708, #9709) =======
+    // A to-one or a date with intent `follows:` is filled by the server. A form that shows it without
+    // computing it holds the STORED value, and sending that back reads as the user's own - so an edit that
+    // changed what the value follows would never move it. Such a form tells the server only what the
+    // user did: a value they set in this edit is sent, one whose inputs did not change is sent as it
+    // is stored, and any other is sent empty, for the server to follow again or to keep (#9634).
+    //
+    // `follows` is the entity's generated list: { name, by, date, derived } - `by` names the fields and
+    // relations it follows (a single name in a page generated before dates were on the list), `date` marks
+    // a date, which follows the date `by` names first, and `derived` a read-only one, which the server
+    // computes whatever arrives.
+
+    // Per buffer ('form', 'draft', 'childDraft'): the stored row and what the user picked since.
+    followed: {},
+
+    /** Start an edit of the stored `row` in `buffer`; no row (a create) leaves nothing to compare with. */
+    trackFollowed(buffer, follows, row) {
+      const known = this.followed[buffer] || { watched: {} };
+      const tracked = { follows: (row && follows) || [], stored: { ...row }, picked: {}, released: {}, watched: known.watched };
+      this.followed[buffer] = tracked;
+      for (const { name } of tracked.follows) {
+        if (tracked.watched[name]) continue;
+        tracked.watched[name] = true;
+        // Once it held anything but the stored record, what it holds is the user's - the stored one
+        // picked again included.
+        this.$watch(buffer + '.' + name, (value) => {
+          const current = this.followed[buffer];
+          if (!this.holdsStored(current, name, value)) current.picked[name] = true;
+        });
+      }
+    },
+
+    // Whether `value`, as its input holds it, is the stored one: a date input holds the day alone.
+    holdsStored(tracked, name, value) {
+      const text = (v) => tracked.follows.some((f) => f.date && (f.name === name || f.by[0] === name))
+        ? window.HarmoniaFormat.toDateInput(v, 'DATE') : String(v ?? '');
+      return text(value) === text(tracked.stored[name]);
+    },
+
+    /** The save payload of `buffer` with the values the server is to decide on sent empty. */
+    releaseFollowed(buffer, payload) {
+      const tracked = this.followed[buffer];
+      if (!tracked) return payload;
+      const { follows, picked } = tracked;
+      const edited = (name) => name in payload && !this.holdsStored(tracked, name, this[buffer][name]);
+      // A value read through another following one moves with it, so the chain is walked to its first input.
+      const moved = (name, seen = []) => {
+        if (edited(name)) return true;
+        const followed = follows.find((f) => f.name === name);
+        return !!followed && !picked[name] && !seen.includes(name) && [].concat(followed.by).some((by) => moved(by, [...seen, name]));
+      };
+      tracked.released = {};
+      const released = { ...payload };
+      for (const { name, by, derived } of follows) {
+        if (derived || picked[name] || !(name in payload) || edited(name) || ![].concat(by).some((input) => moved(input))) continue;
+        released[name] = null;
+        tracked.released[name] = true;
+      }
+      return released;
+    },
+
+    /**
+     * After a refusal that names `name`: a value that was sent empty is shown empty, so that the
+     * message is about what the user sees, and picking the record it had is a pick. One the user set
+     * while the save was running stays.
+     */
+    showReleased(buffer, name) {
+      const tracked = this.followed[buffer];
+      if (tracked && tracked.released[name] && !tracked.picked[name]) this[buffer][name] = '';
+    },
+
+    /**
+     * After a save that stays on the form: take over the values the server filled in the `saved` row.
+     * `sent` is the payload the buffer gave when the save started - a value that is another one by now was
+     * set while the save was running, and stays the user's.
+     */
+    adoptFollowed(buffer, follows, saved, sent) {
+      const row = saved || sent;
+      const picked = follows.filter(({ name }) => name in this[buffer])
+        .filter((followed) => this.followedPayload(followed, this[buffer][followed.name]) !== this.followedPayload(followed, sent[followed.name]))
+        .map(({ name }) => name);
+      for (const { name, date } of follows) {
+        if (!(name in this[buffer]) || picked.includes(name)) continue;
+        if (date) this[buffer][name] = window.HarmoniaFormat.toDateInput(row[name], 'DATE');
+        else this[buffer][name] = row[name] == null ? '' : String(row[name]);
+      }
+      this.trackFollowed(buffer, follows, row);
+      for (const name of picked) this.followed[buffer].picked[name] = true;
+    },
+
+    /** The followed values of `buffer` as the server holds them, in the shape of the save payload. */
+    savedFollowed(buffer) {
+      const { follows, stored } = this.followed[buffer];
+      return Object.fromEntries(follows.filter(({ name }) => name in this[buffer])
+        .map((followed) => [followed.name, this.followedPayload(followed, followed.date
+          ? window.HarmoniaFormat.toDateInput(stored[followed.name], 'DATE') : stored[followed.name])]));
+    },
+
+    // What the save payload carries for a followed value its input holds.
+    followedPayload({ date }, value) {
+      if (value == null || value === '') return null;
+      return date ? window.HarmoniaFormat.toPayload(value, 'DATE') : String(value);
+    },
+
+    /** Whether a value is filled by the server from another field of its record. */
+    isFollowed(follows, name) {
+      return (follows || []).some((f) => f.name === name);
+    },
 
     /** Whether a property may be rendered for this caller. */
     canSee(name) {

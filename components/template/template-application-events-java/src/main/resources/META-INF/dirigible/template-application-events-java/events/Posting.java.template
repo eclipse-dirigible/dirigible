@@ -452,6 +452,15 @@ public class ${className}Posting implements MessageHandler {
 #foreach($a in $headerAssignments)
         target.${a.targetProp} = ${a.value};
 #end
+#if($followingUnassigned.size() > 0)
+        if (refresh) {
+            // A following value sent as it was read would count as this posting's own (#9709): left out,
+            // the repository keeps it, or follows it again when what it follows has changed.
+#foreach($following in $followingUnassigned)
+            target.${following} = null;
+#end
+        }
+#end
         // ONE transaction for the whole post: the stale rows a rewrite replaces, the header and every
         // derived line either all become durable or none of them does. Written as separate
         // transactions, a line the item repository refuses (a validation, a constraint) left the

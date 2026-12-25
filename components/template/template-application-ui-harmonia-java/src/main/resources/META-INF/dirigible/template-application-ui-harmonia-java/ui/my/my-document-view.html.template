@@ -219,7 +219,7 @@
         <template x-if="readRefused('${property.widgetDropdownControllerUrl}')">
           <div class="vbox gap-1">
             <input x-h-input type="text" readonly :value="form.${property.name} == null ? '' : String(form.${property.name})" />
-            <p x-h-field-description x-text="T('application-core:shell.related.unreadable', 'Your role cannot list these records, so the stored one is kept.')"></p>
+            <p x-h-field-description x-text="#if($property.followsKind)T('application-core:shell.related.unreadableFollowed', 'Your role cannot list these records. This one is updated on save when the field it depends on changes.')#{else}T('application-core:shell.related.unreadable', 'Your role cannot list these records, so the stored one is kept.')#end"></p>
           </div>
         </template>
         <template x-if="!readRefused('${property.widgetDropdownControllerUrl}')">
@@ -323,7 +323,7 @@
                :data-week-column-label="T('$projectName:${tprefix}.defaults.weekNumber', 'Week number')"></div>
         </div>
 #else
-        <input autocomplete="off" x-h-input type="text" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property) :aria-invalid="fieldError === '${property.name}'"${fixedRo}#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end />
+        <input autocomplete="off" role="presentation" x-h-input type="text" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property) :aria-invalid="fieldError === '${property.name}'"${fixedRo}#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end />
 #end
 #maxLengthHint($property)
 #if($property.descriptionJs)
@@ -375,7 +375,7 @@
       <!-- Hidden in preview: a message is written while the document is being worked on. -->
       <div x-show="!isPreview">
         <div x-h-input-group>
-          <textarea autocomplete="off" x-h-textarea.group rows="2" x-model="chatDraft" @keydown.enter.prevent="sendMessage(chatDraft)" :disabled="chatSending" :aria-label="T('$projectName:${tprefix}.defaults.writeMessageLabel', 'Write a message')" :placeholder="T('$projectName:${tprefix}.defaults.writeMessage', 'Write a message...')"></textarea>
+          <textarea autocomplete="off" :role="chatSending ? null : 'presentation'" x-h-textarea.group rows="2" x-model="chatDraft" @keydown.enter.prevent="sendMessage(chatDraft)" :disabled="chatSending" :aria-label="T('$projectName:${tprefix}.defaults.writeMessageLabel', 'Write a message')" :placeholder="T('$projectName:${tprefix}.defaults.writeMessage', 'Write a message...')"></textarea>
           <div x-h-input-group-addon data-align="block-end" class="border-t">
 #if($chatInternalProperty)
             <label class="hbox items-center gap-2 text-sm">
@@ -654,7 +654,7 @@
                     :data-aria-next-year="T('$projectName:${tprefix}.defaults.nextYear', 'next year')"></div></div>
               </template>
               <template x-if="!col.readonly && !col.lookup && !col.date && !col.number && col.widget !== 'CHECKBOX'">
-                <input autocomplete="off" x-h-input type="text" x-model="draft[col.name]" :maxlength="col.maxLength" :pattern="col.pattern" :title="col.patternTkey ? T(col.patternTkey, col.patternMessage) : null" @blur="if (col.normalize) draft[col.name] = col.normalize(draft[col.name])" :aria-invalid="itemFieldError === col.name" />
+                <input autocomplete="off" role="presentation" x-h-input type="text" x-model="draft[col.name]" :maxlength="col.maxLength" :pattern="col.pattern" :title="col.patternTkey ? T(col.patternTkey, col.patternMessage) : null" @blur="if (col.normalize) draft[col.name] = col.normalize(draft[col.name])" :aria-invalid="itemFieldError === col.name" />
               </template>
               <p x-h-field-description x-show="col.maxLength && String(draft[col.name] ?? '').length >= col.maxLength" x-text="T('$projectName:${tprefix}.messages.maxLengthReached', col.maxLength === 1 ? 'Maximum {{count}} character' : 'Maximum {{count}} characters', { count: col.maxLength })"></p>
               <p x-h-field-description x-show="col.description" x-text="col.description ? T(col.descriptionTkey, col.description) : ''"></p>

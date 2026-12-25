@@ -19,7 +19,11 @@ import java.util.Locale;
  */
 enum PageAccess {
 
-    /** Anyone, under {@code /public/pages/}: the pages a search engine and a shared cache may keep. */
+    /**
+     * Anyone, under {@code /public/pages/}: the pages a search engine and a shared cache may keep. A
+     * route a project's {@code .access} constraint reserves for a role is not one of them (see
+     * {@link ReservedRoutes}).
+     */
     PUBLIC("/public/pages/", "/public/web/"),
 
     /**

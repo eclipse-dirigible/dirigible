@@ -132,8 +132,8 @@ class EventOutboxOriginatingUserTest {
             record(List.of(new DomainEvent(TOPIC, "{}")));
         }
 
-        // The relay job's thread has no user of its own.
-        outbox.relay();
+        // What the relay has the outbox do, on this thread: the static mock answers on no other.
+        outbox.sendPage();
 
         assertThat(publishedAs).containsExactly("alice");
         assertThat(count()).isZero();
@@ -145,7 +145,7 @@ class EventOutboxOriginatingUserTest {
         record(List.of(new DomainEvent(TOPIC, "{}")));
 
         assertThat(storedUsers()).containsExactly((String) null);
-        outbox.relay();
+        outbox.sendPage();
 
         assertThat(publishedAs).containsExactly((String) null);
     }
@@ -182,7 +182,7 @@ class EventOutboxOriginatingUserTest {
         }
         assertThat(storedLanguages()).containsExactly("bg");
 
-        outbox.relay();
+        outbox.sendPage();
 
         assertThat(publishedAs).containsExactly("alice");
         assertThat(publishedIn).containsExactly("bg");
@@ -196,7 +196,7 @@ class EventOutboxOriginatingUserTest {
         }
 
         assertThat(storedLanguages()).containsExactly((String) null);
-        outbox.relay();
+        outbox.sendPage();
 
         assertThat(publishedIn).containsExactly((String) null);
     }
@@ -237,7 +237,7 @@ class EventOutboxOriginatingUserTest {
                     + "', '{}', CURRENT_TIMESTAMP, 0, DATEADD('MINUTE', -5, CURRENT_TIMESTAMP), NULL, 'bob')");
         }
 
-        outbox.relay();
+        outbox.sendPage();
         assertThat(publishedAs).containsExactly("bob");
         assertThat(publishedIn).containsExactly((String) null);
 
@@ -262,7 +262,7 @@ class EventOutboxOriginatingUserTest {
                     + "', '{}', CURRENT_TIMESTAMP, 0, DATEADD('MINUTE', -5, CURRENT_TIMESTAMP), NULL)");
         }
 
-        outbox.relay();
+        outbox.sendPage();
         assertThat(publishedAs).containsExactly((String) null);
 
         try (OriginatingUser.Binding binding = OriginatingUser.bind("alice", "bg")) {

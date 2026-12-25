@@ -10,6 +10,8 @@
 package org.eclipse.dirigible.components.engine.cms.documents;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -20,10 +22,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.function.BooleanSupplier;
 
 import org.eclipse.dirigible.components.engine.cms.CmisFolder;
+import org.eclipse.dirigible.components.engine.cms.CmisObjectNotFoundException;
 import org.eclipse.dirigible.components.engine.cms.ObjectType;
 import org.eclipse.dirigible.components.engine.cms.access.CmsAccessService;
 import org.eclipse.dirigible.components.engine.cms.service.CmsService;
@@ -67,10 +71,21 @@ class DocumentsServiceRenameFailureTest {
     }
 
     @Test
-    void theLandedCheckSaysNoWhenTheProviderAnswersTheNewNameWithAnException() throws Exception {
-        when(cmsService.getObjectByPath("/renamed")).thenThrow(new IOException("Object with id: /renamed does not exist"));
+    void theLandedCheckSaysNoWhenTheProviderSaysTheNewNameHoldsNothing() throws Exception {
+        when(cmsService.getObjectByPath("/renamed")).thenThrow(new CmisObjectNotFoundException("/renamed"));
 
         assertFalse(landedCheck().getAsBoolean());
+    }
+
+    @Test
+    void theLandedCheckDoesNotAnswerWhenTheStoreCouldNotBeAsked() throws Exception {
+        IOException outage = new IOException("the store does not answer");
+        when(cmsService.getObjectByPath("/renamed")).thenThrow(outage);
+        BooleanSupplier landed = landedCheck();
+
+        UncheckedIOException unanswered = assertThrows(UncheckedIOException.class, landed::getAsBoolean);
+
+        assertSame(outage, unanswered.getCause());
     }
 
     private BooleanSupplier landedCheck() throws Exception {

@@ -31,13 +31,14 @@ import jakarta.servlet.http.HttpServletRequest;
 /**
  * The public end of a share link (issue #8613): {@code GET /public/share/<token>}, answered without
  * a user. It is the only route this feature mounts under the public prefix, and it does one thing -
- * stream the one stored file the token was created for.
+ * stream the one stored file the token serves: the copy it was created with, or - when its entity
+ * declared {@code share: serves: latest} (#9566) - its record's newest stored copy.
  *
  * <p>
  * It is reachable by anybody, so it gives nothing away: an unknown, expired or revoked token, a
  * token of another tenant, and a link whose file is gone are one and the same 404 with no body. It
- * reads no session and creates none, starts nothing, and the file it serves was fixed when the link
- * was created - there is no parameter that selects another.
+ * reads no session and creates none, starts nothing, and the file it serves is decided by the link
+ * and its entity's declaration - there is no parameter that selects another.
  */
 @RestController
 @RequestMapping(BaseEndpoint.PREFIX_ENDPOINT_PUBLIC + "share")
@@ -81,11 +82,11 @@ class ShareEndpoint {
             long missWait = rateLimiter.miss(address);
             return missWait > 0 ? tooManyRequests(missWait) : hardened(ResponseEntity.status(HttpStatus.NOT_FOUND)).build();
         }
-        ShareLink link = opened.get()
-                               .link();
-        String fileName = link.fileName() == null || link.fileName()
-                                                         .isBlank() ? FALLBACK_FILE_NAME : link.fileName();
-        MediaType mediaType = mediaType(link.contentType());
+        ShareSubject.SharedFile file = opened.get()
+                                             .file();
+        String fileName = file.fileName() == null || file.fileName()
+                                                         .isBlank() ? FALLBACK_FILE_NAME : file.fileName();
+        MediaType mediaType = mediaType(file.contentType());
         // Only a PDF is shown in the reader's browser. Anything else a caller of the SDK may have
         // linked is handed over as a download: a file rendered inline is rendered on this origin.
         ContentDisposition.Builder disposition =

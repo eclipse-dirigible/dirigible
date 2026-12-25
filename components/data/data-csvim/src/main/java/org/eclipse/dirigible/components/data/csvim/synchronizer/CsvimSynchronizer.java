@@ -157,6 +157,7 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
 
         try {
             Csvim maybe = getService().findByKey(csvim.getKey());
+            List<CsvFile> dropped = List.of();
             if (maybe != null) {
                 csvim.setId(maybe.getId());
                 csvim.getFiles()
@@ -167,13 +168,43 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
                                                .getId());
                          }
                      });
+                dropped = droppedFiles(maybe, csvim);
             }
             Csvim result = getService().save(csvim);
+            if (!dropped.isEmpty()) {
+                // the stored definition is what a tenant created later is initialized from: a file the
+                // definition no longer names must not stay in it, or that tenant's import asks for a CSV
+                // that is gone and fails
+                csvFileService.deleteByIds(dropped.stream()
+                                                  .map(CsvFile::getId)
+                                                  .toList());
+                logger.info("CSVIM [{}] no longer names [{}]: removed from its stored definition", csvim.getLocation(), dropped.stream()
+                                                                                                                               .map(CsvFile::getFile)
+                                                                                                                               .toList());
+            }
             return List.of(result);
         } catch (Exception e) {
             logger.error("Failed to save CSVIM [{}], content: [{}]", csvim, new String(content), e);
             throw new ParseException(e.getMessage(), 0);
         }
+    }
+
+    /**
+     * The files a stored definition holds that the definition as it now reads no longer names.
+     *
+     * @param stored the definition as stored
+     * @param parsed the definition as it now reads
+     * @return the stored files to remove
+     */
+    static List<CsvFile> droppedFiles(Csvim stored, Csvim parsed) {
+        if (stored.getFiles() == null) {
+            return List.of();
+        }
+        return stored.getFiles()
+                     .stream()
+                     .filter(file -> file.getId() != null && parsed.getFileByKey(file.getKey())
+                                                                   .isEmpty())
+                     .toList();
     }
 
     /**
@@ -315,11 +346,9 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
                             return true;
                         }
                         case UPDATED: {
-                            if (importGuard.guards(csvim)) {
-                                // the row is shared by the tenants and reads UPDATED once the first of them is
-                                // done: a tenant an interrupted update did not reach is completed here (#9570)
-                                importCsvim(csvim);
-                            }
+                            // the row is shared by the tenants and reads UPDATED once the first of them is
+                            // done: a tenant an interrupted update did not reach is completed here (#9570)
+                            importCsvim(csvim);
                             return true;
                         }
                     }
@@ -374,11 +403,9 @@ public class CsvimSynchronizer extends MultitenantBaseSynchronizer<Csvim, Long> 
             // a demo seed reaches only a tenant with empty tables (#9323); the decision is logged once
             return;
         }
-        if (!importGuard.guards(csvim)) {
-            importFiles(csvim, csvFiles);
-            return;
-        }
-        // taken before the files are read: a change that lands meanwhile differs from it and is imported
+        // every csvim, not only a demo: otherwise a new container checks each row of an unchanged one
+        // again, for every tenant (#9631). Taken before the files are read: a change that lands
+        // meanwhile differs from it and is imported.
         String checksum = CsvimChecksum.of(csvim, csvimProcessor);
         if (importGuard.hasImported(csvim, checksum)) {
             logger.debug("Skipping [{}]: the tenant has imported this content already", csvim.getKey());

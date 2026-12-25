@@ -219,10 +219,11 @@ class EventOutboxDispatchModeTest {
         outbox.stop();
 
         assertThat(count()).isEqualTo(1);
+        outbox = outbox();
         outbox.relay();
 
+        awaitOutboxEmpty();
         assertThat(published).containsExactly("one");
-        assertThat(count()).isZero();
     }
 
     @Test

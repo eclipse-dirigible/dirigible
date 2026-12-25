@@ -14,6 +14,7 @@ import org.apache.camel.Exchange;
 import org.apache.camel.Message;
 import org.apache.camel.Processor;
 import org.apache.camel.support.CamelContextHelper;
+import org.eclipse.dirigible.components.base.context.ThreadLanguage;
 import org.eclipse.dirigible.components.base.script.ScriptEngineUnavailableException;
 import org.eclipse.dirigible.components.tracing.TaskState;
 import org.eclipse.dirigible.components.tracing.TaskStateUtil;
@@ -32,6 +33,15 @@ class DirigibleJavaScriptProcessor implements Processor {
 
     @Override
     public void process(Exchange exchange) {
+        // The exchange ends with the language the thread had when it started (#9693): the script it runs
+        // may set one (the deprecated User.setLanguage) and not clear it, and the next exchange on the
+        // thread would read in it. Restored, not cleared - a route a request started keeps its language.
+        try (ThreadLanguage.Scope restore = ThreadLanguage.keep()) {
+            invokeScript(exchange);
+        }
+    }
+
+    private void invokeScript(Exchange exchange) {
         TaskState taskState = null;
         if (TracingFacade.isTracingEnabled()) {
             Map<String, String> input = TaskStateUtil.getVariables(exchange.getVariables());

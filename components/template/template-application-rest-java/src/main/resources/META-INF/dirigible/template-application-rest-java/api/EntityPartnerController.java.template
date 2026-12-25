@@ -373,15 +373,20 @@ public class ${name}PartnerController {
 #else
         entity.${partnerProperty} = existing.${partnerProperty};
 #end
-#foreach($sensitive in $sensitiveProperties)
+#foreach($property in $properties)
+#if($sensitiveProperties.contains($property.name) && $property.followsKind)
+        // Not writable here, and it follows other values: the repository keeps it or follows them.
+        entity.${property.name} = null;
+#elseif($sensitiveProperties.contains($property.name))
         // Sensitive fields are not writable here - the stored value is kept.
-        entity.${sensitive} = existing.${sensitive};
+        entity.${property.name} = existing.${property.name};
+#end
 #end
 #foreach($property in $properties)
 #if($property.roleWrite)
         // Role-scoped field: a caller outside its roles keeps the stored value.
         if (!isInAnyRole("${property.roleWrite}")) {
-            entity.${property.name} = existing.${property.name};
+            entity.${property.name} = #if($property.followsKind)null#{else}existing.${property.name}#end;
         }
 #end
 #end
@@ -1053,10 +1058,11 @@ public class ${name}PartnerController {
 ## A required value the PLATFORM supplies is not the caller's to send: the generated repository fills a
 ## document number and a uuid on insert, so demanding them here would refuse every create of a numbered
 ## document with a message about a field no form has (#7099). A relation defaulting from a flag
-## (`init: { flag: }`, #8683) is filled there too; with no holder the repository refuses it by name.
+## (`init: { flag: }`, #8683) is filled there too; with no holder the repository refuses it by name - and
+## so is one read off a related row (`init: { from:, valueFrom: }`, #9305).
 ## So is a read-only following relation (#9475): the repository derives it, and refuses one that
 ## finds no record by the field it follows.
-#set($requiredChecked = $property.isRequiredProperty && !$property.dataDefaultValue && !$property.relationshipInitFlag && !$property.numberStampOnCreate && !$property.generatedUuid && $property.followsDerived != "true")
+#set($requiredChecked = $property.isRequiredProperty && !$property.dataDefaultValue && !$property.relationshipInitFlag && !$property.relationshipInitFrom && !$property.numberStampOnCreate && !$property.generatedUuid && $property.followsDerived != "true")
 #if($requiredChecked)
 ## A whitespace-only text value is no value (#7719) - the repository trims it to empty on the write.
         if (entity.${property.name} == null#if($property.dataTypeJavaClass == "String") || org.eclipse.dirigible.sdk.db.Normalize.isBlank(entity.${property.name})#end) {

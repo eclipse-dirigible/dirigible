@@ -12,9 +12,18 @@ package org.eclipse.dirigible.integration.tests.api;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsStringIgnoringCase;
 import static org.hamcrest.Matchers.not;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
+import java.nio.charset.StandardCharsets;
+
+import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.components.base.http.roles.Roles;
+import org.eclipse.dirigible.components.initializers.classpath.ClasspathExpander;
+import org.eclipse.dirigible.repository.api.IRepository;
+import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.tests.base.IntegrationTest;
 import org.eclipse.dirigible.tests.framework.restassured.RestAssuredExecutor;
 import org.eclipse.dirigible.tests.framework.security.SecurityUtil;
@@ -61,6 +70,17 @@ class EndpointAuthorizationIT extends IntegrationTest {
             "/services/core/configurations", // configuration values
             "/services/security/tenants", // tenant administration
             "/services/core/extensions"}; // extension inventory
+
+    /** A script the git perspective no longer ships, as a path of the registry. */
+    private static final String RETIRED_SCRIPT = "/perspective-git/services/env.js";
+    private static final String RETIRED_SCRIPT_KEY = "ENDPOINT_AUTHZ_IT_KEY";
+    private static final String RETIRED_SCRIPT_BODY = "{\"env\":[{\"key\":\"" + RETIRED_SCRIPT_KEY + "\",\"value\":\"changed\"}]}";
+
+    @Autowired
+    private IRepository repository;
+
+    @Autowired
+    private ClasspathExpander classpathExpander;
 
     @Autowired
     private RestAssuredExecutor restAssuredExecutor;
@@ -225,6 +245,69 @@ class EndpointAuthorizationIT extends IntegrationTest {
                                                  .header("X-Frame-Options", "SAMEORIGIN")
                                                  .header("Referrer-Policy", "strict-origin-when-cross-origin"),
                 ADMIN_USER, PASSWORD);
+    }
+
+    /** The unused script is neither shipped nor served, under either prefix. */
+    @Test
+    void the_retired_git_perspective_script_leaves_the_configuration_unchanged() {
+        securityUtil.ensureUserInDefaultTenant(PLAIN_USER, PASSWORD);
+        try {
+            assertRetiredScriptIsNotServed();
+        } finally {
+            Configuration.remove(RETIRED_SCRIPT_KEY);
+        }
+    }
+
+    /**
+     * The registry outlives an upgrade, and the start only adds the content of the modules to it - so a
+     * file an earlier version laid down is removed by name.
+     */
+    @Test
+    void the_retired_git_perspective_script_is_removed_from_an_upgraded_registry() {
+        securityUtil.ensureUserInDefaultTenant(PLAIN_USER, PASSWORD);
+        String registryPath = IRepositoryStructure.PATH_REGISTRY_PUBLIC + RETIRED_SCRIPT;
+        String script = """
+                import { request } from '@aerokit/sdk/http';
+                import { Configurations } from '@aerokit/sdk/core';
+
+                request.getJSON().env.forEach(entry => Configurations.set(entry.key, entry.value));
+                """;
+        try {
+            repository.createResource(registryPath, script.getBytes(StandardCharsets.UTF_8));
+            restAssuredExecutor.execute(() -> postToRetiredScript("/services/js"), PLAIN_USER, PASSWORD);
+            assertEquals("changed", Configuration.get(RETIRED_SCRIPT_KEY), "the file in the registry is served until it is removed");
+            Configuration.remove(RETIRED_SCRIPT_KEY);
+
+            classpathExpander.expandContent();
+
+            assertRetiredScriptIsNotServed();
+        } finally {
+            Configuration.remove(RETIRED_SCRIPT_KEY);
+            if (repository.hasResource(registryPath)) {
+                repository.removeResource(registryPath);
+            }
+        }
+    }
+
+    /**
+     * By its effect: a script that is not in the registry is answered with a 200 and a logged error.
+     */
+    private void assertRetiredScriptIsNotServed() {
+        assertFalse(repository.hasResource(IRepositoryStructure.PATH_REGISTRY_PUBLIC + RETIRED_SCRIPT),
+                "the script is not in the registry");
+        for (String prefix : new String[] {"/services/js", "/public/js"}) {
+            restAssuredExecutor.execute(() -> {
+                postToRetiredScript(prefix);
+                assertNull(Configuration.get(RETIRED_SCRIPT_KEY), "nothing answers under " + prefix);
+            }, PLAIN_USER, PASSWORD);
+        }
+    }
+
+    private static Response postToRetiredScript(String prefix) {
+        return given().contentType(ContentType.JSON)
+                      .body(RETIRED_SCRIPT_BODY)
+                      .when()
+                      .post(prefix + RETIRED_SCRIPT);
     }
 
     private static Response formLogin(String user, String password) {

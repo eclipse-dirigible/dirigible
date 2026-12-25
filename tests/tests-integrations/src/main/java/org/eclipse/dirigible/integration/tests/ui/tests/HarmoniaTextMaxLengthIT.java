@@ -95,6 +95,10 @@ class HarmoniaTextMaxLengthIT extends UserInterfaceIntegrationTest {
             return input ? input.value : 'not-rendered';
             """;
 
+    /** The role attribute of the Name and Code inputs, empty where there is none (#9624). */
+    private static final String ROLES =
+            "return ['f_Name', 'f_Code'].map(id => document.getElementById(id).getAttribute('role') || '').join('|');";
+
     /** The visible length hint of the field holding the input {@code %s}, or empty when none shows. */
     private static final String LENGTH_HINT = """
             var field = document.getElementById('%s').closest('[x-h-field]');
@@ -164,6 +168,15 @@ class HarmoniaTextMaxLengthIT extends UserInterfaceIntegrationTest {
                                 return ['f_Name', 'f_Code', 'f_Opened', 'f_Capacity'].map(id => document.getElementById(id).getAttribute('autocomplete')).join('|');
                                 """),
                 "every input of the rendered form must carry autocomplete=\"off\"");
+        // #9624: Chrome's address autofill ignores autocomplete="off" - it offered the signed-in person's
+        // own name on Name. role="presentation" keeps a text input out of Chrome's field-type heuristics,
+        // and a screen reader still meets a text box, because the input is focusable.
+        assertEquals("presentation|presentation", Selenide.executeJavaScript(ROLES),
+                "the text inputs must keep out of Chrome's address autofill");
+        assertEquals("textbox", Selenide.$("#f_Name")
+                                        .toWebElement()
+                                        .getAriaRole(),
+                "an editable text input keeps its textbox role");
         Selenide.$("#f_Code")
                 .sendKeys("A".repeat(40));
         assertEquals("A".repeat(30), Selenide.executeJavaScript(CODE_VALUE), "the input must stop at the column length");

@@ -62,6 +62,12 @@ public class ExportFieldIntent {
     /** {@code xml}: write the field as an attribute of its record element. */
     private Boolean attribute;
 
+    /**
+     * {@code delimited}: quote every value of the field ({@code true}) or only one that must be
+     * ({@code false}), overriding the export's {@code quoting:} (#7912).
+     */
+    private Boolean quote;
+
     /** Text normalisation (#7925): {@code upper} or {@code lower}. */
     @SerializedName("case")
     private String textCase;
@@ -87,6 +93,14 @@ public class ExportFieldIntent {
 
     /** {@code fail}: refuse the run when the normalisation changed a letter or a digit. */
     private String onLoss;
+
+    public Boolean getQuote() {
+        return quote;
+    }
+
+    public void setQuote(Boolean quote) {
+        this.quote = quote;
+    }
 
     public String getName() {
         return name;

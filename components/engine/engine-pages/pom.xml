@@ -26,6 +26,11 @@
 			<groupId>org.eclipse.dirigible</groupId>
 			<artifactId>dirigible-components-engine-java</artifactId>
 		</dependency>
+		<!-- The access constraints: a route one of them reserves for a role is not a public page -->
+		<dependency>
+			<groupId>org.eclipse.dirigible</groupId>
+			<artifactId>dirigible-components-engine-security</artifactId>
+		</dependency>
 		<!-- The client-facing types: PageHandler, PageRequest, PageResult -->
 		<dependency>
 			<groupId>org.eclipse.dirigible</groupId>

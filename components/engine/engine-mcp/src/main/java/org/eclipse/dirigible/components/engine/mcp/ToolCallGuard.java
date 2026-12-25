@@ -108,10 +108,10 @@ class ToolCallGuard {
     }
 
     /**
-     * Makes a tool call within the limits and records it. A call over the rate limit is not made; a
-     * result larger than a result may be is withheld; a call that cannot be recorded has its result
-     * withheld too, since what is not on the record must not leave - and the proposal it stored, if
-     * any, is removed.
+     * Makes a tool call within the limits and records it. A call over the rate limit is not made, and
+     * the record takes one such refusal of a person a minute, not one per call; a result larger than a
+     * result may be is withheld; a call that cannot be recorded has its result withheld too, since what
+     * is not on the record must not leave - and the proposal it stored, if any, is removed.
      *
      * @param tool the tool
      * @param request the request the call arrived in
@@ -125,8 +125,7 @@ class ToolCallGuard {
                                  .project();
         Optional<Refusal> limited = limits.admit(caller.tenantId(), caller.username());
         if (limited.isPresent()) {
-            recordQuietly(caller, call(request, application, tool.name(), McpCall.Outcome.RATE_LIMITED, 0, calledAt), calledAt);
-            return ToolResult.refused(text(limited.get(), request));
+            return rateLimited(caller, application, tool.name(), limited.get(), request, calledAt);
         }
         ToolResult result = call.get();
         long bytes = result.text()
@@ -155,14 +154,35 @@ class ToolCallGuard {
     }
 
     /**
-     * Records a call that named no tool the endpoint offers.
+     * Records a call that named no tool the endpoint offers. Such a call counts against the rate limits
+     * like any other, so it is recorded only while the limits admit it.
      *
      * @param name the name the call gave
      * @param request the request the call arrived in
+     * @return the refusal of a call over the rate limit, empty when the call was counted and recorded
      */
-    void unknown(String name, HttpServletRequest request) {
+    Optional<ToolResult> unknown(String name, HttpServletRequest request) {
         Instant calledAt = clock.instant();
-        recordQuietly(callerOf(request), call(request, null, name, McpCall.Outcome.UNKNOWN_TOOL, 0, calledAt), calledAt);
+        McpCaller caller = callerOf(request);
+        Optional<Refusal> limited = limits.admit(caller.tenantId(), caller.username());
+        if (limited.isPresent()) {
+            return Optional.of(rateLimited(caller, null, name, limited.get(), request, calledAt));
+        }
+        recordQuietly(caller, call(request, null, name, McpCall.Outcome.UNKNOWN_TOOL, 0, calledAt), calledAt);
+        return Optional.empty();
+    }
+
+    /**
+     * Refuses a call over a rate limit. The refused calls are not counted, so the record takes the
+     * first of a person within a minute and leaves out the ones that follow: what is refused cannot
+     * grow the record.
+     */
+    private ToolResult rateLimited(McpCaller caller, String application, String tool, Refusal refusal, HttpServletRequest request,
+            Instant calledAt) {
+        if (limits.recordsRefusal(caller.tenantId(), caller.username())) {
+            recordQuietly(caller, call(request, application, tool, McpCall.Outcome.RATE_LIMITED, 0, calledAt), calledAt);
+        }
+        return ToolResult.refused(text(refusal, request));
     }
 
     private McpCallRecord.Call call(HttpServletRequest request, String application, String tool, McpCall.Outcome outcome, long bytes,

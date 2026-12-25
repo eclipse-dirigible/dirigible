@@ -13,13 +13,19 @@ import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -31,13 +37,17 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 import org.eclipse.dirigible.components.base.callable.CallableNoResultAndNoException;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.engine.mcp.administration.McpTenantAccessService;
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
+import org.eclipse.dirigible.components.security.service.RoleService;
 import org.eclipse.dirigible.components.tenants.domain.User;
+import org.eclipse.dirigible.components.tenants.service.UserService;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.IResource;
@@ -51,6 +61,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.annotation.DirtiesContext;
+import io.restassured.path.json.JsonPath;
+import io.restassured.response.ValidatableResponse;
 import io.modelcontextprotocol.modern.McpSchema.CallToolResult;
 import io.modelcontextprotocol.modern.McpSchema.TextContent;
 import io.modelcontextprotocol.modern.McpSchema.Tool;
@@ -71,21 +83,18 @@ import io.modelcontextprotocol.modern.client.transport.McpHttpRequestCustomizer;
  * tool confirms. A confirmed proposal is the application's own write - its validations refuse it,
  * its history records it under the person's name with its origin kept - and one its person may no
  * longer make is refused when it is confirmed: after the role was taken away, after the record
- * moved on. A proposal nobody confirmed in time no longer waits.
+ * moved on. A proposal nobody confirmed in time no longer waits, and one whose confirmation was
+ * started and did not end is not confirmed again.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IntentProposalsIT extends IntegrationTest {
 
     private static final String WORKSPACE = "workspace";
     private static final String PROJECT = "proposaldesk";
-    private static final String PROJECT_PATH = IRepositoryStructure.PATH_USERS + "/admin/" + WORKSPACE + "/" + PROJECT;
     private static final String TICKETS = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api/ticket/TicketController";
     private static final String TRANSITIONS = "/services/java/" + PROJECT + "/gen/events/" + PROJECT + "/";
-    private static final String MCP = "/services/mcp/" + PROJECT;
     private static final String PROPOSALS = "/services/security/mcp/proposals";
     private static final String CALLS = "/services/security/mcp/administration/calls";
-    private static final String GENERATE =
-            "/services/ide/intent/generate?workspace=" + WORKSPACE + "&project=" + PROJECT + "&path=app.intent";
     private static final String PASSWORD = "intent-proposals-it-password";
     private static final String ADMIN = "admin";
     private static final String CLERK = "ticket-clerk";
@@ -189,6 +198,223 @@ class IntentProposalsIT extends IntegrationTest {
             }
             """;
 
+    private static final String REVIEW_PROJECT = "reviewdesk";
+    private static final String REVIEW_TICKETS =
+            "/services/java/" + REVIEW_PROJECT + "/gen/" + REVIEW_PROJECT + "/api/ticket/TicketController";
+    private static final String PEOPLE_PROJECT = "review-people";
+    private static final String REVIEWER = "review-clerk";
+    private static final String TICKETS_ONLY = "review-tickets-only";
+
+    /** Another model's target; its label is kept from assistants, not from the person who confirms. */
+    private static final String PEOPLE_YAML = """
+            name: people
+            description: who a ticket is given to
+
+            entities:
+              - name: Engineer
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, required: true, length: 80, tools: false }
+
+            seeds:
+              - name: engineers
+                entity: Engineer
+                rows:
+                  - { id: 1, name: "O'Neil, Ada" }
+                  - { id: 2, name: Grace_Hopper }
+            """;
+
+    /** Tools that propose a relation: of this model and of another one, by each of the three verbs. */
+    private static final String REVIEW_YAML = """
+            name: reviewdesk
+            description: tickets whose proposed changes are reviewed by name
+            languages: [en, bg]
+
+            uses:
+              - { model: people, project: review-people }
+
+            entities:
+              - name: TicketStatus
+                kind: setting
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, required: true, length: 100 }
+              - name: Category
+                multilingual: true
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, required: true, length: 80 }
+              - name: Agent
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, required: true, length: 80, visibleTo: [Dispatch] }
+              - name: Ticket
+                fields:
+                  - { name: id,    type: integer, primaryKey: true, generated: true }
+                  - { name: title, type: string, length: 80 }
+                relations:
+                  - { name: category, kind: manyToOne, to: Category }
+                  - { name: engineer, kind: manyToOne, to: Engineer, model: people }
+                  - { name: agent, kind: manyToOne, to: Agent }
+                  - { name: Status, kind: manyToOne, to: TicketStatus, function: EntityStatus, init: 1 }
+
+            transitions:
+              - name: AssignTicket
+                forEntity: Ticket
+                from: [1]
+                setStatus: 2
+                label: Assign
+                prompt:
+                  - { field: engineer, required: true }
+                  - { field: category }
+                  - { field: agent }
+
+            permissions:
+              - { role: Dispatch, description: Sees who a ticket is given to, can: [Agent:write], additive: true }
+
+            tools:
+              - { name: open_ticket, description: Opens a ticket., create: Ticket, fields: [title, category, engineer] }
+              - { name: change_ticket, description: Changes a ticket., update: Ticket, fields: [title, category, engineer, agent] }
+              - { name: assign_ticket, description: Assigns a ticket., action: AssignTicket }
+
+            seeds:
+              - name: ticket-statuses
+                entity: TicketStatus
+                rows:
+                  - { id: 1, name: Open }
+                  - { id: 2, name: Assigned }
+              - name: agents
+                entity: Agent
+                rows:
+                  - { id: 1, name: Withheld One }
+                  - { id: 2, name: Withheld Two }
+              - name: categories
+                entity: Category
+                rows:
+                  - { id: 1, name: "Water, cold" }
+                  - { id: 2, name: Power }
+              - name: categories-bg
+                entity: Category
+                language: bg
+                rows:
+                  - { id: 2, name: "Ток" }
+            """;
+
+    private static final String LONG_KEYS_PROJECT = "longkeydesk";
+    private static final String CARRIERS_PROJECT = "longkey-carriers";
+    private static final String DISPATCHER = "long-key-dispatcher";
+    /** The first key of the long-keyed targets: no int holds it. */
+    private static final long KEY_FLOOR = 3_000_000_000L;
+
+    /** Another model's target with a long key (#9797). */
+    private static final String CARRIERS_YAML = """
+            name: carriers
+            description: who carries a parcel
+
+            entities:
+              - name: Carrier
+                fields:
+                  - { name: id,   type: long, primaryKey: true, generated: { from: 3000000000 } }
+                  - { name: name, type: string, required: true, length: 80 }
+              - name: Booking
+                fields:
+                  - { name: id,    type: integer, primaryKey: true, generated: true }
+                  - { name: title, type: string, length: 80 }
+                relations:
+                  - { name: carrier, kind: manyToOne, to: Carrier }
+            """;
+
+    /**
+     * A move, create-froms and an export asked for relations, to targets of a long key and of an
+     * integer one.
+     */
+    private static final String LONG_KEYS_YAML = """
+            name: longkeydesk
+            description: parcels sent to depots whose keys no int holds
+
+            uses:
+              - { model: carriers, project: longkey-carriers }
+
+            entities:
+              - name: ParcelStatus
+                kind: setting
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, required: true, length: 100 }
+              - name: Depot
+                fields:
+                  - { name: id,   type: long, primaryKey: true, generated: { from: 3000000000 } }
+                  - { name: name, type: string, required: true, length: 80 }
+              - name: Zone
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, required: true, length: 80 }
+              - name: Parcel
+                fields:
+                  - { name: id,    type: integer, primaryKey: true, generated: true }
+                  - { name: title, type: string, length: 80 }
+                relations:
+                  - { name: depot, kind: manyToOne, to: Depot }
+                  - { name: carrier, kind: manyToOne, to: Carrier, model: carriers }
+                  - { name: zone, kind: manyToOne, to: Zone }
+                  - { name: Status, kind: manyToOne, to: ParcelStatus, function: EntityStatus, init: 1 }
+              - name: Pickup
+                fields:
+                  - { name: id,    type: integer, primaryKey: true, generated: true }
+                  - { name: title, type: string, length: 80 }
+                relations:
+                  - { name: parcel, kind: manyToOne, to: Parcel }
+                  - { name: depot, kind: manyToOne, to: Depot }
+              - name: ExportRun
+
+            transitions:
+              - name: SendParcel
+                forEntity: Parcel
+                from: [1]
+                setStatus: 2
+                label: Send
+                prompt:
+                  - { field: depot, required: true }
+                  - { field: carrier }
+                  - { field: zone }
+
+            generates:
+              - name: RequestPickup
+                from: Parcel
+                to: Pickup
+                map: { parcel: id, title: title }
+                prompt:
+                  - { field: depot, required: true }
+              - name: BookCarrier
+                from: Parcel
+                to: Booking
+                uses: carriers
+                map: { title: title }
+                prompt:
+                  - { field: carrier, required: true }
+
+            exports:
+              - name: ParcelsOfDepot
+                source: Parcel
+                format: delimited
+                lineEnding: lf
+                ledger: ExportRun
+                parameters: [{ name: depot }]
+                records:
+                  - type: line
+                    fields: [{ from: title }]
+
+            tools:
+              - { name: send_parcel, description: Sends a parcel to a depot., action: SendParcel }
+
+            seeds:
+              - name: parcel-statuses
+                entity: ParcelStatus
+                rows:
+                  - { id: 1, name: New }
+                  - { id: 2, name: Sent }
+            """;
+
     @LocalServerPort
     private int port;
 
@@ -206,6 +432,12 @@ class IntentProposalsIT extends IntegrationTest {
 
     @Autowired
     private SecurityUtil securityUtil;
+
+    @Autowired
+    private RoleService roleService;
+
+    @Autowired
+    private UserService userService;
 
     @Autowired
     private DataSourcesManager dataSourcesManager;
@@ -517,6 +749,46 @@ class IntentProposalsIT extends IntegrationTest {
                                          .body("messageKey", equalTo("application-core:refusals.mcp.proposalExpired")));
         assertThat(ticketCount()).isEqualTo(2);
 
+        // --- a confirmation that was started and did not end - an instance that stopped - is not run
+        // again:
+        // the change may have been made, so its person is told and can only dismiss the proposal
+        long interrupted = idOf(assistant.tool("open_ticket")
+                                         .arguments(Map.of("Subject", "Perhaps already opened"))
+                                         .call());
+        asPerson(CLERK, () -> given().when()
+                                     .get(PROPOSALS + "/" + interrupted)
+                                     .then()
+                                     .statusCode(200)
+                                     .body("confirmationStartedAt", nullValue()));
+        startConfirmation(interrupted);
+        asPerson(CLERK, () -> given().when()
+                                     .get(PROPOSALS)
+                                     .then()
+                                     .body("find { it.id == " + interrupted + " }.confirmationStartedAt", notNullValue()));
+        asPersonOnce(CLERK, () -> given().when()
+                                         .post(PROPOSALS + "/" + interrupted + "/confirm")
+                                         .then()
+                                         .statusCode(409)
+                                         .body("messageKey", equalTo("application-core:refusals.mcp.proposalStarted")));
+        assertThat(ticketCount()).isEqualTo(2);
+        asPersonOnce(CLERK, () -> given().when()
+                                         .post(PROPOSALS + "/" + interrupted + "/dismiss")
+                                         .then()
+                                         .statusCode(200)
+                                         .body("mayHaveChanged", equalTo(true)));
+        asPerson(CLERK, () -> given().when()
+                                     .get(PROPOSALS + "/" + interrupted)
+                                     .then()
+                                     .statusCode(404));
+
+        // --- two confirmations at the same moment make one change
+        long twice = idOf(assistant.tool("open_ticket")
+                                   .arguments(Map.of("Subject", "Opened once"))
+                                   .call());
+        assertThat(confirmTwiceAtOnce(twice)).containsOnlyOnce(200)
+                                             .allMatch(status -> status == 200 || status == 404 || status == 409);
+        assertThat(ticketCount()).isEqualTo(3);
+
         // --- a role taken away: what the person may no longer do is refused when it is confirmed
         long afterwards = idOf(assistant.tool("open_ticket")
                                         .arguments(Map.of("Subject", "Proposed while still a clerk"))
@@ -526,7 +798,7 @@ class IntentProposalsIT extends IntegrationTest {
                                          .post(PROPOSALS + "/" + afterwards + "/confirm")
                                          .then()
                                          .statusCode(403));
-        assertThat(ticketCount()).isEqualTo(2);
+        assertThat(ticketCount()).isEqualTo(3);
         // and the assistant is no longer offered what the person may no longer do
         assertThat(toolsOf(assistant(CLERK, PASSWORD))).isEmpty();
 
@@ -539,12 +811,233 @@ class IntentProposalsIT extends IntegrationTest {
                                              equalTo(List.of("CONFIRMED", "PROPOSED")))
                                      .body("calls.findAll { it.proposalId == " + urgent + " }.outcome",
                                              equalTo(List.of("DISMISSED", "REFUSED", "PROPOSED")))
+                                     .body("calls.findAll { it.proposalId == " + interrupted + " }.outcome",
+                                             equalTo(List.of("INTERRUPTED", "PROPOSED")))
                                      .body("calls.findAll { it.proposalId == " + closing + " }.outcome",
                                              equalTo(List.of("REFUSED", "PROPOSED")))
                                      .body("calls.findAll { it.proposalId == " + afterwards + " }.outcome",
                                              equalTo(List.of("REFUSED", "PROPOSED")))
                                      .body("calls.findAll { it.proposalId == " + opening + " }.person", everyItem(equalTo(CLERK)))
                                      .body("toString()", not(containsString("jams on every page"))));
+    }
+
+    /**
+     * The person who confirms reads what a relation points at, not its id (#9728): of this model and of
+     * another one, for a create, an update and a transition - and which record is changed. What they
+     * may not read, and a record that does not exist, stays the id that was proposed.
+     */
+    @Test
+    void a_review_names_the_record_and_what_its_relations_point_at() {
+        generateProject(PEOPLE_PROJECT, PEOPLE_YAML);
+        generateProject(REVIEW_PROJECT, REVIEW_YAML);
+        publishProject(PEOPLE_PROJECT);
+        publishProject(REVIEW_PROJECT);
+        synchronizationProcessor.forceProcessSynchronizers();
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get("/services/ide/problems")
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("findAll { it.location.startsWith('/" + REVIEW_PROJECT + "/') }", empty()));
+        userService.assignUserRoles(securityUtil.createUserInDefaultTenant(REVIEWER, PASSWORD),
+                roleService.findByName(REVIEW_PROJECT + ".Ticket.TicketFullAccess"),
+                roleService.findByName(REVIEW_PROJECT + ".Category.CategoryReadOnly"),
+                roleService.findByName(REVIEW_PROJECT + ".Agent.AgentReadOnly"),
+                roleService.findByName(PEOPLE_PROJECT + ".Engineer.EngineerReadOnly"));
+        securityUtil.createUserInDefaultTenant(TICKETS_ONLY, PASSWORD, REVIEW_PROJECT + ".Ticket.TicketFullAccess");
+        int leak = create(REVIEW_TICKETS, "{\"Title\":\"Leak_1, north\",\"Category\":1,\"Engineer\":1,\"Agent\":1}");
+        int untitled = create(REVIEW_TICKETS, "{\"Category\":1}");
+
+        McpSyncClient assistant = assistant(REVIEW_PROJECT, REVIEWER, PASSWORD);
+        long opening = proposalOf(assistant, "open_ticket", Map.of("Title", "Outage", "Category", 2, "Engineer", 2));
+        asPerson(REVIEWER, () -> review(opening).body("subject", equalTo("Ticket"))
+                                                .body(field("Category", "proposed"), equalTo(2))
+                                                .body(field("Category", "current"), nullValue())
+                                                .body(field("Category", "currentText"), nullValue())
+                                                .body(field("Category", "proposedText"), equalTo("Power"))
+                                                .body(field("Engineer", "proposedText"), equalTo("Grace_Hopper"))
+                                                .body(field("Title", "proposedText"), nullValue()));
+
+        long change = proposalOf(assistant, "change_ticket", Map.of("id", leak, "Category", 2, "Engineer", 2));
+        asPerson(REVIEWER, () -> review(change).body("subject", equalTo("Ticket Leak_1, north"))
+                                               .body(field("Category", "current"), equalTo(1))
+                                               .body(field("Category", "currentText"), equalTo("Water, cold"))
+                                               .body(field("Category", "proposedText"), equalTo("Power"))
+                                               .body(field("Engineer", "currentText"), equalTo("O'Neil, Ada"))
+                                               .body(field("Engineer", "proposedText"), equalTo("Grace_Hopper")));
+        // in the language of the person who reads it
+        asPerson(REVIEWER, () -> given().header("Accept-Language", "bg")
+                                        .when()
+                                        .get(PROPOSALS + "/" + change)
+                                        .then()
+                                        .statusCode(200)
+                                        .body(field("Category", "proposedText"), equalTo("Ток")));
+
+        long assigning = proposalOf(assistant, "assign_ticket", Map.of("id", leak, "Engineer", 2, "Category", 2));
+        asPerson(REVIEWER, () -> review(assigning).body("subject", equalTo("Assign Leak_1, north"))
+                                                  .body(field("Engineer", "current"), equalTo(1))
+                                                  .body(field("Engineer", "currentText"), equalTo("O'Neil, Ada"))
+                                                  .body(field("Engineer", "proposedText"), equalTo("Grace_Hopper"))
+                                                  .body(field("Category", "currentText"), equalTo("Water, cold"))
+                                                  .body(field("Category", "proposedText"), equalTo("Power")));
+
+        // a label the person may read the record of, but not itself
+        for (String tool : List.of("change_ticket", "assign_ticket")) {
+            long withheld = proposalOf(assistant, tool, Map.of("id", leak, "Engineer", 2, "Agent", 2));
+            asPerson(REVIEWER, () -> review(withheld).body(field("Agent", "current"), equalTo(1))
+                                                     .body(field("Agent", "proposed"), equalTo(2))
+                                                     .body(field("Agent", "currentText"), nullValue())
+                                                     .body(field("Agent", "proposedText"), nullValue())
+                                                     .body(field("Engineer", "proposedText"), equalTo("Grace_Hopper")));
+        }
+
+        // a record without a label is named by its id, and one that does not exist by the id proposed
+        for (String tool : List.of("change_ticket", "assign_ticket")) {
+            long missing = proposalOf(assistant, tool, Map.of("id", untitled, "Category", 99, "Engineer", 99));
+            asPerson(REVIEWER, () -> review(missing).body("subject", endsWith(" " + untitled))
+                                                    .body(field("Category", "currentText"), equalTo("Water, cold"))
+                                                    .body(field("Category", "proposed"), equalTo(99))
+                                                    .body(field("Category", "proposedText"), nullValue())
+                                                    .body(field("Engineer", "proposed"), equalTo(99))
+                                                    .body(field("Engineer", "proposedText"), nullValue()));
+        }
+
+        // who may write the tickets and read nothing they point at reviews the ids
+        McpSyncClient limited = assistant(REVIEW_PROJECT, TICKETS_ONLY, PASSWORD);
+        for (String tool : List.of("change_ticket", "assign_ticket")) {
+            long blind = proposalOf(limited, tool, Map.of("id", leak, "Category", 2, "Engineer", 2));
+            asPerson(TICKETS_ONLY, () -> review(blind).body("subject", endsWith(" Leak_1, north"))
+                                                      .body(field("Category", "current"), equalTo(1))
+                                                      .body("fields.currentText", everyItem(nullValue()))
+                                                      .body("fields.proposedText", everyItem(nullValue())));
+        }
+    }
+
+    /**
+     * #9797: an input that asks for a relation takes the key of its target whatever the key's type - by
+     * the button, by a confirmed proposal and by a create-from.
+     */
+    @Test
+    void a_relation_input_takes_a_key_no_int_holds() {
+        generateProject(CARRIERS_PROJECT, CARRIERS_YAML);
+        generateProject(LONG_KEYS_PROJECT, LONG_KEYS_YAML);
+        publishProject(CARRIERS_PROJECT);
+        publishProject(LONG_KEYS_PROJECT);
+        synchronizationProcessor.forceProcessSynchronizers();
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get("/services/ide/problems")
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("findAll { it.location.startsWith('/" + LONG_KEYS_PROJECT + "/') }", empty()));
+        userService.assignUserRoles(securityUtil.createUserInDefaultTenant(DISPATCHER, PASSWORD),
+                roleService.findByName(LONG_KEYS_PROJECT + ".Parcel.ParcelFullAccess"),
+                roleService.findByName(LONG_KEYS_PROJECT + ".Depot.DepotReadOnly"));
+        String api = "/services/java/" + LONG_KEYS_PROJECT + "/gen/" + LONG_KEYS_PROJECT + "/api/";
+        String events = "/services/java/" + LONG_KEYS_PROJECT + "/gen/events/" + LONG_KEYS_PROJECT + "/";
+        String parcels = api + "parcel/ParcelController";
+        long depot = createKey(api + "depot/DepotController", "{\"Name\":\"North\"}");
+        long carrier =
+                createKey("/services/java/" + CARRIERS_PROJECT + "/gen/carriers/api/carrier/CarrierController", "{\"Name\":\"Post\"}");
+        int zone = create(api + "zone/ZoneController", "{\"Name\":\"A\"}");
+        assertThat(List.of(depot, carrier)).allMatch(key -> key >= KEY_FLOOR);
+
+        // the button: a key as the dialog's dropdown sends it, as text, and as a number
+        int byButton = create(parcels, "{\"Title\":\"By button\"}");
+        run(events + "SendParcelTransition/run", "{\"id\":" + byButton + ",\"values\":{\"Depot\":\"" + depot + "\",\"Carrier\":" + carrier
+                + ",\"Zone\":\"" + zone + "\"}}").statusCode(200);
+        sent(parcels, byButton, depot, carrier, zone);
+
+        // an integer key still takes none beyond its range, and a key of no record is still refused
+        int refused = create(parcels, "{\"Title\":\"Refused\"}");
+        run(events + "SendParcelTransition/run",
+                "{\"id\":" + refused + ",\"values\":{\"Depot\":" + depot + ",\"Zone\":" + KEY_FLOOR + "}}").statusCode(400)
+                                                                                                           .body("field", equalTo("Zone"));
+        run(events + "SendParcelTransition/run", "{\"id\":" + refused + ",\"values\":{\"Depot\":" + (depot + 99) + "}}").statusCode(400)
+                                                                                                                        .body("field",
+                                                                                                                                equalTo("Depot"));
+
+        // the tool: its schema names the type of each key, and the confirmed proposal writes it
+        McpSyncClient assistant = assistant(LONG_KEYS_PROJECT, DISPATCHER, PASSWORD);
+        Map<String, Map<String, Object>> inputs = properties(toolsOf(assistant).get("send_parcel")
+                                                                               .inputSchema());
+        assertThat(inputs.get("Depot")).containsEntry("format", "int64");
+        assertThat(inputs.get("Carrier")).containsEntry("format", "int64");
+        assertThat(inputs.get("Zone")).containsEntry("format", "int32");
+        int byProposal = create(parcels, "{\"Title\":\"By proposal\"}");
+        long proposal = proposalOf(assistant, "send_parcel", Map.of("id", byProposal, "Depot", depot, "Carrier", carrier, "Zone", zone));
+        asPerson(DISPATCHER, () -> review(proposal).body(field("Depot", "proposed"), equalTo(depot))
+                                                   .body(field("Depot", "proposedText"), equalTo("North")));
+        asPersonOnce(DISPATCHER, () -> given().when()
+                                              .post(PROPOSALS + "/" + proposal + "/confirm")
+                                              .then()
+                                              .statusCode(200));
+        sent(parcels, byProposal, depot, carrier, zone);
+
+        // a create-from asks for its target's relations by the same grammar
+        assertThat(
+                created(events + "RequestPickupGenerate/run", "{\"id\":" + byButton + ",\"values\":{\"Depot\":\"" + depot + "\"}}").getLong(
+                        "Depot")).isEqualTo(depot);
+        assertThat(created(events + "BookCarrierGenerate/run",
+                "{\"id\":" + byButton + ",\"values\":{\"Carrier\":\"" + carrier + "\"}}").getLong("Carrier")).isEqualTo(carrier);
+
+        // and an export filtered by a relation compares the whole key, not the int it is cut to
+        create(parcels, "{\"Title\":\"Elsewhere\"}");
+        AtomicReference<String> file = new AtomicReference<>();
+        asPersonOnce(ADMIN, () -> file.set(given().when()
+                                                  .get(events + "ParcelsOfDepotExport/download?depot=" + depot)
+                                                  .then()
+                                                  .statusCode(200)
+                                                  .extract()
+                                                  .asString()));
+        assertThat(file.get()
+                       .lines()).containsExactly("By button", "By proposal");
+    }
+
+    private void sent(String parcels, int parcel, long depot, long carrier, int zone) {
+        asPerson(ADMIN, () -> given().when()
+                                     .get(parcels + "/" + parcel)
+                                     .then()
+                                     .statusCode(200)
+                                     .body("Status", equalTo(2))
+                                     .body("Depot", equalTo(depot))
+                                     .body("Carrier", equalTo(carrier))
+                                     .body("Zone", equalTo(zone)));
+    }
+
+    /** One run of an action by the administrator, made exactly once. */
+    private ValidatableResponse run(String endpoint, String body) {
+        AtomicReference<ValidatableResponse> response = new AtomicReference<>();
+        asPersonOnce(ADMIN, () -> response.set(given().contentType("application/json")
+                                                      .body(body)
+                                                      .when()
+                                                      .post(endpoint)
+                                                      .then()));
+        return response.get();
+    }
+
+    /** The record a create-from answers. */
+    private JsonPath created(String endpoint, String body) {
+        return JsonPath.from(run(endpoint, body).statusCode(200)
+                                                .extract()
+                                                .asString());
+    }
+
+    private static long proposalOf(McpSyncClient assistant, String tool, Map<String, Object> arguments) {
+        return idOf(assistant.tool(tool)
+                             .arguments(arguments)
+                             .call());
+    }
+
+    /** What the signed-in person is shown of a proposal, read without a failure of the application. */
+    private static ValidatableResponse review(long proposal) {
+        return given().when()
+                      .get(PROPOSALS + "/" + proposal)
+                      .then()
+                      .statusCode(200)
+                      .body("reviewError", nullValue());
+    }
+
+    private static String field(String name, String property) {
+        return "fields.find { it.name == '" + name + "' }." + property;
     }
 
     /**
@@ -586,6 +1079,42 @@ class IntentProposalsIT extends IntegrationTest {
             statement.setLong(2, proposalId);
             assertEquals(1, statement.executeUpdate(), "the proposal's row");
         }
+    }
+
+    /** Leaves a proposal as an instance does that stopped while the application made the change. */
+    private void startConfirmation(long proposalId) throws SQLException {
+        try (Connection connection = dataSourcesManager.getSystemDataSource()
+                                                       .getConnection();
+                PreparedStatement statement = connection.prepareStatement(
+                        "UPDATE DIRIGIBLE_MCP_PROPOSALS SET MCPPROPOSAL_CONFIRMATION_STARTED_AT = ? WHERE MCPPROPOSAL_ID = ?")) {
+            statement.setTimestamp(1, Timestamp.from(Instant.now()));
+            statement.setLong(2, proposalId);
+            assertEquals(1, statement.executeUpdate(), "the proposal's row");
+        }
+    }
+
+    /** Confirms a proposal with two requests sent together, and answers their statuses. */
+    private List<Integer> confirmTwiceAtOnce(long proposalId) {
+        HttpRequest confirmation =
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + PROPOSALS + "/" + proposalId + "/confirm"))
+                           .header("Authorization", basic(CLERK, PASSWORD))
+                           .POST(HttpRequest.BodyPublishers.noBody())
+                           .build();
+        HttpClient person = HttpClient.newHttpClient();
+        List<CompletableFuture<Integer>> answers = Stream
+                                                         .generate(
+                                                                 () -> person.sendAsync(confirmation, HttpResponse.BodyHandlers.ofString())
+                                                                             .thenApply(HttpResponse::statusCode))
+                                                         .limit(2)
+                                                         .toList();
+        return answers.stream()
+                      .map(CompletableFuture::join)
+                      .toList();
+    }
+
+    private static String basic(String user, String password) {
+        return "Basic " + Base64.getEncoder()
+                                .encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8));
     }
 
     private void takeRolesAway(User user) throws SQLException {
@@ -642,9 +1171,12 @@ class IntentProposalsIT extends IntegrationTest {
     }
 
     private McpSyncClient assistant(String user, String password) {
-        String basic = "Basic " + Base64.getEncoder()
-                                        .encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8));
-        HttpClientMcpTransport transport = HttpClientMcpTransport.builder("http://localhost:" + port + MCP)
+        return assistant(PROJECT, user, password);
+    }
+
+    private McpSyncClient assistant(String project, String user, String password) {
+        String basic = basic(user, password);
+        HttpClientMcpTransport transport = HttpClientMcpTransport.builder("http://localhost:" + port + "/services/mcp/" + project)
                                                                  .requestCustomizer(McpHttpRequestCustomizer.fromSync((request, headers,
                                                                          context) -> headers.set("Authorization", basic)))
                                                                  .build();
@@ -653,30 +1185,44 @@ class IntentProposalsIT extends IntegrationTest {
     }
 
     private String generated(String relativePath) {
-        IResource resource = repository.getResource(PROJECT_PATH + "/" + relativePath);
+        IResource resource = repository.getResource(projectPath(PROJECT) + "/" + relativePath);
         assertThat(resource.exists()).as(relativePath)
                                      .isTrue();
         return new String(resource.getContent(), StandardCharsets.UTF_8);
     }
 
     private int create(String body) {
-        AtomicInteger id = new AtomicInteger();
+        return create(TICKETS, body);
+    }
+
+    private int create(String controller, String body) {
+        return Math.toIntExact(createKey(controller, body));
+    }
+
+    private long createKey(String controller, String body) {
+        AtomicReference<Number> id = new AtomicReference<>();
         asPersonOnce(ADMIN, () -> id.set(given().contentType("application/json")
                                                 .body(body)
                                                 .when()
-                                                .post(TICKETS)
+                                                .post(controller)
                                                 .then()
                                                 .statusCode(200)
                                                 .extract()
                                                 .path("Id")));
-        return id.get();
+        return id.get()
+                 .longValue();
     }
 
     private void generateProject() {
-        writeProjectFile("app.intent", INTENT_YAML);
+        generateProject(PROJECT, INTENT_YAML);
+    }
+
+    private void generateProject(String project, String intent) {
+        writeProjectFile(project, "app.intent", intent);
         AtomicReference<List<Map<String, Object>>> plan = new AtomicReference<>();
         restAssuredExecutor.execute(() -> plan.set(given().when()
-                                                          .post(GENERATE)
+                                                          .post("/services/ide/intent/generate?workspace=" + WORKSPACE + "&project="
+                                                                  + project + "&path=app.intent")
                                                           .then()
                                                           .statusCode(200)
                                                           .body("warnings", not(hasItem(containsString("no generation stage claims it"))))
@@ -691,14 +1237,26 @@ class IntentProposalsIT extends IntegrationTest {
     }
 
     private void publishProject() {
+        publishProject(PROJECT);
+    }
+
+    private void publishProject(String project) {
         restAssuredExecutor.execute(() -> given().when()
-                                                 .post("/services/ide/publisher/" + WORKSPACE + "/" + PROJECT + "/")
+                                                 .post("/services/ide/publisher/" + WORKSPACE + "/" + project + "/")
                                                  .then()
                                                  .statusCode(200));
     }
 
+    private static String projectPath(String project) {
+        return IRepositoryStructure.PATH_USERS + "/admin/" + WORKSPACE + "/" + project;
+    }
+
     private void writeProjectFile(String relativePath, String content) {
-        String path = PROJECT_PATH + "/" + relativePath;
+        writeProjectFile(PROJECT, relativePath, content);
+    }
+
+    private void writeProjectFile(String project, String relativePath, String content) {
+        String path = projectPath(project) + "/" + relativePath;
         IResource existing = repository.getResource(path);
         if (existing.exists()) {
             existing.setContent(content.getBytes(StandardCharsets.UTF_8));
@@ -709,12 +1267,15 @@ class IntentProposalsIT extends IntegrationTest {
 
     @AfterEach
     void cleanup() {
-        restAssuredExecutor.execute(() -> given().when()
-                                                 .delete("/services/ide/publisher/" + WORKSPACE + "/" + PROJECT)
-                                                 .then()
-                                                 .statusCode(greaterThanOrEqualTo(200)));
-        if (repository.hasCollection(PROJECT_PATH)) {
-            repository.removeCollection(PROJECT_PATH);
+        for (String project : List.of(PROJECT, REVIEW_PROJECT, PEOPLE_PROJECT, LONG_KEYS_PROJECT, CARRIERS_PROJECT)) {
+            if (!repository.hasCollection(projectPath(project))) {
+                continue;
+            }
+            restAssuredExecutor.execute(() -> given().when()
+                                                     .delete("/services/ide/publisher/" + WORKSPACE + "/" + project)
+                                                     .then()
+                                                     .statusCode(greaterThanOrEqualTo(200)));
+            repository.removeCollection(projectPath(project));
         }
         synchronizationProcessor.forceProcessSynchronizers();
     }

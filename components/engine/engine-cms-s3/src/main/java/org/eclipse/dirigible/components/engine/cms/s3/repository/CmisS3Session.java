@@ -74,6 +74,10 @@ public class CmisS3Session implements CmisSession {
      */
     @Override
     public CmisS3Object getObject(String id) throws IOException {
+        if (id.isEmpty()) {
+            // resolved to the key of the tenant's root, which is a folder whatever is stored there
+            return getRootFolder();
+        }
         if (isFolder(id)) {
             return new CmisS3Folder(id, CmisS3Utils.findCurrentFolder(id), ROOT.equals(id));
         }

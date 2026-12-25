@@ -13,12 +13,12 @@ What CI runs, and what the PR gate leaves out. The rest is in [`ci.md`](ci.md): 
 
 Each database leg is sharded into four parallel matrix jobs, selected by tag expression. The wall clock of a run is therefore its slowest shard, not the whole ~2h30 suite:
 
-- `api`: `!ui & !slow & !upgrade & !perf`, itself run as two hash partitions, `api-1` / `api-2`
-- `ui`: `ui & !slow & !sample & !camel`
+- `api`: `!ui & !slow & !upgrade & !perf`, itself run as three hash partitions, `api-1` / `api-2` / `api-3`
+- `ui`: `ui & !slow & !sample & !camel`, likewise run as `ui-1` / `ui-2`
 - `samples`: `ui & !slow & (sample | camel)`
 - `slow`: `slow`
 
-The shards partition the suite: keep them disjoint and complete when adding a tag. Measured on nightly run 34428729298 (h2 / postgresql): `api` 57 / 62 min, `slow` 42, `ui` 36 / 36, `samples` 13 / 13, against a `timeout-minutes: 90` per job.
+The shards partition the suite: keep them disjoint and complete when adding a tag. Measured on nightly run 34428729298 (h2 / postgresql): `api` 57 / 62 min, `slow` 42, `ui` 36 / 36 (58-83 by December 2026, cancelled once at the cap, hence its split), `samples` 13 / 13, against a `timeout-minutes: 90` per job.
 
 ### PR gate vs full suite (smoke / nightly split)
 
@@ -34,6 +34,12 @@ The full Selenide UI suite takes ~1.5h per database, so it does not run on every
 - A `smoke-tests` job that fails unless all four passed is the gate's single check.
 - When a partition nears its cap, go to `/5` rather than shrinking the smoke set. Keep the smoke-tagged UI set small all the same.
 
+The gate also runs **`changed-its`**: the `*IT` classes the PR adds or changes (and the IT a changed fixture folder is named after), by name and whatever their tag, once on H2 and once on PostgreSQL (#9742). So a PR's own new browser IT or PostgreSQL-sensitive IT no longer runs for the first time on master. No changed IT, no run; `upgrade` and `perf` classes stay with their own jobs. It does not find the ITs a change reaches without touching them - those are still yours to run by name.
+
+**`pr-hygiene.yml`** (every PR, and again when its description is edited) checks the description mechanically with `.github/scripts/pr-hygiene.mjs`: a non-empty body, no placeholder left unfilled, the issue of the title closed or referred to by the body, a `Depends-on: #N` that is merged (#9741).
+
 **`nightly.yml`** (cron `0 2 * * *` + `workflow_dispatch`) and **push to master** (`build.yml`) run the full suite on H2 and PostgreSQL.
 
-**A green PR gate says nothing about the `ui` / `slow` / `samples` shards or about PostgreSQL.** Before pushing, run by name the ITs your change can reach there. What to run, the local PostgreSQL recipe and the rules for writing an IT that stays green are in [`keeping-master-green.md`](keeping-master-green.md).
+**Apart from the ITs the PR itself touches, a green PR gate says nothing about the `ui` / `slow` / `samples` shards or about PostgreSQL.** Before pushing, run by name the ITs your change can reach there. What to run, the local PostgreSQL recipe and the rules for writing an IT that stays green are in [`keeping-master-green.md`](keeping-master-green.md).
+
+**`release.yml`** refuses in `preflight` a commit whose own `Build` run on master is unfinished or red (#9742); the `release-without-green-build` input releases anyway.

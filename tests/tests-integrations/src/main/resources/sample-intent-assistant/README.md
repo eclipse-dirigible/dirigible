@@ -16,18 +16,20 @@ its tools with the protocol's reference client, so the sample cannot silently ro
   reads them, and a `tools:` list of five tools:
   - `ticket` (`read: Ticket`) - one ticket by its id;
   - `find_tickets` (`search: Ticket`) - tickets narrowed by `Status` or `Customer`, or by a word of
-    the subject (`query`);
+    the subject (`query`); each answered with its `Id`, which `fields:` does not have to name, so
+    the assistant can go on to `ticket` with it, and with the name of its status and its customer
+    next to their ids;
   - `find_customers` (`search: Customer`) - customers by `City` or a part of the name, to learn the
     id a ticket search needs;
   - `tickets_by_status` (`report: TicketsByStatus`) - how many tickets each status holds;
-  - `oldest_open_tickets` (`endpoint: custom.helpdesk.OldestOpenTickets`) - answered by hand-written
-    Java.
+  - `oldest_open_tickets` (`endpoint: custom.helpdesk.OldestOpenTickets`, `roles: [SupportAgent]`) - answered by
+    hand-written Java, for the role the tool names.
 - **`tools: false`** on `Customer.email` and `Ticket.internalNote`: they are in the application's
   pages and REST API, and in no tool's answer or schema.
 - **`custom/helpdesk/OldestOpenTickets.java`** - a controller with one `@Get` method carrying
   `@Tool` and `@Roles("SupportAgent")`, answering a typed record. Generate scaffolds such a class once
   when it is missing; this one is already written, so Generate keeps it and only checks that its
-  `@Tool` says what the intent says.
+  `@Tool` says what the intent says and that its `@Roles` are the tool's `roles:`.
 
 ## Run it
 

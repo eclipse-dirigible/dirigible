@@ -59,7 +59,9 @@ import java.util.List;
  * row of {@link #entity} matches {@link #match} and every {@link #where} term (a month is not
  * closed while a draft entry is dated inside it, a deal is not marked lost while one of its
  * quotations is accepted). Always gated; {@link #model} may also name a model this one does not
- * {@code uses:}, whose rows are then counted by name at runtime.</li>
+ * {@code uses:}, whose rows are then counted by name at runtime. With {@link #having} the rows
+ * refuse the move only while an aggregate of them holds (a store is not closed while the signed sum
+ * of its stock movements is not zero).</li>
  * </ul>
  */
 public class CheckIntent {
@@ -133,6 +135,13 @@ public class CheckIntent {
      * ({@code date >= fromDate}).
      */
     private Object where;
+    /**
+     * {@code notExists} only (dirigible #9106): conditions on an AGGREGATE of the rows {@link #match}
+     * and {@link #where} select - {@code count(*)} or {@code sum(<target property>)} compared with a
+     * number, one term or a list of them (an implicit AND). The move is refused while the matching rows
+     * exist and every term holds over them ({@code sum(quantity) != 0}).
+     */
+    private Object having;
     /** {@code itemsMin}: the minimum number of items. */
     private Integer count;
     /**
@@ -484,6 +493,14 @@ public class CheckIntent {
 
     public void setWhere(Object where) {
         this.where = where;
+    }
+
+    public Object getHaving() {
+        return having;
+    }
+
+    public void setHaving(Object having) {
+        this.having = having;
     }
 
     public Integer getCount() {

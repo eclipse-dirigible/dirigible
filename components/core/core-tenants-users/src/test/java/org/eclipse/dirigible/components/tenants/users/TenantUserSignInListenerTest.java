@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.tenants.users;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -19,6 +20,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
 import org.eclipse.dirigible.components.base.tenant.TenantMemberEvent;
@@ -126,6 +128,25 @@ class TenantUserSignInListenerTest {
         when(users.findByTenantIdAndEmail(any(), any())).thenThrow(new IllegalStateException("the database is down"));
 
         assertDoesNotThrow(() -> listener.onTenantEntered(new TenantEnteredEvent("acme", "x", "ann@example.com", AT)));
+    }
+
+    @Test
+    void aFailureIsLoggedWithTheTenantButWithoutThePerson() {
+        when(users.findByTenantIdAndEmail(any(), any())).thenThrow(new IllegalStateException("the database is down"));
+
+        List<String> log = LogCapture.of(TenantUserSignInListener.class,
+                () -> listener.onTenantEntered(new TenantEnteredEvent("acme", "ann.o'neil@example.com", null, AT, null, "Ann O'Neil")));
+
+        assertEquals(1, log.stream()
+                           .filter(line -> line.contains("[acme]"))
+                           .count(),
+                log.toString());
+        assertFalse(log.toString()
+                       .contains("example.com"),
+                "the line names the person: " + log);
+        assertFalse(log.toString()
+                       .contains("Neil"),
+                "the line names the person: " + log);
     }
 
     private TenantUser row(String email, TenantUserStatus status) {

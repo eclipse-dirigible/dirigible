@@ -10,7 +10,6 @@
 package org.eclipse.dirigible.components.intent.parser;
 
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -57,6 +56,7 @@ import org.eclipse.dirigible.components.intent.generator.ProcessWaitSupport;
 import org.eclipse.dirigible.components.intent.generator.UserTaskEndSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.ScheduleSupport;
+import org.eclipse.dirigible.components.intent.generator.SeedDates;
 import org.eclipse.dirigible.components.intent.generator.StampSupport;
 import org.eclipse.dirigible.components.intent.generator.StatementSupport;
 import org.eclipse.dirigible.components.intent.generator.StepEventSupport;
@@ -137,12 +137,14 @@ import org.eclipse.dirigible.components.intent.model.TransitionIntent;
 import org.eclipse.dirigible.components.intent.model.UniqueIntent;
 import org.eclipse.dirigible.components.intent.model.UniqueKeyIntent;
 import org.eclipse.dirigible.components.intent.model.WidgetIntent;
+import org.eclipse.dirigible.repository.api.RepositoryPath;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
 import org.yaml.snakeyaml.error.Mark;
 import org.yaml.snakeyaml.error.MarkedYAMLException;
 import org.yaml.snakeyaml.error.YAMLException;
+import org.yaml.snakeyaml.nodes.Tag;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -437,6 +439,7 @@ public final class IntentParser {
         wrapScalarNumberPer(tree);
         rejectRemovedReportDashboard(tree);
         rejectEmptyVisibleTo(tree);
+        rejectValuelessToolRoles(tree);
         rejectLifecycleOn(tree);
         rejectCheckOn(tree);
         rejectMessageMaps(tree);
@@ -494,17 +497,21 @@ public final class IntentParser {
         return model;
     }
 
-    /** A to-one relation's {@code init: { flag: <field> }} (#8683), by its position in the raw tree. */
-    private record RelationInitFlag(int entity, int relation, String flag) {
+    /**
+     * A to-one relation's {@code init: { flag: <field> }} (#8683), or its {@code init: { from:
+     * <to-one>, valueFrom: <its to-one> }} (#9305), by its position in the raw tree.
+     */
+    private record RelationInitFlag(int entity, int relation, String flag, String from, String valueFrom) {
     }
 
     /**
      * A to-one relation's {@code init:} is a seed id or name, or - its object form (#8683) - the
-     * target's {@code single:} flag it defaults from: {@code init: { flag: Base }}. The typed
+     * target's {@code single:} flag it defaults from: {@code init: { flag: Base }} - or (#9305) the
+     * value a related record holds: {@code init: { from: Kind, valueFrom: StartStatus }}. The typed
      * {@code init} is a string, so the mapping is lifted off the raw tree before the typed mapping (and
      * before {@code StatusSymbolResolver}, which reads a scalar there) and restored onto the typed
      * relation afterwards by {@link #restoreRelationInitFlags}. The unknown-key walk has already held
-     * the mapping to its one key.
+     * the mapping to those keys.
      *
      * @param tree the SnakeYAML-loaded raw tree
      * @param issues the collecting issue list
@@ -525,11 +532,21 @@ public final class IntentParser {
                     continue;
                 }
                 ((Map<Object, Object>) relation).remove("init");
-                if (init.get("flag") instanceof String flag && !flag.isBlank()) {
-                    flags.add(new RelationInitFlag(e, r, flag.trim()));
+                Object from = init.get("from");
+                Object valueFrom = init.get("valueFrom");
+                if (from == null && valueFrom == null) {
+                    if (init.get("flag") instanceof String flag && !flag.isBlank()) {
+                        flags.add(new RelationInitFlag(e, r, flag.trim(), null, null));
+                    } else {
+                        issues.add("entity [" + entity.get("name") + "] relation [" + relation.get("name")
+                                + "] init must name the target's single: boolean - write init: { flag: <field> }");
+                    }
+                } else if (init.get("flag") == null && from instanceof String fromName && !fromName.isBlank()
+                        && valueFrom instanceof String valueName && !valueName.isBlank()) {
+                    flags.add(new RelationInitFlag(e, r, null, fromName.trim(), valueName.trim()));
                 } else {
                     issues.add("entity [" + entity.get("name") + "] relation [" + relation.get("name")
-                            + "] init must name the target's single: boolean - write init: { flag: <field> }");
+                            + "] init from a related record names both, and no flag - write init: { from: <to-one>, valueFrom: <its to-one> }");
                 }
             }
         }
@@ -671,7 +688,10 @@ public final class IntentParser {
         }
     }
 
-    /** Puts each lifted {@code init: { flag }} onto the typed relation it was written on. */
+    /**
+     * Puts each lifted {@code init: { flag }} or {@code init: { from, valueFrom }} onto its typed
+     * relation.
+     */
     private static void restoreRelationInitFlags(List<RelationInitFlag> flags, IntentModel model) {
         for (RelationInitFlag flag : flags) {
             if (flag.entity() < model.getEntities()
@@ -680,10 +700,25 @@ public final class IntentParser {
                                                       .get(flag.entity())
                                                       .getRelations();
                 if (flag.relation() < relations.size()) {
-                    relations.get(flag.relation())
-                             .setInitFlag(flag.flag());
+                    RelationIntent relation = relations.get(flag.relation());
+                    relation.setInitFlag(flag.flag());
+                    relation.setInitFrom(flag.from());
+                    relation.setInitValueFrom(flag.valueFrom());
                 }
             }
+        }
+    }
+
+    /**
+     * The safe constructor, leaving an unquoted date the text the author wrote (dirigible #9559). Typed
+     * as a {@code java.util.Date} it was turned back into text by {@link #GSON}, as
+     * {@code Nov 2, 2026, 12:00:00 AM} in the server's time zone.
+     */
+    private static final class DatesAsTextConstructor extends SafeConstructor {
+
+        DatesAsTextConstructor() {
+            super(new LoaderOptions());
+            yamlConstructors.put(Tag.TIMESTAMP, new ConstructYamlStr());
         }
     }
 
@@ -696,7 +731,7 @@ public final class IntentParser {
         if (yaml == null || yaml.isBlank()) {
             return null;
         }
-        Yaml loader = new Yaml(new SafeConstructor(new LoaderOptions()));
+        Yaml loader = new Yaml(new DatesAsTextConstructor());
         try {
             return loader.load(yaml);
         } catch (MarkedYAMLException ex) {
@@ -772,6 +807,7 @@ public final class IntentParser {
         // A report's period: shorthand becomes its from/to parameter pair before any report check
         // runs (#8506), so every validator and generator sees two ordinary parameters.
         expandReportPeriods(model, issues);
+        validateName(model, issues);
         Set<String> usesAliases = validateUses(model, issues);
         OptionalUses.validate(model, issues);
         Set<String> entityNames = validateEntities(model, usesAliases, issues);
@@ -797,6 +833,7 @@ public final class IntentParser {
         validateStatusStamps(model, issues);
         validateSingleFlags(model, issues);
         validateRelationInitFlags(model, issues);
+        validateRelationInitFrom(model, issues);
         validatePostings(model, usesAliases, issues);
         validateReports(model, entityNames, issues);
         validateWidgets(model, issues);
@@ -1223,7 +1260,7 @@ public final class IntentParser {
      * server's own "field is required".
      */
     private static void validateDuplicableReset(String subject, String name, RelationIntent relation, List<String> issues) {
-        if (relation.isRequired() && !hasText(relation.getInit()) && relation.getInitFlag() == null) {
+        if (relation.isRequired() && !hasText(relation.getInit()) && relation.getInitFlag() == null && relation.getInitFrom() == null) {
             issues.add(subject + " names required relation [" + name + "], which declares no init: - resetting it would make every"
                     + " duplicate fail; give it a defaults: value or an init:");
         }
@@ -3921,6 +3958,11 @@ public final class IntentParser {
      * The validity period: {@code start} and {@code end} are date fields of the register, {@code value}
      * a date field of the record. A non-date on any of the three would compare as text.
      *
+     * <p>
+     * {@code asOf: true} (#7916) reads a dated series instead of periods - an exchange rate, a price
+     * change: the row in force is the newest whose {@code start} is on or before the date. So it needs
+     * {@code start}, and takes no {@code end}: a row stands until a newer one replaces it.
+     *
      * @param resolve the lookup
      * @param subject the message prefix
      * @param record the record entity, or {@code null} when unknown
@@ -3930,7 +3972,18 @@ public final class IntentParser {
     private static void validateResolveBetween(ResolveIntent resolve, String subject, EntityIntent record, EntityIntent register,
             ResolvePathSupport.Walker walker, List<String> issues) {
         Map<String, String> between = resolve.getBetween();
-        if (between.get("start") == null && between.get("end") == null) {
+        String asOf = between.get("asOf");
+        if (asOf != null && !"true".equals(asOf) && !"false".equals(asOf)) {
+            issues.add(subject + " between.asOf [" + asOf + "] must be true or false");
+        }
+        if ("true".equals(asOf)) {
+            if (between.get("start") == null) {
+                issues.add(subject + " between.asOf needs between.start - the date each register row takes effect on");
+            }
+            if (between.get("end") != null) {
+                issues.add(subject + " between.asOf takes no between.end - an as-of row stands until a newer one replaces it");
+            }
+        } else if (between.get("start") == null && between.get("end") == null) {
             issues.add(subject + " has no between.start or between.end - an effective-dated lookup needs at least one period bound");
         }
         String value = between.get("value");
@@ -6027,7 +6080,8 @@ public final class IntentParser {
         if (relation.isFixedAfterCreate() || relation.isFixedWhenReferenced()) {
             return "a fixed relation is never changed by an update, so it would not follow";
         }
-        if (!isBlank(relation.getInit()) || relation.getInitFlag() != null || !isBlank(relation.getFunction())) {
+        if (!isBlank(relation.getInit()) || relation.getInitFlag() != null || relation.getInitFrom() != null
+                || !isBlank(relation.getFunction())) {
             return "its init / function fills it first";
         }
         return null;
@@ -6174,9 +6228,22 @@ public final class IntentParser {
         return entity != null && entity.isDocument() && compositionChildren == 1;
     }
 
+    /** The document's name is the base name of the files generated from it, all inside its project. */
+    private static void validateName(IntentModel model, List<String> issues) {
+        if (model.getName() != null && leadsOutside(model.getName())) {
+            issues.add("name [" + model.getName() + "] leads outside the project");
+        }
+    }
+
+    private static boolean leadsOutside(String path) {
+        return RepositoryPath.normalizeRelative(path)
+                             .isEmpty();
+    }
+
     /**
-     * Each {@code uses[]} entry must name a non-blank, unique model alias. Returns the set of declared
-     * aliases so {@link #validateEntities} can resolve cross-model relation targets against it.
+     * Each {@code uses[]} entry must name a non-blank, unique model alias, inside the workspace.
+     * Returns the set of declared aliases so {@link #validateEntities} can resolve cross-model relation
+     * targets against it.
      */
     private static Set<String> validateUses(IntentModel model, List<String> issues) {
         Set<String> aliases = new HashSet<>();
@@ -6188,6 +6255,9 @@ public final class IntentParser {
             }
             if (!aliases.add(alias)) {
                 issues.add("duplicate uses model [" + alias + "]");
+            }
+            if (leadsOutside(uses.resolveProject() + "/" + alias)) {
+                issues.add("uses model [" + alias + "] of project [" + uses.resolveProject() + "] leads outside the workspace");
             }
         }
         return aliases;
@@ -6700,7 +6770,7 @@ public final class IntentParser {
         if (relation.isComposition()) {
             unsupported.add("composition");
         }
-        if (!isBlank(relation.getInit()) || relation.getInitFlag() != null) {
+        if (!isBlank(relation.getInit()) || relation.getInitFlag() != null || relation.getInitFrom() != null) {
             unsupported.add("init");
         }
         if (!isBlank(relation.getFunction())) {
@@ -6781,9 +6851,11 @@ public final class IntentParser {
      * target's id in its own {@code <ENTITY>_<RELATION>} column - the projection is only the read-side
      * copy that feeds the dropdown - and that column is what the natural key of most transactional rows
      * in a modular fleet spans ({@code (projectMonth, Employee)}, {@code (payrollRun, Employee)},
-     * {@code (Customer, period)}): the master data is owned elsewhere by design. And a single-name key
-     * is rejected naming the field attribute it duplicates, because two ways to say the same thing is
-     * how the two drift apart.
+     * {@code (Customer, period)}): the master data is owned elsewhere by design. A single-name key over
+     * a FIELD is rejected naming the field attribute it duplicates, because two ways to say the same
+     * thing is how the two drift apart; over a to-one relation it is the only way to say "at most one
+     * row per target" - one shop per company (#9306) - since a relation has no {@code unique:} of its
+     * own.
      *
      * @param entity the entity carrying the keys
      * @param issues the collecting issue list
@@ -6809,7 +6881,7 @@ public final class IntentParser {
                 issues.add(subject + " names no fields");
                 continue;
             }
-            if (names.size() == 1) {
+            if (names.size() == 1 && !relations.containsKey(names.get(0))) {
                 issues.add(subject + " [" + names.get(0) + "] spans a single field - declare unique: true on the field itself");
                 continue;
             }
@@ -7019,6 +7091,9 @@ public final class IntentParser {
      * <li>{@code roles:} - who may create and revoke links, each declared under {@code permissions}.
      * The key is required and an empty list is legal: it admits nobody, exactly like an empty print
      * feeder gate. Left out, the gate would have to be guessed.</li>
+     * <li>{@code serves:}, when declared, is {@code created} (the default - the copy the link was
+     * created with) or {@code latest} (the record's newest stored copy, read on every open, #9566).
+     * Anything else would leave the reader's document to a guess.</li>
      * <li>no personal scope - a link is a bearer credential, so a record that belongs to the signed-in
      * person (its own {@code personal: true} relation, or one on a composition ancestor) stays behind
      * sign-in.</li>
@@ -7033,6 +7108,11 @@ public final class IntentParser {
             validateVisibleWhenTerms(entity, byName, share.getWhen(), subject + " when", issues);
         }
         validateShareCopy(model, entity, share, byName, subject, issues);
+        if (share.getServes() != null && !ShareIntent.SERVES_CREATED.equals(share.getServes()) && !share.servesLatest()) {
+            issues.add(subject + " serves [" + share.getServes() + "] must be `" + ShareIntent.SERVES_CREATED
+                    + "` (the default - a link serves the copy it was created with) or `" + ShareIntent.SERVES_LATEST
+                    + "` (a link serves the record's newest stored copy, so a re-published revision reaches it)");
+        }
         if (share.getRoles() == null) {
             issues.add(subject + " needs roles - who may create and revoke links, e.g. `roles: [" + entity.getName()
                     + "Share]`; an empty list admits nobody");
@@ -7531,7 +7611,7 @@ public final class IntentParser {
     }
 
     /** The role names the intent declares in its {@code permissions} block. */
-    private static Set<String> declaredRoles(IntentModel model) {
+    static Set<String> declaredRoles(IntentModel model) {
         Set<String> roles = new HashSet<>();
         for (PermissionIntent permission : model.getPermissions()) {
             if (permission.getRole() != null && !permission.getRole()
@@ -8510,6 +8590,9 @@ public final class IntentParser {
         String subject = "entity [" + entity.getName() + "] check [" + (check.getKind() == null ? "?" : check.getKind()) + "]";
         String kind = check.getKind();
         validateVerbs(check, subject, issues);
+        if (check.getHaving() != null && !"notExists".equals(kind)) {
+            issues.add(subject + " carries `having` - only a notExists check aggregates the rows it counts");
+        }
         // A message may name the record's values (#8665): each {field} / {Relation.field} must resolve.
         for (String placeholder : CheckMessageParams.placeholders(check.getMessage())) {
             String failure = CheckMessageParams.failure(entity, byName, placeholder);
@@ -9128,6 +9211,15 @@ public final class IntentParser {
                 validateNotExistsWhereTerm(target, walker, term, subject, issues);
             }
         }
+        List<String> havingTerms = CheckSupport.terms(check.getHaving());
+        if (check.getHaving() != null && havingTerms.isEmpty()) {
+            issues.add(subject + " having must not be an empty list");
+        }
+        if (inverse) {
+            for (String term : havingTerms) {
+                validateNotExistsHavingTerm(target, term, subject, issues);
+            }
+        }
         List<String> terms = CheckSupport.terms(check.getWhen());
         if (check.getWhen() != null && terms.isEmpty()) {
             issues.add(subject + " when must not be an empty list");
@@ -9202,6 +9294,37 @@ public final class IntentParser {
                 issues.add(subject + " where [" + term + "] compares a [" + CheckSupport.guardType(field.getType()) + "] with [" + operand
                         + "], a [" + valueType + "] - both sides must be the same kind of value, or no row ever matches");
             }
+        }
+    }
+
+    /**
+     * One {@code having:} term of a {@code notExists} check (dirigible #9106): {@code count(*)} or
+     * {@code sum(<number field of the target>)} compared with a number. A local target's field is
+     * checked here; a cross-model target's is its owner's, checked at generation when that model is
+     * read.
+     */
+    private static void validateNotExistsHavingTerm(EntityIntent target, String term, String subject, List<String> issues) {
+        CheckSupport.HavingTerm parsed = CheckSupport.havingTerm(term);
+        if (parsed == null) {
+            issues.add(subject + " having [" + term + "] is not `<aggregate>(<property of the target> or *) <op> <number>` (op one of"
+                    + " == != >= <= > <)");
+            return;
+        }
+        if (!parsed.computed()) {
+            issues.add(subject + " having [" + term + "] aggregates with [" + parsed.aggregate() + "] - a check computes count(*) and"
+                    + " sum(<number field>)");
+            return;
+        }
+        if (target == null || parsed.property() == null) {
+            return;
+        }
+        FieldIntent field = CheckSupport.field(target, parsed.property());
+        if (field == null) {
+            issues.add(subject + " having [" + term + "] sums [" + parsed.property() + "], which is not a field of [" + target.getName()
+                    + "]");
+        } else if (!"number".equals(CheckSupport.compareFamily(CheckSupport.guardType(field.getType())))) {
+            issues.add(subject + " having [" + term + "] sums [" + parsed.property() + "], a [" + CheckSupport.guardType(field.getType())
+                    + "] - only a number field is summed");
         }
     }
 
@@ -9713,10 +9836,8 @@ public final class IntentParser {
 
     /**
      * A {@code call:} action's prompt input (#8296) may list a {@code multiselect}'s options as bare
-     * strings - a bare option is its value and its label - and may write a {@code date} default
-     * unquoted, which SnakeYAML reads as a {@link java.util.Date}. Both are brought to the typed shape
-     * on the raw tree here, before the typed mapping, where Gson would refuse a bare option and mangle
-     * a date.
+     * strings - a bare option is its value and its label. They are brought to the typed shape on the
+     * raw tree here, before the typed mapping, where Gson would refuse a bare option.
      *
      * @param tree the SnakeYAML-loaded raw tree
      */
@@ -9734,12 +9855,6 @@ public final class IntentParser {
                     continue;
                 }
                 Map<Object, Object> writable = (Map<Object, Object>) input;
-                if (input.get("default") instanceof java.util.Date date) {
-                    writable.put("default", date.toInstant()
-                                                .atZone(ZoneOffset.UTC)
-                                                .toLocalDate()
-                                                .toString());
-                }
                 if (input.get("options") instanceof List<?> options) {
                     List<Object> expanded = new ArrayList<>();
                     for (Object option : options) {
@@ -10401,6 +10516,17 @@ public final class IntentParser {
         }
     }
 
+    /**
+     * A tool's {@code roles:} written without a value - see {@link ToolValidator#rejectValuelessRoles}.
+     */
+    private static void rejectValuelessToolRoles(Object tree) {
+        List<String> issues = new ArrayList<>();
+        ToolValidator.rejectValuelessRoles(tree, issues);
+        if (!issues.isEmpty()) {
+            throw new IntentValidationException(issues);
+        }
+    }
+
     private static void validateNumber(EntityIntent entity, String subject, FieldIntent field, List<String> issues) {
         NumberIntent number = field.getNumber();
         if (field.isPrimaryKey()) {
@@ -10659,19 +10785,23 @@ public final class IntentParser {
     }
 
     /**
-     * The transforms a field's {@code normalize:} may list (#7726); {@code strip} takes its characters.
+     * The transforms a field's {@code normalize:} may list (#7726); {@code strip} takes its characters,
+     * {@code phone} its dial prefix (#8920).
      */
-    private static final Set<String> NORMALIZE_TRANSFORMS = Set.of("trim", "strip", "upper", "lower", "emptyToNull");
+    private static final Set<String> NORMALIZE_TRANSFORMS = Set.of("trim", "strip", "upper", "lower", "emptyToNull", "phone");
+
+    private static final String NORMALIZE_PHONE_SHAPE = "`phone: { default: \"+359\" }` (quoted - a bare +359 is a number)";
 
     /**
      * A field's {@code normalize:} (#7726). String/text fields only - it rewrites the text the user
      * typed, and nothing else has text to rewrite. Each entry is a bare transform ({@code trim},
-     * {@code upper}, {@code lower}, {@code emptyToNull}) or {@code strip:} with the characters it
-     * removes; a transform listed twice, both case folds, or a {@code strip} without characters is
-     * refused rather than resolved, since which one wins would be invisible to the author.
-     * {@code emptyToNull} (#8492) always runs last, wherever it is listed; on a required field it is
-     * refused - a required field refuses a blank already (#7719), so the transform could never store
-     * the NULL it promises.
+     * {@code upper}, {@code lower}, {@code emptyToNull}), {@code strip:} with the characters it
+     * removes, or {@code phone: {default: "+359"}} with the dial prefix a national number gets (#8920,
+     * quoted, since YAML reads a bare {@code +359} as a number); a transform listed twice, both case
+     * folds, or a {@code strip} without characters is refused rather than resolved, since which one
+     * wins would be invisible to the author. {@code emptyToNull} (#8492) always runs last, wherever it
+     * is listed; on a required field it is refused - a required field refuses a blank already (#7719),
+     * so the transform could never store the NULL it promises.
      */
     private static void validateNormalize(String subject, FieldIntent field, List<String> issues) {
         String type = field.getType() == null ? ""
@@ -10695,16 +10825,27 @@ public final class IntentParser {
                     issues.add(subject + " `normalize` lists `strip` without the characters to remove - write `strip: \" -\"`");
                     continue;
                 }
+                if ("phone".equals(transform)) {
+                    issues.add(subject + " `normalize` lists `phone` without the dial prefix of a national number - write "
+                            + NORMALIZE_PHONE_SHAPE);
+                    continue;
+                }
             } else if (entry instanceof Map<?, ?> map && map.size() == 1) {
                 transform = String.valueOf(map.keySet()
                                               .iterator()
                                               .next());
                 Object argument = map.get(transform);
-                if (!"strip".equals(transform)) {
+                if ("phone".equals(transform)) {
+                    if (!(argument instanceof Map<?, ?> phone) || phone.size() != 1
+                            || !(phone.get("default") instanceof String prefix && prefix.matches("\\+[1-9][0-9]{0,3}"))) {
+                        issues.add(subject + " `normalize` `phone` takes the dial prefix of a national number as its only key - write "
+                                + NORMALIZE_PHONE_SHAPE);
+                        continue;
+                    }
+                } else if (!"strip".equals(transform)) {
                     issues.add(subject + " `normalize` transform [" + transform + "] takes no argument - write it bare");
                     continue;
-                }
-                if (!(argument instanceof String chars) || chars.isEmpty()) {
+                } else if (!(argument instanceof String chars) || chars.isEmpty()) {
                     issues.add(
                             subject + " `normalize` `strip` needs the characters to remove as a non-empty string, e.g. `strip: \" -()\"`");
                     continue;
@@ -15328,6 +15469,80 @@ public final class IntentParser {
         }
     }
 
+    /**
+     * A to-one relation's {@code init: { from: <to-one>, valueFrom: <its to-one> }} (#9305): a new row
+     * takes the value the record {@code from} points at holds in {@code valueFrom}. Both are to-ones of
+     * this model, and the second points at this relation's own target, so the value is always a row of
+     * it - for a status relation, a status of the same nomenclature. Which row a related record names
+     * is data, so only the seeded rows can be held to the target's seeds here; a row written at run
+     * time is held to the target by its foreign key.
+     */
+    private static void validateRelationInitFrom(IntentModel model, List<String> issues) {
+        for (EntityIntent entity : model.getEntities()) {
+            for (RelationIntent relation : entity.getRelations()) {
+                if (relation.getInitFrom() == null) {
+                    continue;
+                }
+                String subject = "entity [" + entity.getName() + "] relation [" + relation.getName() + "] init from ["
+                        + relation.getInitFrom() + "]";
+                if (!"manyToOne".equals(relation.getKind()) && !"oneToOne".equals(relation.getKind())) {
+                    issues.add(subject + " needs a manyToOne or oneToOne relation - its value is one record");
+                    continue;
+                }
+                RelationIntent from = toOneRelationNamed(entity, relation.getInitFrom());
+                if (from == null) {
+                    issues.add(subject + " is not a manyToOne or oneToOne relation of [" + entity.getName()
+                            + "] - name the relation whose record holds the value");
+                    continue;
+                }
+                if (from.isCrossModel()) {
+                    issues.add(subject + " points into model [" + from.getModel()
+                            + "] - the related record is read in this model; a cross-model one is not supported yet");
+                    continue;
+                }
+                EntityIntent source = from.getTo() == null ? null : entityByName(model, from.getTo());
+                if (source == null) {
+                    continue; // the unknown target is reported on the relation itself
+                }
+                RelationIntent value = toOneRelationNamed(source, relation.getInitValueFrom());
+                if (value == null) {
+                    issues.add(subject + " valueFrom [" + relation.getInitValueFrom() + "] is not a manyToOne or oneToOne relation of ["
+                            + source.getName() + "]");
+                } else if (!java.util.Objects.equals(value.getTo(), relation.getTo())
+                        || !java.util.Objects.equals(value.isCrossModel() ? value.getModel() : null,
+                                relation.isCrossModel() ? relation.getModel() : null)) {
+                    issues.add(subject + " valueFrom [" + relation.getInitValueFrom() + "] points to [" + value.getTo() + "], not to ["
+                            + relation.getTo() + "] - the value must be a row of this relation's own target");
+                } else {
+                    validateInitFromSeeds(model, source, value, subject, issues);
+                }
+            }
+        }
+    }
+
+    /** Every seeded row of the related record names a row the target's seeds hold, or none. */
+    private static void validateInitFromSeeds(IntentModel model, EntityIntent source, RelationIntent value, String subject,
+            List<String> issues) {
+        Map<Integer, String> seeded = value.isCrossModel() ? Map.of() : LifecycleStages.seededStatuses(model, value.getTo());
+        if (seeded.isEmpty()) {
+            return; // seeded in another model, or not at all: nothing to hold the rows to here
+        }
+        for (SeedIntent seed : model.getSeeds()) {
+            if (!source.getName()
+                       .equals(seed.getEntity())
+                    || seed.isLanguageSeed()) {
+                continue;
+            }
+            for (Map<String, Object> row : seed.getRows()) {
+                Object cell = row.get(value.getName());
+                if (cell != null && !seeded.containsKey(parseSeedId(String.valueOf(cell)))) {
+                    issues.add(subject + " reads [" + source.getName() + "." + value.getName() + "], which seed [" + seed.getName()
+                            + "] sets to [" + cell + "], not a seeded row of [" + value.getTo() + "] - known: " + statusNames(seeded));
+                }
+            }
+        }
+    }
+
     /** The named field of the target is a boolean carrying a fleet-wide {@code single:}. */
     private static void validateInitFlagField(EntityIntent target, String flag, String subject, List<String> issues) {
         for (FieldIntent field : target.getFields()) {
@@ -16697,13 +16912,13 @@ public final class IntentParser {
             // The union's logical entity, so dimensions, measures and parameters are checked against the
             // columns its members map (#7946), its to-one columns included (#8619).
             Map<String, ReportUnion.Target> targets = new LinkedHashMap<>();
-            for (String column : ReportUnion.toOneColumns(report)) {
+            for (String column : ReportUnion.toOneColumns(model, report)) {
                 RelationIntent relation = ReportUnion.sameModelRelation(model, report, column);
                 if (relation != null) {
                     targets.put(column, new ReportUnion.Target(relation.getTo(), relation.getModel()));
                 }
             }
-            return ReportUnion.entity(report, targets);
+            return ReportUnion.entity(report, targets, ReportUnion.scalarColumns(model, report));
         }
         return report.getSource() == null ? null : entityByName(model, report.getSource());
     }
@@ -16726,17 +16941,15 @@ public final class IntentParser {
         }
         boolean ledger = report.isLedgerKind();
         if (ledger) {
-            validateLedgerUnion(report, subject, issues);
+            validateLedgerUnion(model, report, subject, issues);
         }
         Set<String> aliases = new HashSet<>();
         for (org.eclipse.dirigible.components.intent.model.UsesIntent uses : model.getUses()) {
             aliases.add(uses.getModel());
         }
-        List<String> passThrough = ReportUnion.toOneColumns(report)
-                                              .stream()
-                                              .filter(column -> !ReportUnion.COUNTERPARTY.equals(column))
-                                              .toList();
-        for (String column : passThrough) {
+        List<String> toOneColumns = ReportUnion.toOneColumns(model, report);
+        Map<String, FieldIntent> scalarColumns = ReportUnion.scalarColumns(model, report);
+        for (String column : ReportUnion.passThroughColumns(report)) {
             if (!REPORT_PARAMETER_NAME.matcher(column)
                                       .matches()
                     || UNION_LOGICAL_COLUMNS.contains(column.toLowerCase(Locale.ROOT))) {
@@ -16744,8 +16957,11 @@ public final class IntentParser {
                         + " - it is the name the report reads the column under");
             }
         }
+        // A scalar column (#9567) is not in this list: a member that does not map it reads NULL.
         List<String> mapped = new ArrayList<>(List.of(ReportUnion.COUNTERPARTY, ReportUnion.DATE, ReportUnion.DUE));
-        mapped.addAll(passThrough);
+        toOneColumns.stream()
+                    .filter(column -> !ReportUnion.COUNTERPARTY.equals(column))
+                    .forEach(mapped::add);
         for (String column : mapped) {
             long declaring = report.getUnion()
                                    .stream()
@@ -16835,7 +17051,20 @@ public final class IntentParser {
                     }
                 }
             }
-            for (String column : ReportUnion.toOneColumns(report)) {
+            for (Map.Entry<String, FieldIntent> scalar : scalarColumns.entrySet()) {
+                String path = ReportUnion.mapping(member, scalar.getKey());
+                FieldIntent field = ReportUnion.fieldPath(model, entity, path);
+                if (path != null && field == null) {
+                    issues.add(memberSubject + " column " + scalar.getKey() + " [" + path + "] is neither a field of [" + name
+                            + "] nor a field of an entity a to-one relation of it points at in this model");
+                } else if (field != null && !fieldType(field).equals(fieldType(scalar.getValue()))) {
+                    issues.add(memberSubject + " column " + scalar.getKey() + " reads a [" + field.getType() + "] field, but another"
+                            + " member's is [" + scalar.getValue()
+                                                       .getType()
+                            + "] - every member must map the same type");
+                }
+            }
+            for (String column : toOneColumns) {
                 String path = ReportUnion.mapping(member, column);
                 if (path == null) {
                     continue;
@@ -16861,13 +17090,16 @@ public final class IntentParser {
      * posted lines, so the opening columns read both. The report's own {@code date}/{@code debit}/
      * {@code credit} are the union's logical columns and default to them; a statement's cash basis and
      * a balance's correspondence read one document's sibling lines, and an account analysis needs a key
-     * to run its balance in - none of which a union has.
+     * to run its balance in - none of which a union has. An account analysis lists each line's
+     * counter-accounts from the union's own rows of the same entry (dirigible #9567).
      */
-    private static void validateLedgerUnion(ReportIntent report, String subject, List<String> issues) {
+    private static void validateLedgerUnion(IntentModel model, ReportIntent report, String subject, List<String> issues) {
         if (report.isLedger()) {
-            validateLedgerUnionAccount(report, subject, issues);
+            validateLedgerUnionAccount(model, report, subject, issues);
         }
-        if (report.hasCorrespondence() || !isBlank(report.getCashAccounts())) {
+        if (report.isLedger() && report.hasCorrespondence()) {
+            validateLedgerUnionCorrespondence(model, report, subject, issues);
+        } else if (report.hasCorrespondence() || !isBlank(report.getCashAccounts())) {
             issues.add(subject + " cannot be combined with correspondence/cashAccounts - those read the sibling lines of one source's"
                     + " document");
         }
@@ -16897,19 +17129,50 @@ public final class IntentParser {
      * member maps, and the ordering columns the view adds for the running balance are not a name a
      * pass-through column may take.
      */
-    private static void validateLedgerUnionAccount(ReportIntent report, String subject, List<String> issues) {
+    private static void validateLedgerUnionAccount(IntentModel model, ReportIntent report, String subject, List<String> issues) {
         String account = isBlank(report.getAccount()) ? null
                 : report.getAccount()
                         .trim();
-        if (account != null && !ReportUnion.toOneColumns(report)
+        if (account != null && !ReportUnion.toOneColumns(model, report)
                                            .contains(account)) {
             issues.add(subject + " account [" + account + "] is not a to-one column of the union - pass it through on every member as"
                     + " columns: { " + account + ": <to-one relation> }");
         }
-        for (String name : ReportUnion.toOneColumns(report)) {
+        for (String name : ReportUnion.passThroughColumns(report)) {
             if (UNION_LEDGER_ORDER_COLUMNS.contains(name)) {
                 issues.add(subject + " column [" + name + "] is a name the ledger's ordering columns take - rename it");
             }
+        }
+    }
+
+    /**
+     * The counter-accounts of an account analysis over a union (dirigible #9567) are the union's rows
+     * of the line's entry, and only a member whose {@code date:} hangs off a document has one - the
+     * posted lines. Exactly one member may: two would number their entries independently, and one entry
+     * number would pair the lines of two documents.
+     */
+    private static void validateLedgerUnionCorrespondence(IntentModel model, ReportIntent report, String subject, List<String> issues) {
+        List<String> documented = new ArrayList<>();
+        for (ReportUnionMemberIntent member : report.getUnion()) {
+            if (member == null || member.isCrossModel() || isBlank(member.getSource()) || isBlank(member.getDate())
+                    || ReportUnion.isStartOfYear(member.getDate())) {
+                continue;
+            }
+            EntityIntent entity = entityByName(model, member.getSource()
+                                                            .trim());
+            int dot = member.getDate()
+                            .trim()
+                            .indexOf('.');
+            if (entity != null && dot > 0 && toOneRelation(entity, member.getDate()
+                                                                         .trim()
+                                                                         .substring(0, dot)) != null) {
+                documented.add(member.getSource()
+                                     .trim());
+            }
+        }
+        if (documented.size() != 1) {
+            issues.add(subject + " correspondence lists the counter-accounts of a line's entry, so exactly one member's date: must hang"
+                    + " off its journal entry (<relation>.<field> over a to-one relation) - found " + documented);
         }
     }
 
@@ -17675,14 +17938,15 @@ public final class IntentParser {
                 : report.getDate()
                         .trim();
         int dateDot = date.indexOf('.');
-        if (dateDot <= 0 || toOneRelation(source, date.substring(0, dateDot)) == null) {
+        // A union's document and keys are its members' (validateLedgerUnionCorrespondence).
+        if (!report.isUnion() && (dateDot <= 0 || toOneRelation(source, date.substring(0, dateDot)) == null)) {
             issues.add(prefix + " correspondence needs the document its lines share, which is the first hop of date - so date ["
                     + report.getDate() + "] must be a <relation>.<field> path over a to-one relation of [" + source.getName()
                     + "] to its journal entry / voucher");
         }
-        if (source.getFields()
-                  .stream()
-                  .noneMatch(FieldIntent::isPrimaryKey)) {
+        if (!report.isUnion() && source.getFields()
+                                       .stream()
+                                       .noneMatch(FieldIntent::isPrimaryKey)) {
             issues.add(prefix + " correspondence needs a primaryKey on [" + source.getName()
                     + "] - a line is excluded from its own correspondent bucket by key");
         }
@@ -18346,7 +18610,8 @@ public final class IntentParser {
      * EVERY row, leaving an empty nomenclature behind a fully green pipeline. It is an error naming the
      * key, the entity and the nearest declared name. A subset relation's value is additionally checked
      * against the normative shape (comma-separated ids) - CSVIM imports bypass the REST controller, so
-     * the generated pattern guard never sees a seed.
+     * the generated pattern guard never sees a seed. A date or timestamp field's value must be one the
+     * import reads (#9559): it refused the whole seed file, after the publish.
      */
     private static void validateSeedRowKeys(SeedIntent seed, EntityIntent entity, List<String> issues) {
         if (entity == null) {
@@ -18356,6 +18621,12 @@ public final class IntentParser {
         for (FieldIntent field : entity.getFields()) {
             if (field.getName() != null) {
                 declared.add(field.getName());
+            }
+        }
+        java.util.Map<String, FieldIntent> dated = new java.util.HashMap<>();
+        for (FieldIntent field : entity.getFields()) {
+            if (field.getName() != null && SeedDates.isDated(field)) {
+                dated.put(field.getName(), field);
             }
         }
         Set<String> subsets = new HashSet<>();
@@ -18387,6 +18658,14 @@ public final class IntentParser {
                     issues.add("seed [" + seed.getName() + "] row sets the subset relation [" + key + "] to [" + value
                             + "] - the value is the selected target ids, comma-separated (e.g. \"1,3\"). Selecting by seeded name"
                             + " is not supported yet");
+                }
+                if (dated.containsKey(key) && value != null && SeedDates.csvText(dated.get(key), value)
+                                                                        .isEmpty()) {
+                    boolean date = "date".equals(dated.get(key)
+                                                      .getType());
+                    issues.add("seed [" + seed.getName() + "] row sets [" + key + "] to [" + value + "], which is not a valid "
+                            + (date ? "date - write it as yyyy-MM-dd"
+                                    : "timestamp - write it as yyyy-MM-dd HH:mm:ss, or yyyy-MM-ddTHH:mm:ssZ for a moment in UTC"));
                 }
             }
         }

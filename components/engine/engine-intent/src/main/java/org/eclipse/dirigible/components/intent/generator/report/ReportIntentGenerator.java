@@ -30,6 +30,7 @@ import java.util.stream.Collectors;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import org.eclipse.dirigible.components.intent.LoggedValue;
+import org.eclipse.dirigible.components.intent.generator.IntentEntities;
 import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext;
 import org.eclipse.dirigible.components.intent.generator.StatementSupport;
 import org.eclipse.dirigible.components.intent.generator.edm.CrossModelSupport;
@@ -566,6 +567,10 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             if (aging != null) {
                 parameters.add(reportParameter(aging.asOfName(), DATE_TYPE, CURRENT_DATE_INITIAL));
                 parameterConditions.addAll(aging.conditions());
+            }
+            if (balance) {
+                parameterConditions.add(balanceReadCondition(resolve(context, model, source, baseAlias, report.getDate()
+                                                                                                              .trim()).qualified()));
             }
             parameterConditions.addAll(parameterConditions(context, model, source, baseAlias, report, joins, parameters));
             // A NOT EXISTS is no comparison the editor's condition rows can hold, so a report carrying one
@@ -1441,14 +1446,15 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      */
     private static UnionPrepared prepareUnion(IntentGenerationContext context, IntentModel model, ReportIntent report, boolean aggregated) {
         Map<String, ReportUnion.Target> targets = new LinkedHashMap<>();
-        for (String column : ReportUnion.toOneColumns(report)) {
+        for (String column : ReportUnion.toOneColumns(model, report)) {
             targets.put(column, unionTarget(context, model, report, column));
         }
-        EntityIntent entity = ReportUnion.entity(report, targets);
+        Map<String, FieldIntent> scalars = ReportUnion.scalarColumns(model, report);
+        EntityIntent entity = ReportUnion.entity(report, targets, scalars);
         List<String> arms = new ArrayList<>();
         for (ReportUnionMemberIntent member : report.getUnion()) {
-            arms.add(member.isCrossModel() ? crossModelUnionArm(context, model, report, member, targets, aggregated)
-                    : unionArm(context, model, report, member, targets, aggregated));
+            arms.add(member.isCrossModel() ? crossModelUnionArm(context, model, report, member, targets, scalars, aggregated)
+                    : unionArm(context, model, report, member, targets, scalars, aggregated));
         }
         String viewName = IntentNaming.tableName(context, report.getName()) + "_UNION";
         return new UnionPrepared(entity, new ViewArtifact(report.getName() + "Union.view", viewName, String.join("\nUNION ALL\n", arms)));
@@ -1485,7 +1491,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
 
     /** One same-model member's arm of the union view. */
     private static String unionArm(IntentGenerationContext context, IntentModel model, ReportIntent report, ReportUnionMemberIntent member,
-            Map<String, ReportUnion.Target> targets, boolean aggregated) {
+            Map<String, ReportUnion.Target> targets, Map<String, FieldIntent> scalars, boolean aggregated) {
         String name = member.getSource()
                             .trim();
         EntityIntent entity = entityByName(model, name);
@@ -1498,7 +1504,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         };
         FieldIntent primaryKey = primaryKeyOf(entity);
         RelationIntent entryRelation = documentRelation(entity, member.getDate());
-        List<Map<String, Object>> columns = unionColumns(report, member, targets, alias, name, qualify,
+        List<Map<String, Object>> columns = unionColumns(report, member, targets, scalars, alias, name, qualify,
                 entryRelation == null ? null : alias + "." + quote(column(name, entryRelation.getName())),
                 primaryKey == null ? null : alias + "." + quote(column(name, primaryKey.getName())));
         String filter = buildWhere(context, model, entity, alias, joins, member.getFilter());
@@ -1516,7 +1522,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * they are known.
      */
     private static String crossModelUnionArm(IntentGenerationContext context, IntentModel model, ReportIntent report,
-            ReportUnionMemberIntent member, Map<String, ReportUnion.Target> targets, boolean aggregated) {
+            ReportUnionMemberIntent member, Map<String, ReportUnion.Target> targets, Map<String, FieldIntent> scalars, boolean aggregated) {
         String name = member.getSource()
                             .trim();
         CrossModelSupport.TargetInfo info = unionMemberInfo(context, model, member);
@@ -1547,7 +1553,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             }
         }
         List<Map<String, Object>> columns =
-                unionColumns(report, member, targets, alias, name, qualify, null, alias + "." + quote(info.keyColumn()));
+                unionColumns(report, member, targets, scalars, alias, name, qualify, null, alias + "." + quote(info.keyColumn()));
         String filter = crossModelFilter(info, alias, name, member.getFilter());
         String scope = crossModelScope(context, report, member, info, alias, aggregated);
         String where = scope == null ? filter : filter == null ? scope : "(" + filter + ") AND " + scope;
@@ -1580,6 +1586,8 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * The logical columns of one arm, in the order every arm selects them, aliased with the view's own
      * column names.
      *
+     * @param scalars the union's scalar columns (dirigible #9567) - the member's field, or a NULL of
+     *        the column's type where it maps none
      * @param qualify a member field path to its qualified column
      * @param entryKey the member's document key column, or null when its date does not hang off a
      *        document
@@ -1587,8 +1595,8 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      *        balance
      */
     private static List<Map<String, Object>> unionColumns(ReportIntent report, ReportUnionMemberIntent member,
-            Map<String, ReportUnion.Target> targets, String alias, String name, Function<String, String> qualify, String entryKey,
-            String lineKey) {
+            Map<String, ReportUnion.Target> targets, Map<String, FieldIntent> scalars, String alias, String name,
+            Function<String, String> qualify, String entryKey, String lineKey) {
         String union = report.getName();
         List<Map<String, Object>> columns = new ArrayList<>();
         columns.add(unionColumn(union, ReportUnion.SOURCE, "CAST(" + sqlLiteral(name) + " AS " + LEDGER_TEXT_TYPE + ")"));
@@ -1599,6 +1607,11 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             String expression = path.indexOf('.') < 0 ? alias + "." + quote(column(name, path)) : qualify.apply(path);
             columns.add(unionColumn(union, column, expression));
         }
+        scalars.forEach((column, typed) -> {
+            String path = ReportUnion.mapping(member, column);
+            columns.add(unionColumn(union, column,
+                    path == null ? "CAST(NULL AS " + IntentEntities.sqlType(typed.getType()) + ")" : qualify.apply(path)));
+        });
         if (ReportUnion.declares(report, ReportUnionMemberIntent::getDate)) {
             columns.add(unionColumn(union, ReportUnion.DATE, dateExpression(member.getDate(), qualify)));
         }
@@ -1792,6 +1805,26 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         String register = "(" + flag + " = 1 AND " + date + " = :fromDate)";
         return new String[] {"(" + date + " < :fromDate OR " + register + ")",
                 date + " >= :fromDate AND " + closing + " AND NOT " + register, closing};
+    }
+
+    /**
+     * The condition keeping the lines a balance can count (dirigible #9243): a line dated after the
+     * window feeds none of its six totals, so it is neither read nor does it list its account. A line
+     * without a date feeds none either.
+     *
+     * <p>
+     * The bound is the later end of the window: {@code :toDate}, except for a window given backwards,
+     * whose opening total reaches up to {@code :fromDate}. One plain comparison, so the report editor's
+     * builder owns it as a condition row. A {@code CASE}, as not every shipped dialect has
+     * {@code GREATEST}; the casts type the parameters where no column does. Neither is ever null: the
+     * repository binds the all-time default for a bound the request leaves out.
+     *
+     * @param date the qualified date column
+     * @return the condition row
+     */
+    private static Map<String, Object> balanceReadCondition(String date) {
+        return condition(date, "<=", "CASE WHEN CAST(:toDate AS DATE) < CAST(:fromDate AS DATE) THEN CAST(:fromDate AS DATE)"
+                + " ELSE CAST(:toDate AS DATE) END");
     }
 
     /**
@@ -2082,6 +2115,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
 
         List<Map<String, Object>> parameters = balanceParameters();
         List<Map<String, Object>> conditions = new ArrayList<>();
+        conditions.add(balanceReadCondition(dateColumn));
         for (ReportParameterIntent parameter : report.getParameters()) {
             String name = parameter.getName();
             String target = parameter.getNormalizedTarget();
@@ -2104,9 +2138,11 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             // The whole left side is static, so it is baked into the view; the .report compares the
             // exposed column against the named marker - a plain condition row the builder owns.
             String viewColumn = uniqueName(usedNames, PARAMETER_COLUMN_PREFIX + IntentNaming.upperSnake(name.trim()));
-            viewSelects.add(left + " as " + quote(viewColumn));
+            boolean like = LIKE_OPERATION.equals(operation);
+            // A like search ignores case, as the list search and the report page's filter do (#8431, #9560).
+            viewSelects.add((like ? "LOWER(" + left + ")" : left) + " as " + quote(viewColumn));
             String marker = ":" + name.trim();
-            String right = LIKE_OPERATION.equals(operation) ? "'%' || " + marker + " || '%'" : marker;
+            String right = like ? "'%' || LOWER(" + marker + ") || '%'" : marker;
             conditions.add(condition(baseAlias + "." + quote(viewColumn), operation, right));
             parameters.add(reportParameter(name.trim(), type, initialValue(parameter, type, operation)));
         }
@@ -2148,8 +2184,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
 
         String viewName = IntentNaming.tableName(context, report.getName()) + "_CORRESPONDENCE";
         List<Map<String, Object>> joinRows = joinRows(repoJoins);
-        String where = conditions.isEmpty() ? null : predicate(conditions);
-        String query = buildQuery(viewName, baseAlias, joinRows, columns, where);
+        String query = buildQuery(viewName, baseAlias, joinRows, columns, predicate(conditions));
         ViewArtifact artifact = new ViewArtifact(report.getName() + "Correspondence.view", viewName, view.toString());
         return new CorrespondencePrepared(columns, joinRows, parameters, conditions, query, artifact, dimensionColumns);
     }
@@ -2306,11 +2341,12 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * <p>
      * A {@code timestamp} target is compared as a DATE ({@code CAST(col AS DATE)}): the input is a date
      * picker, and comparing the raw instant against midnight of the chosen day would silently drop that
-     * day's rows from a {@code le} bound. A {@code like} parameter matches anywhere in the value
-     * ({@code '%' || :p || '%'}), which is also what makes the empty default match every row. A
-     * NULLABLE target is read through {@link #emptyLiteral} - without it a row holding no value in the
-     * target column would drop out of the report the moment a parameter is declared, before the user
-     * sets anything, which is the opposite of what the neutral default promises.
+     * day's rows from a {@code le} bound. A {@code like} parameter matches anywhere in the value,
+     * ignoring case ({@code LOWER(col) LIKE '%' || LOWER(:p) || '%'}), which is also what makes the
+     * empty default match every row. A NULLABLE target is read through {@link #emptyLiteral} - without
+     * it a row holding no value in the target column would drop out of the report the moment a
+     * parameter is declared, before the user sets anything, which is the opposite of what the neutral
+     * default promises.
      *
      * <p>
      * A target the report shows translated is compared with the same {@code COALESCE} the column
@@ -2352,8 +2388,10 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 left = "COALESCE(" + left + ", " + emptyLiteral(type, operation) + ")";
             }
             String marker = ":" + name.trim();
-            String right = LIKE_OPERATION.equals(operation) ? "'%' || " + marker + " || '%'" : marker;
-            conditions.add(condition(left, operation, right));
+            boolean like = LIKE_OPERATION.equals(operation);
+            // A like search ignores case, as the list search and the report page's filter do (#8431, #9560).
+            String right = like ? "'%' || LOWER(" + marker + ") || '%'" : marker;
+            conditions.add(condition(like ? "LOWER(" + left + ")" : left, operation, right));
             parameters.add(reportParameter(name.trim(), type, initialValue(parameter, type, operation)));
         }
         return conditions;
@@ -2648,7 +2686,11 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         Correspondents correspondents = null;
         if (report.hasCorrespondence()) {
             String periodLines = ledgerFrom(baseTable, baseAlias, referencedJoins(joins, period)) + "\nWHERE " + period;
-            correspondents = correspondents(context, model, source, baseTable, report, debit, credit, entryKey, lineKey, periodLines);
+            // Over a union the sibling lines are the view's rows of the same entry - only the member whose
+            // date hangs off a document has one, so a register row faces nothing (dirigible #9567).
+            correspondents = correspondents(context, model, source, baseTable, report, debit, credit, entryKey, lineKey, periodLines,
+                    union ? column(source.getName(), ReportUnion.ENTRY) : documentColumn,
+                    union ? column(source.getName(), ReportUnion.LINE) : keyColumn(source));
         }
 
         List<String> aliases = new ArrayList<>();
@@ -2919,9 +2961,13 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * is a side of its own - {@code OWN_LINE}, 0 for the shared sides. The four columns of a side are
      * its key and the lines join it by equality on all of them, which is what lets PostgreSQL drop the
      * whole list from a query that does not read it, such as the count of the report's rows.
+     *
+     * @param documentColumn the column of a sibling line naming its entry
+     * @param keyColumn the column of a sibling line holding its key
      */
     private static Correspondents correspondents(IntentGenerationContext context, IntentModel model, EntityIntent source, String baseTable,
-            ReportIntent report, ColumnRef debit, ColumnRef credit, String entryKey, String lineKey, String periodLines) {
+            ReportIntent report, ColumnRef debit, ColumnRef credit, String entryKey, String lineKey, String periodLines,
+            String documentColumn, String keyColumn) {
         String correspondent = source.getName() + CORRESPONDENT_SUFFIX;
         ColumnRef bucket = resolve(context, model, source, correspondent, report.getCorrespondence()
                                                                                 .trim(),
@@ -2939,13 +2985,13 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         String side = LEDGER_SIDES + ".";
         String key = side + entryColumn + ", " + side + LEDGER_SIDE_DEBITED + ", " + side + LEDGER_SIDE_CREDITED + ", " + side
                 + LEDGER_SIDE_OWN_LINE;
-        String query = "SELECT " + key + ", STRING_AGG(DISTINCT " + value + ", ', ' ORDER BY " + value + ") as "
-                + LEDGER_CORRESPONDENTS_ACCOUNTS
-                + ledgerFrom(baseTable, correspondent, bucket.join == null ? List.of() : List.of(bucket.join)) + "\nINNER JOIN (" + sides
-                + ") as " + LEDGER_SIDES + " ON " + correspondent + "." + quote(documentColumn(source, report)) + " = " + side + entryColumn
-                + " AND ((" + side + LEDGER_SIDE_DEBITED + " AND " + counterCredited + ") OR (" + side + LEDGER_SIDE_CREDITED + " AND "
-                + counterDebited + ")) AND (NOT (" + side + LEDGER_SIDE_DEBITED + " AND " + side + LEDGER_SIDE_CREDITED + ") OR "
-                + correspondent + "." + quote(keyColumn(source)) + " <> " + side + LEDGER_SIDE_OWN_LINE + ")\nGROUP BY " + key;
+        String query =
+                "SELECT " + key + ", STRING_AGG(DISTINCT " + value + ", ', ' ORDER BY " + value + ") as " + LEDGER_CORRESPONDENTS_ACCOUNTS
+                        + ledgerFrom(baseTable, correspondent, bucket.join == null ? List.of() : List.of(bucket.join)) + "\nINNER JOIN ("
+                        + sides + ") as " + LEDGER_SIDES + " ON " + correspondent + "." + quote(documentColumn) + " = " + side + entryColumn
+                        + " AND ((" + side + LEDGER_SIDE_DEBITED + " AND " + counterCredited + ") OR (" + side + LEDGER_SIDE_CREDITED
+                        + " AND " + counterDebited + ")) AND (NOT (" + side + LEDGER_SIDE_DEBITED + " AND " + side + LEDGER_SIDE_CREDITED
+                        + ") OR " + correspondent + "." + quote(keyColumn) + " <> " + side + LEDGER_SIDE_OWN_LINE + ")\nGROUP BY " + key;
 
         String listed = LEDGER_CORRESPONDENTS + ".";
         String on = listed + entryColumn + " = " + entryKey + " AND " + listed + LEDGER_SIDE_DEBITED + " = (" + debited + ") AND " + listed
@@ -3017,9 +3063,8 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         }
         // A line dated after the window feeds none of the three windows, so it is not read (dirigible
         // #9243). A statement's rows are its declared lines, so an account seen only later costs it no
-        // row - a balance report would lose that account's row of zeros, and so reads every line. The
-        // second bound keeps a window given backwards answering as it did: its opening reaches past
-        // :toDate.
+        // row. The second bound keeps a window given backwards answering as it did: its opening reaches
+        // past :toDate.
         String readWindow = "(" + date.qualified() + " <= :toDate OR " + date.qualified() + " <= :fromDate)";
         return new StatementQuery(account.qualified(), readWindow,
                 balanceSums(date, openingFlag(context, model, source, baseAlias, report, joins), debitAmount, creditAmount),

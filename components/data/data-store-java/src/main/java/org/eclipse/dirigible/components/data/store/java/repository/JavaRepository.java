@@ -646,6 +646,27 @@ public abstract class JavaRepository<T> {
     }
 
     /**
+     * The count and the sums of the rows of an entity another model generates, named as in
+     * {@link #countRowsOf(String, String, Criteria)}, in one statement (a {@code notExists} check with
+     * {@code having:}, dirigible #9106). A model that is not deployed holds no rows.
+     *
+     * @param genFolder the owner model's generated folder name
+     * @param entity the entity's name
+     * @param criteria the rows to aggregate
+     * @param sumProperties the numeric properties to sum; may be empty
+     * @return the count and the sums; zero rows and zero sums when the entity is not registered
+     */
+    protected Totals totalsOf(String genFolder, String entity, Criteria criteria, List<String> sumProperties) {
+        return store().totalsGenerated(genFolder, entity, criteria, sumProperties)
+                      .orElseGet(() -> {
+                          LOGGER.debug("{} sums no {}.{} rows - that model is not deployed", label(), genFolder, entity);
+                          Map<String, java.math.BigDecimal> zeros = new LinkedHashMap<>();
+                          sumProperties.forEach(property -> zeros.put(property, java.math.BigDecimal.ZERO));
+                          return new Totals(0L, zeros);
+                      });
+    }
+
+    /**
      * Refuses the delete of a record while a record referencing it through a relation that RESTRICTS
      * its delete still exists (intent {@code whenTargetDeleted: restrict}, the default for a to-one,
      * dirigible #7547). Every delete runs it before anything is written; a generated repository whose

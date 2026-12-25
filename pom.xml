@@ -118,7 +118,7 @@
         <maven-javadoc-plugin.version>3.12.0</maven-javadoc-plugin.version>
         <maven-surefire-plugin.version>3.6.1</maven-surefire-plugin.version>
         <maven-failsafe-plugin.version>3.6.1</maven-failsafe-plugin.version>
-        <maven-source-plugin.version>3.4.0</maven-source-plugin.version>
+        <maven-source-plugin.version>3.5.0</maven-source-plugin.version>
         <maven-gpg-plugin.version>3.2.8</maven-gpg-plugin.version>
         <maven-jacoco-plugin.version>0.8.16</maven-jacoco-plugin.version>
         <maven-spotbugs-plugin.version>4.10.5.0</maven-spotbugs-plugin.version>
@@ -182,7 +182,7 @@
         <ftpserver.version>1.2.1</ftpserver.version>
 
         <!-- ActiveMQ -->
-        <activemq.version>6.4.0</activemq.version>
+        <activemq.version>6.4.1</activemq.version>
 
         <!-- RabbitMQ Java client: ahead of the version Spring Boot manages (5.30.0), for its security fixes -->
         <amqp-client.version>5.39.0</amqp-client.version>
@@ -217,7 +217,7 @@
 
         <!-- AWS SDK v2 - the single line every software.amazon.awssdk artifact in the fat jar
              carries, imported as a BOM below so no consumer pins its own. -->
-        <awssdk.version>2.61.3</awssdk.version>
+        <awssdk.version>2.61.4</awssdk.version>
 
         <!-- QLDB -->
         <qldb.driver.version>2.3.1</qldb.driver.version>

@@ -12,6 +12,7 @@ package org.eclipse.dirigible.components.engine.cms.internal.repository;
 import java.io.IOException;
 
 import org.eclipse.dirigible.components.engine.cms.CmisObject;
+import org.eclipse.dirigible.components.engine.cms.CmisPaths;
 import org.eclipse.dirigible.components.engine.cms.ObjectType;
 import org.eclipse.dirigible.repository.api.IEntity;
 import org.eclipse.dirigible.repository.api.IRepository;
@@ -40,16 +41,19 @@ public class CmisInternalObject implements CmisObject {
     public CmisInternalObject(CmisInternalSession session, String path) throws IOException {
         super();
         this.session = session;
-        path = sanitize(path);
+        path = CmisPaths.requireInsideRoot(sanitize(path));
         IRepository repository = ((IRepository) session.getCmisRepository()
                                                        .getInternalObject());
-        if (repository.hasCollection(path)) {
-            this.internalEntity = repository.getCollection(path);
-            this.typeCollection = true;
-        } else if (repository.hasResource(path)) {
-            this.internalEntity = repository.getResource(path);
-            this.typeCollection = false;
+        boolean collection = repository.hasCollection(path);
+        if (!collection && !repository.hasResource(path)) {
+            return;
         }
+        // A path in another spelling than the stored one holds nothing: see StoredSpelling
+        if (!StoredSpelling.matches(repository, path)) {
+            return;
+        }
+        this.internalEntity = collection ? repository.getCollection(path) : repository.getResource(path);
+        this.typeCollection = collection;
     }
 
 
@@ -126,6 +130,8 @@ public class CmisInternalObject implements CmisObject {
      */
     @Override
     public void delete() throws IOException {
+        CmisPaths.requireNotRoot(this.getInternalEntity()
+                                     .getPath());
         this.getInternalEntity()
             .delete();
     }
@@ -146,11 +152,21 @@ public class CmisInternalObject implements CmisObject {
      *
      * @param newName the new name
      * @throws IOException IO Exception
+     * @throws org.eclipse.dirigible.components.base.refusal.Refusal (409) when the file system takes
+     *         the new name for one it holds in another spelling - the object's own included, which it
+     *         would leave where it is while its access rules went with the new name
      */
     @Override
     public void rename(String newName) throws IOException {
+        String name = CmisPaths.requireInsideRoot(newName);
+        IRepository repository = (IRepository) session.getCmisRepository()
+                                                      .getInternalObject();
+        StoredSpelling.requireFree(repository, this.getInternalEntity()
+                                                   .getParent()
+                                                   .getPath(),
+                name);
         this.getInternalEntity()
-            .renameTo(newName);
+            .renameTo(name);
     }
 
 }

@@ -999,12 +999,13 @@ class GlueGenerator {
     /** The SDK {@code ExportFile} factory call a descriptor's format and its options spell. */
     private static String exportFileFactory(Map<String, Object> item) {
         String encoding = javaString(str(item, "encoding"));
-        return switch (strOr(item, "format", "")) {
+        String factory = switch (strOr(item, "format", "")) {
             case "delimited" -> "ExportFile.delimited(" + encoding + ", " + javaString(str(item, "lineEnding")) + ", "
                     + javaString(str(item, "delimiter")) + ", " + javaString(str(item, "quote")) + ", " + truthy(item, "quoteAll") + ")";
             case "xml" -> "ExportFile.xml(" + encoding + ", " + javaString(str(item, "root")) + ")";
             default -> "ExportFile.fixedWidth(" + encoding + ", " + javaString(str(item, "lineEnding")) + ")";
         };
+        return item.containsKey("endOfFile") ? factory + ".endOfFile(" + javaString(str(item, "endOfFile")) + ")" : factory;
     }
 
     /** One record field's {@code ExportField} layout, as the fluent chain that builds it. */
@@ -1044,6 +1045,11 @@ class GlueGenerator {
         }
         if (truthy(field, "attribute")) {
             spec.append(".attribute()");
+        }
+        if (field.containsKey("quote")) {
+            spec.append(".quote(")
+                .append(truthy(field, "quote"))
+                .append(")");
         }
         // The text normalisation (#7925), in the order the field applies it.
         for (Map<String, Object> replacement : asMaps(field.get("replace"))) {
@@ -1674,10 +1680,11 @@ class GlueGenerator {
      * @param parameters the generation parameters
      */
     private static void bindTransition(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
-        copy(context, item, "name", "className", "entity", "perspective", "attachKeyProperty", "statusProperty", "setStatus", "allowedExpr",
-                "fromStatuses", "guardText", "notify", "forEach", "forEachFkProperty", "forEachKeyProperty", "notifyToExpression",
-                "notifyCcExpression", "notifyBccExpression", "notifySubjectExpression", "notifyBodyExpression", "notifyHtmlExpression",
-                "notifyRecordScoped", "attach", "attachEntity", "attachLanguageFkProperty", "attachLanguageTargetEntity", "attachReport");
+        copy(context, item, "name", "className", "entity", "perspective", "recordKeyProperty", "attachKeyProperty", "statusProperty",
+                "setStatus", "allowedExpr", "fromStatuses", "guardText", "notify", "forEach", "forEachFkProperty", "forEachKeyProperty",
+                "notifyToExpression", "notifyCcExpression", "notifyBccExpression", "notifySubjectExpression", "notifyBodyExpression",
+                "notifyHtmlExpression", "notifyRecordScoped", "attach", "attachEntity", "attachLanguageFkProperty",
+                "attachLanguageTargetEntity", "attachReport");
         // The `when` guard over the loaded source, spelled with the SDK evaluator fully qualified: the
         // transition controller, unlike the posting and create-from handlers, imports no Calc.
         bindExpression(context, item, "guardReading", "guardExpr", true);
@@ -1715,7 +1722,7 @@ class GlueGenerator {
         bindPromptFields(item, context);
         context.put("refusalCatalogJava", javaStringOrNull(strOr(item, "refusalCatalog", "")));
         context.put("personalSurface", "false");
-        bindTransitionTools(item, context);
+        bindTransitionTools(item, context, parameters);
     }
 
     /**
@@ -1726,10 +1733,12 @@ class GlueGenerator {
      *
      * @param item the descriptor
      * @param context the template context, with its prompt fields bound
+     * @param parameters the generation parameters
      */
     @SuppressWarnings("unchecked")
-    private static void bindTransitionTools(Map<String, Object> item, Map<String, Object> context) {
+    private static void bindTransitionTools(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
         List<Map<String, Object>> tools = new ArrayList<>();
+        Map<String, Map<String, Object>> labels = new LinkedHashMap<>();
         Map<String, Map<String, Object>> prompts = new LinkedHashMap<>();
         ((List<Map<String, Object>>) context.get("promptFields")).forEach(field -> prompts.put(str(field, "prop"), field));
         String writeRoles = strOr(item, "writeRoles", "");
@@ -1750,14 +1759,39 @@ class GlueGenerator {
                 bound.put("labelJava", prompt.get("labelJava"));
                 bound.put("labelKeyJava", prompt.get("labelKeyJava"));
                 bound.put("documentationJava", JavaLiterals.escape(strOr(prompt, "label", str(input, "prop"))));
+                if (input.get("target") instanceof Map<?, ?> target) {
+                    bound.put("labelled", true);
+                    bound.put("keyClass", ToolLiterals.promptClass(str((Map<String, Object>) target, "keyType")));
+                    labels.computeIfAbsent(str(input, "prop"), prop -> reviewLabel(prop, (Map<String, Object>) target, parameters));
+                }
                 inputs.add(bound);
             }
             tool.put("inputs", inputs);
             tools.add(tool);
         }
         context.put("tools", tools);
+        context.put("toolLabels", new ArrayList<>(labels.values()));
         context.put("toolActionLabelJava", javaString(strOr(item, "actionLabel", NamingHelper.humanizeName(strOr(item, "name", "")))));
         context.put("toolActionLabelKeyJava", javaStringOrNull(strOr(item, "actionLabelKey", "")));
+    }
+
+    /**
+     * What the review of a proposed transition reads a relation input's label with (#9728): the
+     * repository of its target - another model's in that model's generation folder -, the key and the
+     * property it is shown by, and the roles that may read it.
+     */
+    private static Map<String, Object> reviewLabel(String property, Map<String, Object> target, Map<String, Object> parameters) {
+        String model = strOr(target, "model", "");
+        String genFolder = model.isBlank() ? str(parameters, "javaGenFolderName") : NamingHelper.sanitizeJavaIdentifier(model);
+        Map<String, Object> label = new LinkedHashMap<>();
+        label.put("name", property);
+        label.put("targetRepositoryClass",
+                "gen." + genFolder + ".data." + sanitize(target, "perspective") + "." + str(target, "entity") + "Repository");
+        label.put("targetKey", str(target, "key"));
+        label.put("targetText", str(target, "label"));
+        label.put("readRolesJava", ToolLiterals.readRoles(target));
+        label.put("perspectiveRoleJava", JavaLiterals.escape(strOr(target, "perspectiveRole", "")));
+        return label;
     }
 
     /**
@@ -1783,8 +1817,8 @@ class GlueGenerator {
      * @param parameters the generation parameters
      */
     private static void bindSend(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
-        copy(context, item, "process", "step", "className", "entity", "perspective", "keyProperty", "keyAccessor", "forEach",
-                "forEachFkProperty", "forEachKeyProperty", "notifyToExpression", "notifyCcExpression", "notifyBccExpression",
+        copy(context, item, "process", "step", "className", "entity", "perspective", "keyProperty", "keyAccessor", "recordKeyProperty",
+                "forEach", "forEachFkProperty", "forEachKeyProperty", "notifyToExpression", "notifyCcExpression", "notifyBccExpression",
                 "notifyReadsVariables", "notifySubjectExpression", "notifyBodyExpression", "notifyHtmlExpression", "notifyRecordScoped",
                 "attachKeyProperty", "attach", "attachEntity", "attachLanguageFkProperty", "attachLanguageTargetEntity", "attachReport");
         context.put("javaPerspective", sanitize(item, "perspective"));
@@ -1926,6 +1960,9 @@ class GlueGenerator {
         // Which posted documents are history (issue #7959). A .glue written before it counts every one,
         // as that shape's handler did.
         context.put("deadEntryCondition", strOr(item, "deadEntryCondition", ""));
+        // The following values a rewrite leaves to the repository (#9709). A .glue written before it names
+        // none, and its handler carries them back as that shape's did.
+        context.put("followingUnassigned", item.containsKey("followingUnassigned") ? item.get("followingUnassigned") : List.of());
         // The compared item cells, each carrying how the write leaves its column. #7188 renamed the
         // #7163 key `expressionDefault` to `compareOnlyWhenDerived` and the template reads only the new
         // one, so a .glue generated between the two rendered its CURRENT_DATE-default cells with that
@@ -2201,6 +2238,8 @@ class GlueGenerator {
         // only names them in its javadoc.
         context.put("hasCopies", strOr(item, "hasCopies", "false"));
         context.put("copySummary", strOr(item, "copySummary", ""));
+        // The as-of mode (#7916): the register start column's type, or "" for a lookup by period.
+        context.put("asOf", strOr(item, "asOf", ""));
     }
 
     /**

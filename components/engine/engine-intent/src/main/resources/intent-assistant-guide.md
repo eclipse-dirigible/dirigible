@@ -298,6 +298,14 @@ not as an apology.
   `single: true` (a cross-model target is checked against its owner model at Generate); a
   `single: { per: ... }` flag cannot be a default yet and is refused, and so is a `function:
   EntityStatus` relation.
+- **`init: { from: <to-one>, valueFrom: <its to-one> }` on a to-one relation = default to the value a
+  related row holds.** When the start status depends on data - an order starts in the status its
+  payment kind names - give the kind a to-one onto the status nomenclature and read it there:
+  `- { name: Status, kind: manyToOne, to: ShopOrderStatus, function: EntityStatus, init: { from: Kind, valueFrom: StartStatus } }`.
+  A create that leaves the relation out takes `Kind.StartStatus`, on the server; with `lifecycle:` that
+  status is the record's legal start and any other is refused. No Kind, or a Kind with no StartStatus,
+  gives none (a `required:` relation is then refused by name). `from` is a same-model to-one of the
+  entity, and `valueFrom` a to-one of its target onto the relation's own target.
 - **Lifecycle events** (`notifications`, `integrations`): exactly **one** of `onCreate` / `onUpdate` /
   `onDelete` per item, and it must reference a declared entity.
 - **Recipients** (`to` in any notify block): a literal email address, a direct field
@@ -494,8 +502,14 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   form and the document header recompute it when the date or the relation changes, before save, while
   the field is empty or still holds the date the form computed; a date the user typed stays. The
   server fills it only where it arrives empty (a REST create, a `generates:` create-from): a value
-  sent is never replaced, an update that leaves it out keeps the stored date, and a missing input (no
-  customer, no days) leaves it empty. Names are written as declared. Use it instead of
+  sent is never replaced, and a missing input (no customer, no days) leaves it empty. An update that
+  leaves the date out (or sends it empty) keeps the stored one while the date and the days (the
+  relation they are read through) are unchanged, or when it is the user's own - it differs from what
+  the stored inputs give; otherwise it is computed again (#9709), empty when an input is missing, and
+  a `required` date then refuses the update. A user's date that equals the computed one counts as
+  computed; a later change of the customer's days alone does not move a stored date. A following date
+  may follow another following date. Do not follow a calculated date or calculated days: they are
+  computed after it (#9800). Names are written as declared. Use it instead of
   `calculatedActionOnCreate` (fills once, never follows a later change of the date) and of
   `calculatedOnUpdate` (follows, but makes the field read-only); not beside `readOnly`, a `calculated*`
   key, `dependsOn`, `defaultValue`, `stampOn`, `aggregate` or `fixedAfterCreate`.
@@ -508,8 +522,15 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   digit; none or several is no match), or `follows: "<to-one>.<to-one>"` (the record another to-one of
   the entity points at - a class that follows the parent's; unlike `dependsOn` on a relation it keeps
   the whole option list). The entity form and the document header select the record while the user
-  types, before save; the server fills it only where it arrives empty, an update that leaves it out
-  keeps the stored one, and a following relation cannot be cleared (it follows again). Not on a
+  types, before save; the server fills it only where it arrives empty, and a record sent is always
+  kept. An update that leaves the relation out (or sends it empty) keeps the stored record while the
+  value it follows is unchanged, or when the stored record is the user's own - it differs from what
+  the stored value gives; otherwise it follows the changed value, to its new match, to the
+  `otherwise:` record or to none (#9634), and a `required` relation that finds none refuses the
+  update. A pick that equals the match counts as followed. So a user's own pick cannot be cleared,
+  only replaced. A row stored before this rule whose relation no longer matches its value is not
+  repaired: it reads as the user's own pick. Do not follow a calculated field or relation: it is
+  computed after the lookup (#9800). Not on a
   cross-model, EntityStatus, composition, personal/partner/owner, calculated, `dependsOn`,
   `fixedAfterCreate`, `init` or subset relation. Use it instead of `calculatedActionOnCreate` when the
   user should see the value before save.
@@ -634,7 +655,12 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   canonical form. An IBAN is `normalize: [strip: " ", upper]`. A transform listed twice, both case folds, or `strip`
   without its characters is refused. `emptyToNull` (#8492) stores a blank result as NULL and always runs last: put it
   on an optional `unique` text (`normalize: [trim, emptyToNull]`), else the second record saved without a value is
-  refused as a duplicate of `''`. Refused on a `required` field, which refuses a blank already.
+  refused as a duplicate of `''`. Refused on a `required` field, which refuses a blank already. `{ phone: { default:
+  "+359" } }` (#8920) stores a national number in its international form: after the strip, `00<digits>` becomes
+  `+<digits>` and `0<digits>` becomes `+359<digits>`, so `0898 123 456` under `normalize: [strip: " -.()", { phone:
+  { default: "+359" } }]` is stored `+359898123456`; anything else (already `+...`, `12345`) is left for the
+  `pattern` to judge. Quote the prefix - a bare `+359` is a number. Use it on a phone field whose `pattern` demands
+  `^\+[1-9][0-9]{6,14}$` and whose users type their national number.
 - `ageing(<date field>, [30, 60, 90])` (a report **dimension**) - **the receivables-ageing bucket**: groups rows by how
   long ago the date fell, yielding `0-30` / `31-60` / `61-90` / `90+` (a null date becomes `n/a`).
   `dimensions: ["ageing(due, [30, 60, 90])"]` with `measures: ["sum(balance)"]` is the standard receivables report.
@@ -712,6 +738,22 @@ a `required` text field is refused when it is blank after that trim - spaces alo
           amount: "-amount", filter: "SalesInvoice.Status >= 3" }
     dimensions: [counterparty.name, currency.code]
     aging: { buckets: [30, 60, 90] }
+  ```
+  A `columns:` entry may also name a FIELD (own, or one hop: `number: JournalEntry.number`); a member that does not
+  map it reads it as empty, and the members that map it must map the same type. A `kind: ledger` account card over
+  the lines and the register shows its document columns this way, and takes `correspondence:` (the counter-accounts,
+  empty on a register row) when exactly one member's `date:` hangs off its journal entry:
+  ```yaml
+  - name: AccountAnalysis
+    kind: ledger
+    union:
+      - { source: JournalEntryItem, date: JournalEntry.date, debit: debit, credit: credit,
+          columns: { account: Account, number: JournalEntry.number, documentNumber: JournalEntry.documentNumber, note: note } }
+      - { source: OpeningBalance, date: "startOfYear(year)", opening: true, debit: debit, credit: credit,
+          columns: { account: Account, documentNumber: documentNumber } }
+    account: account
+    columns: [source, number, documentNumber, note]
+    correspondence: account.number
   ```
 - `having:` (on an aggregating report) - **keep only the groups an aggregate condition holds for** (SQL HAVING):
   comparisons over `count(*)` / `sum(x)` / `avg(x)` / `min(x)` / `max(x)` joined by `AND`/`OR`, e.g. duplicate
@@ -950,9 +992,11 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   schema and a colliding write is answered 409 with the message. A cross-model to-one qualifies like a
   same-model one - the consumer stores the target's id in its own FK column, the projection is only
   the read-side copy - which is how (project-month, employee), (payroll run, employee) and
-  (customer, period) are declared when the master data is owned by another module. Refused: a
-  to-many or `subset` member (no column here), a single-name key (use `unique: true` on the field), a
-  repeated name, the same key twice.
+  (customer, period) are declared when the master data is owned by another module. A key over ONE
+  to-one relation is "at most one row per target" - one shop per company:
+  `unique: [{ fields: [Company], message: "This company already has a shop" }]` (a relation itself
+  takes no `unique:` key). Refused: a to-many or `subset` member (no column here), a single-name key
+  over a field (use `unique: true` on the field), a repeated name, the same key twice.
 - `checks:` (entity-level) - **declarative cross-field / cross-line validations**:
   - `{ kind: exactlyOne, fields: [debit, credit], message: "..." }` (row-level): exactly one of the
     listed own fields is non-null - enforced on every user write (400).
@@ -1041,6 +1085,12 @@ a `required` text field is refused when it is blank after that trim - spaces alo
     `uses:` it (the quotation model uses the opportunity model, so the opportunity model cannot use
     it back): the rows are then counted by name at runtime - use numeric status ids there, since
     that model's nomenclature is not readable here.
+    `having:` (#9106) refuses the move only while an AGGREGATE of the matching rows holds -
+    `count(*)` or `sum(<number field of the target>)` compared with a number, one term or a list
+    (all must hold): `{ kind: notExists, model: inventory, entity: StockMovement, match: { Store: id },
+    having: ["sum(quantity) != 0"], status: CLOSED, message: "The store still holds stock" }` - "a
+    store is not closed while it holds stock", "a cash desk is not closed with a balance". No
+    matching row at all never refuses. One SQL aggregate, never a load of the rows.
   - `{ kind: requiredWhen, field: vatGround, whenAnyItem: "vatRate == 0", status: ISSUED, message: "..." }`
     (#7560): a header value required when **ANY LINE** satisfies the condition - the legal ground a
     zero-rated line calls for (ЗДДС чл. 114). `whenAnyItem` uses the `when` grammar over the ITEMS
@@ -4044,9 +4094,12 @@ It expands to `{ name: fromDate, target, op: ge }` + `{ name: toDate, target, op
 default preset's moments (`from:` / `to:` rename them). The report page shows a Period select beside the two
 dates - choosing a preset fills both, editing a date switches it to Custom - and the page title and the
 dashboard tile name the window ("Sales By Product (Last 30 days)"). Presets: `last7Days`, `last30Days`,
-`currentMonth`, `previousMonth`, `currentQuarter`, `lastQuarter` (the previous full quarter), `yearToDate`,
-`currentYear`, `previousYear`; Custom is always offered. `default: custom` opens on all time. Both `default`
-and `presets` are optional (last 30 days, and the five above). Not on a `kind: balance|statement|ledger`
+`next30Days`, `next90Days` (today and the 29 / 89 days ahead), `currentMonth`, `previousMonth`,
+`currentQuarter`, `lastQuarter` (the previous full quarter), `yearToDate`, `currentYear`, `previousYear`;
+Custom is always offered. A report over rows dated ahead (booked leave, planned deliveries, due dates)
+takes a forward default - `default: next90Days` - so its tile stays bounded without hiding them.
+`default: custom` opens on all time. Both `default` and `presets` are optional (last 30 days, and the five
+above). Not on a `kind: balance|statement|ledger`
 report, which declares its own window. Prefer `period:` over a moment-filter whenever the reader may want
 another window.
 
@@ -4193,7 +4246,8 @@ Debit/Credit** (strictly before `fromDate`), **Debit/Credit** (the period, inclu
 Debit/Credit** (up to and including `toDate`) — so opening + period = closing on every row. The
 window is a pair of runtime date parameters the generated report page renders as From/To pickers
 (declared as `.report` `parameters`; when left empty the report shows the all-time balance), and the
-page adds a totals footer when the whole result fits on one page. **Rules:** `date` must resolve to
+page adds a totals footer when the whole result fits on one page. Only lines dated up to `toDate` are
+read: an account whose only entries are after the window is not listed. **Rules:** `date` must resolve to
 a `date`-typed field (a `timestamp` is rejected — the window bounds are dates); `debit`/`credit`
 must be numeric fields of the source; at least one dimension; `measures` must be empty. Restrict to
 posted entries with a `filter` on the source's (or its master's) status FK — the report itself does
@@ -4614,7 +4668,7 @@ tools:
     search: Customer
     by: [city, country]      # exact-match arguments, all optional
     text: [name]             # the free-text argument "query" looks in these
-    fields: [name, city, country]   # what a row answers; default: every field not kept out
+    fields: [name, city, country]   # what a row answers beside its id; default: every field not kept out
   - name: sales_by_region
     description: The revenue of each region, to answer questions about where sales come from.
     report: SalesByRegion
@@ -4627,6 +4681,7 @@ tools:
   - name: top_customers
     description: The customers worth a call this week.
     endpoint: custom.tools.TopCustomers
+    roles: [Sales]                           # an endpoint tool names who may call it; each declared in permissions
   - name: add_customer
     description: Proposes a new customer with its name and city.
     create: Customer
@@ -4651,15 +4706,20 @@ tools:
 - `by:`, `text:` and `fields:` belong to an entity tool: `by` and `text` to a `search` only, `fields`
   to a `read`, a `search`, a `create` or an `update`; `dimensions:`, `measures:`, `date:`, `minGroup:` and `scope:` to an
   `aggregate` only. Each names a field or a to-one relation of the entity (`subset` relations
-  only in `fields`); `text` names `string` / `text` fields only. A `search` answers at most 50 rows
+  only in `fields`); `text` names `string` / `text` fields only. A `read` and a `search` always answer
+  the record's id, named in `fields` or not, so what one tool finds another can read or change. A `search` answers at most 50 rows
   unless the caller asks for more (200 at most) and takes an offset.
+- **A to-one relation in the answer of a `read` or a `search` comes with its label**: `Customer` is the
+  id and `CustomerLabel` the customer's name, in the caller's language, so no second tool is needed to
+  name it. Nothing is declared for it. There is no label of a `subset` relation, nor of a target whose
+  label is `tools: false`; a caller who may not read the target gets the id with an empty label.
 - **`aggregate: <Entity>`** answers analytic questions ("revenue by month", "orders by customer")
   without a report per question: the call chooses what to group by among the declared `dimensions:`
   and the database counts, sums and averages. Use it instead of a `search` when the answer is a
   number over many records, and instead of a `report` when the grouping is the caller's choice.
   - `dimensions:` (at least one) names the entity's own members: a `date` / `timestamp` field (grouped
     by day, week, month, quarter or year - the call's `period`, a month by default), a to-one relation
-    (a group per target, named by its label) or a `string` / `integer` / `long` / `boolean` / `uuid` /
+    (a group per target, named by its label - by its key for a caller who may not read the target) or a `string` / `integer` / `long` / `boolean` / `uuid` /
     `month` / `week` field (a group per value). Not a `decimal` or a `text` field, not the primary
     key, not a `subset` or a collection relation, not a relation to another model, not a
     `relation.field` path.
@@ -4719,6 +4779,14 @@ tools:
   Generate never rewrites the class and only warns when the two differ. So when the developer asks to
   rename or re-describe an `endpoint:` tool whose class exists, change the intent AND tell them the
   `@Tool` in `custom/` must be changed by hand to match.
+- **Give every `endpoint:` tool its `roles:`** - the roles one of which a caller must hold, each
+  declared in `permissions`. The other kinds take their roles from what they read or write and
+  refuse the key; an endpoint tool has nothing to take them from, and without `roles:` its scaffold
+  carries no `@Roles`: every signed-in user is offered it and may call it, and Generate warns. An
+  empty list is refused. The roles are scaffolded as `@Roles` on the class's operation and, like the
+  name and the description, are the class's from then on: when the developer asks to change who may
+  call an `endpoint:` tool whose class exists, change `roles:` AND tell them the `@Roles` in
+  `custom/` must be changed by hand to match - Generate only warns when the two differ.
 - Entities of another model (`uses:`) and extension entities cannot be offered here - the tool belongs
   in the intent that owns the entity.
 
@@ -4736,7 +4804,9 @@ seeds:
 ```
 
 **Rules:** `entity` must be declared; integer `id`s stay integral. A row may set a to-one relation's
-FK by the relation's authored name (e.g. `Country: 34` on a City row).
+FK by the relation's authored name (e.g. `Country: 34` on a City row). A `date` is written `2026-11-02`,
+a `timestamp` `2026-11-02 10:30:00` (or `2026-11-02T10:30:00Z` for a moment in UTC), quoted or not; a
+value that is not a valid date or timestamp for its field is refused.
 
 **A status nomenclature must also classify each row with `stage:`** (`draft | live | cancelled | void`)
 — what that status MEANS to the lifecycle. It is metadata, not a column, and it is what makes an
@@ -5213,6 +5283,7 @@ reachable from outside.
     share:
       when: "status == ISSUED"      # required - only a record in this state can get a link
       copy: SalesInvoiceCopy        # required - the function: Snapshot child whose stored file is served
+      serves: created               # optional - created (default) = the copy the link was made with; latest = the newest copy
       roles: [SalesInvoiceShare]    # required - who may create and revoke links; [] admits nobody
       expiresAfterDays: 0           # optional - 0 (default) = permanent; a tenant can only shorten it
       expiry:                       # optional - the first entry the record meets sets the link's life
@@ -5240,6 +5311,12 @@ Rules to follow when proposing it:
   field, or one hop away (`Customer.Kind == 2`); a cross-model nomenclature is named by its numeric id.
   `days: 0` is permanent. The life is fixed when the link is created, for a mailed `{shareUrl}` link
   too, and the tenant's cap still shortens it.
+- **A document revised and re-published under the same number** (a knowledge-base article, a published
+  procedure, a price list, terms of service) **takes `serves: latest`**: every link, also one handed out
+  before, then serves the record's newest stored copy, so the re-publish reaches its readers. Leave it out
+  for an invoice - what was issued is what the link serves. Only a stored copy is ever served, never the
+  live record, so mint the next copy on the re-publish (a snapshot step bound to that move); a revision
+  in progress keeps serving the last stored copy. A record outside `when:` still loses its links.
 - Issuing a document does not create a link. A user creates one on the record page (Share links), sees
   how often it was opened, and can revoke it.
 - **To MAIL the link, put `{shareUrl}` in a notify `body:` / `html:`** ("mail the invoice" with a link
@@ -6383,7 +6460,13 @@ append-only and serves its file at its own `/{id}/download`.
 - `fixedWidth`: every field needs a `width:`; `align: left|right`, `pad:` (one character) and
   `truncate: true` (cut instead of refusing a wider value) are positional-only. `lineEnding: crlf|lf`
   (CRLF by default).
-- `delimited`: `delimiter:` (`,`), `quote:` (`"`, empty for none), `quoting: minimal|all`.
+- `delimited`: `delimiter:` (`,`), `quote:` (`"`, empty for none), `quoting: minimal|all`. A field's
+  own `quote: true|false` overrides `quoting:` for that field - text in quotes and numbers bare, as
+  an authority's text file often demands (`false` still quotes a value holding the delimiter, the
+  quote or a line break); a quote inside a value is doubled.
+- `endOfFile:` (`fixedWidth` / `delimited`) is written once after the last record's line ending,
+  unquoted and with no line ending of its own - also in a file with no record: `endOfFile: "\x1A"`
+  (CTRL+Z, a YAML escape in double quotes). It must be writable in the export's `encoding:`.
 - `xml`: `root:` (the export name by default), a record's `element:` (its type by default), a field's
   `name:` (required when it cannot be derived from `from:`/`param:`) and `attribute: true`.
 - `scale:` writes a decimal rounded half-up, with `decimalSeparator:` (empty = implied point);
@@ -6826,6 +6909,12 @@ the record carries - the lookup never replaces it.
 - `between.start` / `between.end` are register date fields, `between.value` the record's date. Either
   bound may be omitted (open-ended = still valid); the end is **inclusive**, and a date-only bound
   covers its whole day.
+- **A dated series - exchange rates, price changes, tax rates - is `between: { start: date, value:
+  issuedOn, asOf: true }`.** Each row has only the date it takes effect and stands until a newer one
+  replaces it; the lookup takes the NEWEST row whose `start` is on or before `value`. Two rows on that
+  same date are `ambiguous`; none on or before it is `notFound`. `asOf` needs `start` and takes no
+  `end`. Do not model a series with `start` alone (every older row is open-ended, so every lookup is
+  ambiguous) or with a hand-kept `end` (a weekend or holiday with no row is notFound).
 - Only the resolved relation, the copied scalars, the outcome and the status are written - nothing
   else of the record - and the RESULT (relation + copies + outcome) is written FIRST, separately from
   the routing status. A
@@ -6887,8 +6976,8 @@ or a seeded name.
 | relation `whenMasterDeleted` | `cascade` (default - a delete of the master deletes the children it owns), `refuse` (the master's delete is rejected while children exist); composition relations only |
 | relation `fixedAfterCreate` | `true` - a plain `manyToOne`/`oneToOne` (not an `EntityStatus`, not with `calculatedActionOnUpdate`): editable on create, read-only on edit, a changed value in an update answered 409. A `composition: true` relation is fixed this way by default (#8306) |
 | field `fixedAfterCreate` | `true` - a caller-written field (not the key, `generated`, `uuid`, `number:`, `stampOn:`, `readOnly`, derived, `aggregate`, `dependsOn`, a `timestamp`, nor a translatable string of a `multilingual` entity): editable on create, read-only on edit, a changed value in an update answered 409 |
-| field `follows` | `addDays(<date field>, <days>)` on a `date` field the user may set (not `readOnly`, calculated, `dependsOn`, defaulted, stamped, an aggregate or `fixedAfterCreate`): `<date field>` a date field of the same entity, `<days>` an integer field of the entity or `<to-one relation>.<integer field>`. Previewed in the form until the user edits the field; the server fills it only when it arrives empty |
-| relation `follows` | `longestPrefix(<text field>[, <target field>])`, `lookup(<target field>, <text field>)`, `lookup(<target field>, substring(<text field>, <from>, <length>))` or `<to-one>.<to-one>` on a same-model `manyToOne`/`oneToOne` the user may pick (not EntityStatus, composition, `readOnly`, personal/partner/owner, calculated, `dependsOn`, fixed, `init`, subset). Text fields are strings, a `lookup` target field a string or integer, a path ends at the relation's own target. Previewed in the form until the user picks one; the server fills it only when it arrives empty |
+| field `follows` | `addDays(<date field>, <days>)` on a `date` field the user may set (not `readOnly`, calculated, `dependsOn`, defaulted, stamped, an aggregate or `fixedAfterCreate`): `<date field>` a date field of the same entity, `<days>` an integer field of the entity or `<to-one relation>.<integer field>`. Previewed in the form until the user edits the field; the server fills it only when it arrives empty, and an update that leaves it out follows a changed input unless the stored date is the user's own |
+| relation `follows` | `longestPrefix(<text field>[, <target field>])`, `lookup(<target field>, <text field>)`, `lookup(<target field>, substring(<text field>, <from>, <length>))` or `<to-one>.<to-one>` on a same-model `manyToOne`/`oneToOne` the user may pick (not EntityStatus, composition, `readOnly`, personal/partner/owner, calculated, `dependsOn`, fixed, `init`, subset). Text fields are strings, a `lookup` target field a string or integer, a path ends at the relation's own target. Previewed in the form until the user picks one; the server fills it only when it arrives empty, and an update that leaves it out follows a changed input unless the stored record is the user's own |
 | field `roundTo` | a path of to-one relations off the record ending in an integer field (`Currency.rounding`, `SalesInvoice.Currency.rounding`; a cross-model relation only as the last hop), on a `decimal` field that is not the key: the value is rounded half up to that many decimals, at most the column's `scale`, the `scale` when the path reaches nothing |
 | field `fixedWhenReferenced` | `true` - a caller-written field (the same refusals as field `fixedAfterCreate`, and not beside it): editable while no record references the row, a changed value in an update answered 409 once one does |
 | relation `fixedWhenReferenced` | `true` - a plain `manyToOne`/`oneToOne` (the same refusals as relation `fixedAfterCreate`, and not beside it): re-pickable while no record references the row, a changed FK in an update answered 409 once one does |
@@ -6943,6 +7032,7 @@ or a seeded name.
 - "this must not be changed/added once the parent is PAID/CLOSED" -> **checks** `forbidWhen`
 - "only an employee assigned to the project / a member of the team may book it" (a row of a third entity must exist for the pair) -> **checks** `exists`
 - "it must not be closed / marked lost / approved while a draft entry / an accepted quotation / an open task of another entity exists" -> **checks** `notExists` with the `status:` gate
+- "it must not be closed while its stock / its balance (a signed sum of another entity's rows) is not zero" -> **checks** `notExists` with `having: ["sum(quantity) != 0"]` and the `status:` gate
 - "nothing new may be added once the parent is PAID (but a wrong one must still be removable)" -> **checks** `forbidWhen` with `verbs: [create, update]`
 - "warn me / ask before saving when ... (but let me save anyway)" -> **checks** with `severity: warn`; "a record with the same name already exists" -> `duplicate`; "a line has price 0 / a zero-value line" -> `itemsCompare` on the document
 - "auto-expire the offer/request when its validity date passes" -> **processes** (userTask `expire:`)

@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.engine.cms.documents;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -22,6 +23,7 @@ import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.engine.cms.CmisDocument;
 import org.eclipse.dirigible.components.engine.cms.CmisFolder;
 import org.eclipse.dirigible.components.engine.cms.CmisObject;
+import org.eclipse.dirigible.components.engine.cms.CmisObjectNotFoundException;
 import org.eclipse.dirigible.components.engine.cms.ObjectType;
 import org.eclipse.dirigible.components.engine.cms.access.CmsAccessService;
 import org.eclipse.dirigible.components.engine.cms.service.CmsService;
@@ -501,15 +503,19 @@ public class DocumentsService {
     }
 
     /**
-     * Whether the CMS holds an object at the path; a provider that answers a missing one with an
-     * exception says no.
+     * Whether the CMS holds an object at the path. Only a provider saying that the path holds nothing
+     * is a no; a store that could not be asked is not an answer, and is thrown.
+     *
+     * @throws UncheckedIOException when the CMS could not be asked
      */
     private boolean exists(String path) {
         try {
             return cmsService.getObjectByPath(path) != null;
-        } catch (IOException e) {
+        } catch (CmisObjectNotFoundException e) {
             LOGGER.debug("No object at [{}]", LogSanitizer.sanitize(path), e);
             return false;
+        } catch (IOException e) {
+            throw new UncheckedIOException("The CMS could not say whether [" + path + "] exists", e);
         }
     }
 

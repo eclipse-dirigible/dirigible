@@ -25,9 +25,11 @@ import jakarta.persistence.Table;
 /**
  * A change an assistant proposed on a person's behalf, waiting for that person to confirm it in the
  * application: which tool of which application it was proposed with, the arguments exactly as they
- * will be written, and through which assistant it came. It never changes after it is stored, and it
- * is deleted when it is confirmed, dismissed or expired - the table holds what waits, the record of
- * calls holds what happened.
+ * will be written, and through which assistant it came. What it would write never changes after it
+ * is stored, and it is deleted when it is confirmed, dismissed or expired - the table holds what
+ * waits, the record of calls holds what happened. The one thing that is added is that its
+ * confirmation was started, which is kept before the application is asked for the change: a
+ * proposal found that way is being confirmed or was interrupted, and is never confirmed again.
  */
 @Entity
 @Table(name = "DIRIGIBLE_MCP_PROPOSALS",
@@ -81,6 +83,9 @@ public class McpProposal {
     @Column(name = "MCPPROPOSAL_EXPIRES_AT", columnDefinition = "TIMESTAMP", nullable = false)
     private Instant expiresAt;
 
+    @Column(name = "MCPPROPOSAL_CONFIRMATION_STARTED_AT", columnDefinition = "TIMESTAMP")
+    private Instant confirmationStartedAt;
+
     /**
      * For JPA.
      */
@@ -118,13 +123,24 @@ public class McpProposal {
     }
 
     /**
-     * Whether the proposal no longer waits at a moment.
+     * Whether the proposal is no longer kept at a moment. One whose confirmation was started is kept
+     * for a whole lifetime from then, so that its person learns that the change may have been made.
      *
      * @param now the moment
      * @return {@code true} from its expiry on
      */
     public boolean isExpired(Instant now) {
-        return !now.isBefore(expiresAt);
+        return !now.isBefore(isConfirmationStarted() ? confirmationStartedAt.plus(McpProposals.lifetime()) : expiresAt);
+    }
+
+    /**
+     * Whether the confirmation of the proposal was started and nothing is known of how it ended: it
+     * still runs, or it was interrupted. The change may have been made.
+     *
+     * @return {@code true} from the start of the confirmation until the application refuses the change
+     */
+    public boolean isConfirmationStarted() {
+        return confirmationStartedAt != null;
     }
 
     /**
@@ -187,5 +203,9 @@ public class McpProposal {
 
     public Instant getExpiresAt() {
         return expiresAt;
+    }
+
+    public Instant getConfirmationStartedAt() {
+        return confirmationStartedAt;
     }
 }

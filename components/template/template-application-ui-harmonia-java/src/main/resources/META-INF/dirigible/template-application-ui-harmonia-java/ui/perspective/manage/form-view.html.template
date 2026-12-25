@@ -390,6 +390,15 @@
 #end
           </div>
         </template>
+## The browser's autofill stays out of a business field. autocomplete="off" stops Chrome's form
+## history (#9182), but Chrome's address autofill ignores it: it offered the signed-in person's own
+## name and e-mail on Name, Name Local and Email (#9624). role="presentation" on an x-h-input /
+## x-h-textarea is what stops that - Chrome leaves a presentation field out of its field-type
+## heuristics, so the label "Name" no longer reads as a contact field (checked in Chrome 159 with a
+## saved address). An unknown autocomplete token stops the address offer too, but Chrome records the
+## typed values again, so both attributes stay. A focusable input keeps its textbox role for a screen
+## reader; a disabled one would leave the accessibility tree, so the role sits only on inputs that are
+## never disabled (these exist only outside preview) and is bound off where a control can be.
         <template x-if="!isPreview">
           <div class="vbox gap-2">
 #if($property.widgetType == "CHECKBOX")
@@ -425,7 +434,7 @@
           <input x-h-input type="text" id="f_${property.name}" readonly :value="contextLabel(form.${property.name}, options${property.name})" />
         </template>
         <template x-if="readRefused('${property.widgetDropdownControllerUrl}')">
-          <p x-h-field-description x-text="T('application-core:shell.related.unreadable', 'Your role cannot list these records, so the stored one is kept.')"></p>
+          <p x-h-field-description x-text="#if($property.followsKind)T('application-core:shell.related.unreadableFollowed', 'Your role cannot list these records. This one is updated on save when the field it depends on changes.')#{else}T('application-core:shell.related.unreadable', 'Your role cannot list these records, so the stored one is kept.')#end"></p>
         </template>
         <template x-if="!isContextLocked('${property.name}') &amp;&amp; !readRefused('${property.widgetDropdownControllerUrl}')">
 ## data-clearable (#8658): an optional picker is cleared by re-clicking its selected option; a
@@ -495,18 +504,18 @@
                  :aria-invalid="!!errors.${property.name}"#if($readonly) readonly#{else}${fixedRo}#end />
         </div>
 #elseif($property.widgetType == "TEXTAREA")
-        <textarea autocomplete="off" x-h-textarea id="f_${property.name}" rows="4" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
+        <textarea autocomplete="off" role="presentation" x-h-textarea id="f_${property.name}" rows="4" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
                   :aria-invalid="!!errors.${property.name}"#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end#if($readonly) readonly#{else}${fixedRo}#end></textarea>
 #elseif($property.widgetType == "COLOR")
         <input x-h-input type="color" id="f_${property.name}" x-model="form.${property.name}"#if($readonly) readonly#{else}${fixedDis}#end />
 #elseif($property.widgetType == "EMAIL")
-        <input autocomplete="off" x-h-input type="email" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
+        <input autocomplete="off" role="presentation" x-h-input type="email" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
                :aria-invalid="!!errors.${property.name}"#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end#if($readonly) readonly#{else}${fixedRo}#end />
 #elseif($property.widgetType == "URL")
-        <input autocomplete="off" x-h-input type="url" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
+        <input autocomplete="off" role="presentation" x-h-input type="url" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
                :aria-invalid="!!errors.${property.name}"#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end#if($readonly) readonly#{else}${fixedRo}#end />
 #elseif($property.widgetType == "TEL")
-        <input autocomplete="off" x-h-input type="tel" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
+        <input autocomplete="off" role="presentation" x-h-input type="tel" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
                :aria-invalid="!!errors.${property.name}"#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end#if($readonly) readonly#{else}${fixedRo}#end />
 #elseif($property.widgetType == "DATE")
         <!-- Harmonia date picker: model is YYYY-MM-DD (same as the native date input it replaces), so
@@ -572,7 +581,7 @@
                :data-week-column-label="T('$projectName:${tprefix}.defaults.weekNumber', 'Week number')"></div>
         </div>
 #else
-        <input autocomplete="off" x-h-input type="text" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
+        <input autocomplete="off" role="presentation" x-h-input type="text" id="f_${property.name}" x-model="form.${property.name}"#emptyPlaceholder($property)#maxLength($property)
                :aria-invalid="!!errors.${property.name}"#if($property.widgetPattern) pattern="${property.widgetPattern}"#if($property.patternMessageTkey) :title="T('${property.patternMessageTkey}', '${property.widgetPatternMessageJs}')"#end#end#if($property.normalizeJs) @blur="form.${property.name} = ${property.normalizeJs}(form.${property.name})"#end#if($readonly) readonly#{else}${fixedRo}#end />
 #end
 #end

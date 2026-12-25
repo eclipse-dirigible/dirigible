@@ -48,6 +48,9 @@ public class ReportPeriodIntent {
         Map<String, Window> presets = new LinkedHashMap<>();
         presets.put("last7Days", new Window("CURRENT_DATE-P6D", "CURRENT_DATE"));
         presets.put("last30Days", new Window("CURRENT_DATE-P29D", "CURRENT_DATE"));
+        // Forward windows (#9479): rows dated ahead - booked leave, planned deliveries, due dates.
+        presets.put("next30Days", new Window("CURRENT_DATE", "CURRENT_DATE+P29D"));
+        presets.put("next90Days", new Window("CURRENT_DATE", "CURRENT_DATE+P89D"));
         presets.put("currentMonth", new Window("START_OF_MONTH", "START_OF_MONTH+P1M-P1D"));
         presets.put("previousMonth", new Window("START_OF_MONTH-P1M", "START_OF_MONTH-P1D"));
         presets.put("currentQuarter", new Window("START_OF_QUARTER", "START_OF_QUARTER+P3M-P1D"));

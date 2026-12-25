@@ -149,6 +149,7 @@ class IssuesEngineIT extends IntegrationTest {
 
         // 4. the operator finds it under its tenant, and its triage task in the Inbox
         AtomicReference<String> triageTaskId = new AtomicReference<>();
+        AtomicReference<String> lifecycleInstanceId = new AtomicReference<>();
         restAssuredExecutor.execute(() -> {
             given().when()
                    .get(OPERATOR_DESK + "?tenant=" + reporterTenant.getId())
@@ -164,6 +165,7 @@ class IssuesEngineIT extends IntegrationTest {
                                               .body("processInstanceId", notNullValue())
                                               .extract()
                                               .path("processInstanceId");
+            lifecycleInstanceId.set(processInstanceId);
 
             List<Map<String, Object>> tasks = given().when()
                                                      .get("/services/inbox/tasks?type=groups")
@@ -276,6 +278,15 @@ class IssuesEngineIT extends IntegrationTest {
                    .then()
                    .statusCode(409);
         });
+
+        // 9. the lifecycle records who decided each step, as any completed task does (#9691)
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .get("/services/bpm/bpm-processes/historic-instances/" + lifecycleInstanceId.get()
+                                                         + "/variables")
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("find { it.variableName == '__completedBy_triage' }.value", equalTo(OPERATOR))
+                                                 .body("find { it.variableName == '__completedBy_work' }.value", equalTo(OPERATOR)));
     }
 
     private static Response decide(Integer issueId, String decision, String message) {

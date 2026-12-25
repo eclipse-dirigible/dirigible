@@ -2,12 +2,13 @@
 
 **Contents**
 
-- Where the red came from (2026-10-20 to 2026-12-22, 23 "master green again" fixes)
+- Where the red came from (2026-10-20 to 2026-12-23, 25 "master green again" fixes)
 - Before you push: run what the gate will not
 - Running one IT on PostgreSQL locally
 - Writing an IT that stays green
 - Test conventions
 - Fixing a red master
+- Merging and releasing
 
 A PR's gate is not master's build. The gate (`pull-request.yml`) runs on **H2 only**, and of the
 integration tests only the untagged HTTP ITs plus the few `@Tag("smoke")` browser journeys. Master's push
@@ -15,7 +16,7 @@ build and the nightly run the **whole** suite - the `ui`, `slow` and `samples` s
 PostgreSQL** (`ci-overview.md`). Everything below is about the gap between the two: a PR can be green and still turn
 master red, and every PR pushed after that inherits the red until someone fixes it.
 
-### Where the red came from (2026-10-20 to 2026-12-22, 23 "master green again" fixes)
+### Where the red came from (2026-10-20 to 2026-12-23, 25 "master green again" fixes)
 
 | Cause | Fixes | Examples | The check that would have caught it before merge |
 | ----- | ----- | -------- | ------------------------------------------------ |
@@ -28,6 +29,8 @@ master red, and every PR pushed after that inherits the red until someone fixes 
 | Click on an element that is still moving | 1 | a button in the record sheet, clicked during its 200 ms slide: the click landed on the cell beside it and nothing threw (RelatedRegisterSheetHarmoniaIT) | wait until `getAnimations()` of the moving element is empty |
 | Text resolved before the catalogs loaded | 1 | a save refused too early kept its English message (RequiredByCheckHarmoniaIT) | in a test in another language, wait for `Alpine.store('i18n').ready` |
 | Request counter that counts reads | 1 | `POST /search` and `POST /count` taken for writes (RequiredByCheckHarmoniaIT) | count by the exact path |
+| Test passed because of the bug a PR fixed | 1 | the leave-request ITs typed `02/02/2002`, which the date picker refuses, and passed because the form then sent today and the e-mail check took any date (ApproveLeaveRequestBpmIT, #9659) | assert the value that was typed, not its shape; for a change to a form template, run the ITs that generate a form (`git grep -l generateForms -- tests/`) |
+| Shard outgrew the 90-minute cap | 1 | the PostgreSQL `ui` job was cancelled four classes short of its end; now `ui-1` / `ui-2` | watch the shard times; split with `-Dit.partition` before one nears the cap |
 | Stub server stalls on a large request | 1 | the fake AI server answered a ~480 KB request unread (BuilderShellLanguageIT) | the stub reads the body |
 
 ### Before you push: run what the gate will not
@@ -129,3 +132,31 @@ order without `ORDER BY`; lock and deadlock-victim choice differ from H2.
 3. Fix the test (or the product) on a branch, run the failing ITs by name on the failing database, and open
    one PR titled `tests: master CI green again - ...`, naming the PR that introduced each break.
 4. Add the lesson to the table above when it is a new kind of cause.
+
+### Merging and releasing
+
+For whoever presses merge. From 2026-12-01 to 2026-12-24, 134 of 279 finished master builds were red, 108
+of 265 PRs were merged while the latest finished build was red, and 181 were merged in bursts of five or
+more (up to 22 in 9 minutes) against a build that takes 74 minutes (#9741). A PR's green gate is a median
+of four merges old by the time it is merged.
+
+1. **Master is red: merge its repair and nothing else.** A second break merged onto a red master is
+   invisible until the first is fixed (#9342's failing test hid behind #9331's for three days; #9659's
+   regression went in under a red `ui` shard). The repair goes first, not last (#9470 waited 17 hours
+   behind 12 other merges).
+2. **A burst is tested together.** Three times two PRs that were each green broke master as a pair
+   (#9179 + #9093, #9532 + #9533, #9641 + #9513) - the first two did not compile. Until `master` has a
+   merge queue or required up-to-date checks: merge at most five, wait for one finished `Build`, go on;
+   and `gh pr update-branch` any PR whose gate ran before a merge in its area.
+3. **A PR is merged on a finished gate of its current head.** Nine were merged before their gate ended,
+   one 20 seconds after a 912-line push (#9287). A failed CodeQL check is answered on the PR before the
+   merge, not after (#9064, #9416).
+4. **`Depends-on: #N` is honoured, and a stacked PR is retargeted to `master` before the one below it is
+   merged** - "Commit, push, PR" in `take-this-workflow.md`.
+5. **A release is cut from a finished, green `Build` of its commit.** 17 of 20 releases were tagged before
+   that build had finished, and it ended red for four (15.38.0, 15.40.0, 15.42.0, 15.50.0); 15.43.0's
+   release run failed on a master that did not compile.
+6. **A test that fails master twice has an issue and an owner that week.** Six tests were in 43 of 76
+   sampled red runs; `DatabasePerspectiveIT` failed for three weeks and was hiding a product defect
+   (#9654). "Unrelated failure" in a PR body carries that issue's number.
+

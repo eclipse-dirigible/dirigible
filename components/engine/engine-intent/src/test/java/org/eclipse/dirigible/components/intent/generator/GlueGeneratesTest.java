@@ -1066,9 +1066,13 @@ class GlueGeneratesTest {
         assertEquals("Calc.eval(\"BillableAmount\", source, 6).compareTo(new java.math.BigDecimal(\"0\")) != 0", GlueRendering.guard(row));
 
         List<Map<String, Object>> assigns = (List<Map<String, Object>>) row.get("assigns");
-        // String cell: {period} interpolates the source master (a month field is a plain String).
+        // String cell: a text over the source master is a catalog message, keyed by its line (#9697).
         assertTrue(GlueRendering.rendered(assigns)
-                                .contains(Map.of("targetProp", "Name", "expr", "\"Services for \" + String.valueOf(source.Period)")));
+                                .stream()
+                                .anyMatch(a -> "Name".equals(a.get("targetProp")) && String.valueOf(a.get("expr"))
+                                                                                           .endsWith(
+                                                                                                   ".generates.invoice-from-timesheet.lines.1.name\", \"Services for {period}\", \"period\", source.Period)")),
+                "the line's text: " + GlueRendering.rendered(assigns));
         // Numeric cells run through Calc rounded to the TARGET field's scale (quantity 3, price 2).
         assertTrue(GlueRendering.rendered(assigns)
                                 .contains(Map.of("targetProp", "Quantity", "expr", "Calc.eval(\"1\", source, 3)")));

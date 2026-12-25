@@ -65,9 +65,13 @@ import io.modelcontextprotocol.modern.client.transport.McpHttpRequestCustomizer;
  * without the read permission of what a tool reads is neither shown the tool nor answered by it,
  * and the field declared {@code tools: false} is in no tool's result and in no schema, while the
  * REST API keeps answering it. A field only one role may see ({@code visibleTo}) is withheld inside
- * a tool as well: answered empty, and not looked in by a search. The endpoint class is the
- * developer's from its first Generate: a description changed only in the intent leaves the class as
- * it is and is told as a warning naming both descriptions.
+ * a tool as well: answered empty, and not looked in by a search. A search that chooses its fields
+ * answers the record's id all the same (#9557). The endpoint class is the developer's from its
+ * first Generate: a description changed only in the intent leaves the class as it is and is told as
+ * a warning naming both descriptions. An endpoint tool names its own roles (#9805): the scaffold
+ * carries them, so only a holder of one is offered the tool and answered by it; one that names none
+ * is offered to every user and is told as a warning, and roles changed only in the intent leave the
+ * class as it is and are told as a warning naming both lists.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IntentToolsIT extends IntegrationTest {
@@ -136,6 +140,10 @@ class IntentToolsIT extends IntegrationTest {
               - name: top_customers
                 description: The customers worth a call this week.
                 endpoint: custom.tools.TopCustomers
+                roles: [Finance]
+              - name: open_calls
+                description: The calls nobody has answered yet.
+                endpoint: custom.tools.OpenCalls
             """;
 
     @LocalServerPort
@@ -171,7 +179,10 @@ class IntentToolsIT extends IntegrationTest {
         String scaffold = new String(repository.getResource(PROJECT_PATH + "/custom/tools/TopCustomers.java")
                                                .getContent(),
                 StandardCharsets.UTF_8);
-        assertThat(scaffold).contains("@Tool(name = \"top_customers\", value = \"The customers worth a call this week.\")");
+        assertThat(scaffold).contains("@Tool(name = \"top_customers\", value = \"The customers worth a call this week.\")")
+                            // and the roles the intent gives it
+                            .contains("@Roles({\"Finance\"})");
+        assertThat(generated("custom/tools/OpenCalls.java")).doesNotContain("@Roles(");
         // the tools of an entity and of a report are operations of their own generated controllers
         assertThat(generated("gen/" + PROJECT + "/api/customer/CustomerController.java")).contains("@Tool(name = \"find_customers\"")
                                                                                          .contains("@Get(\"/tools/customer/{id}\")");
@@ -202,13 +213,14 @@ class IntentToolsIT extends IntegrationTest {
         // --- the administrator is offered all four, each as the intent describes it
         McpSyncClient admin = assistant(ADMIN, ADMIN);
         Map<String, Tool> tools = toolsOf(admin);
-        assertThat(tools).containsOnlyKeys("customer", "find_customers", "customers_by_city", "top_customers");
+        assertThat(tools).containsOnlyKeys("customer", "find_customers", "customers_by_city", "top_customers", "open_calls");
         assertThat(tools.get("find_customers")
                         .description()).isEqualTo("Finds customers by their city, their country or a part of their name.");
 
         // the read: every field the entity offers, typed and described - and not the one kept out of tools
         Tool read = tools.get("customer");
-        assertThat(properties(read.outputSchema())).containsOnlyKeys("Id", "Name", "City", "CreditLimit", "Since", "Rating", "Country");
+        assertThat(properties(read.outputSchema())).containsOnlyKeys("Id", "Name", "City", "CreditLimit", "Since", "Rating", "Country",
+                "CountryLabel");
         assertThat(properties(read.outputSchema()).get("Name")).containsEntry("description", "The name the customer trades under");
         assertThat(properties(read.inputSchema())).containsOnlyKeys("id");
         CallToolResult customer = admin.tool("customer")
@@ -219,6 +231,7 @@ class IntentToolsIT extends IntegrationTest {
                                         .containsEntry("City", "Sofia")
                                         .containsEntry("Since", "2024-03-01")
                                         .containsEntry("Country", bulgaria)
+                                        .containsEntry("CountryLabel", "Bulgaria")
                                         .doesNotContainKey("TaxNumber");
         assertThat(textOf(customer)).doesNotContain(TAX_NUMBER)
                                     .doesNotContain("TaxNumber");
@@ -236,7 +249,18 @@ class IntentToolsIT extends IntegrationTest {
         Tool search = tools.get("find_customers");
         assertThat(properties(search.inputSchema())).containsOnlyKeys("City", "Country", "Since", "query", "limit", "offset");
         assertThat(properties(search.inputSchema()).get("Country")).containsEntry("type", "integer");
-        assertThat(itemProperties(search.outputSchema())).containsOnlyKeys("Name", "City", "Country");
+        // and the id, which fields: does not name, so a found record can be read or changed by another tool
+        assertThat(itemProperties(search.outputSchema())).containsOnlyKeys("Id", "Name", "City", "Country", "CountryLabel");
+        assertThat(itemProperties(search.outputSchema()).get("Id")).containsEntry("type", List.of("integer", "null"))
+                                                                   .containsKey("description");
+        CallToolResult found = admin.tool("find_customers")
+                                    .arguments(Map.of("query", "ада"))
+                                    .call();
+        assertThat(items(found)).singleElement()
+                                .satisfies(row -> assertThat(row).containsEntry("Id", ada));
+        ValidationResponse foundConforms = new DefaultJsonSchemaValidator().validate(search.outputSchema(), found.structuredContent());
+        assertThat(foundConforms.valid()).as(foundConforms.errorMessage())
+                                         .isTrue();
         assertThat(names(admin, Map.of("City", "Sofia"))).containsExactly("Ада & Co", "Borealis");
         assertThat(names(admin, Map.of("Country", bulgaria))).containsExactly("Ада & Co", "Adamant");
         // text is looked for whatever its case, a date is read as the field's type
@@ -268,7 +292,12 @@ class IntentToolsIT extends IntegrationTest {
 
         // --- a reader of the entity is offered its tools, not the report's
         McpSyncClient reader = assistant(CUSTOMER_READER, PASSWORD);
-        assertThat(toolsOf(reader)).containsOnlyKeys("customer", "find_customers", "top_customers");
+        assertThat(toolsOf(reader)).containsOnlyKeys("customer", "find_customers", "open_calls");
+        // the endpoint tool names the Finance role, which the reader does not hold: not offered, not
+        // answered
+        assertThat(reader.tool(unlisted("top_customers"))
+                         .call()
+                         .isError()).isTrue();
         assertThat(names(reader, Map.of("City", "Varna"))).containsExactly("Adamant");
         assertThat(reader.tool(unlisted("customers_by_city"))
                          .call()
@@ -279,17 +308,24 @@ class IntentToolsIT extends IntegrationTest {
         assertThat(structured(reader.tool("customer")
                                     .arguments(Map.of("id", ada))
                                     .call())).containsEntry("Name", "Ада & Co")
-                                             .containsEntry("Rating", null);
+                                             .containsEntry("Rating", null)
+                                             // nor may they read the countries, so the id has no name (#9558)
+                                             .containsEntry("Country", bulgaria)
+                                             .containsEntry("CountryLabel", null);
         assertThat(names(reader, Map.of("query", RATING))).isEmpty();
         McpSyncClient finance = assistant(FINANCE, PASSWORD);
         assertThat(structured(finance.tool("customer")
                                      .arguments(Map.of("id", ada))
                                      .call())).containsEntry("Rating", RATING);
         assertThat(names(finance, Map.of("query", RATING.toLowerCase()))).containsExactly("Ада & Co");
+        // the holder of the role the endpoint tool names is offered it and answered by it
+        assertThat(toolsOf(finance)).containsKeys("top_customers", "open_calls");
+        assertThat(items(finance.tool("top_customers")
+                                .call())).isEmpty();
 
         // --- a reader of the report is offered the report's tool, not the entity's
         McpSyncClient reportReader = assistant(REPORT_READER, PASSWORD);
-        assertThat(toolsOf(reportReader)).containsOnlyKeys("customers_by_city", "top_customers");
+        assertThat(toolsOf(reportReader)).containsOnlyKeys("customers_by_city", "open_calls");
         assertThat(items(reportReader.tool("customers_by_city")
                                      .call())).hasSize(2);
         assertThat(reportReader.tool(unlisted("customer"))
@@ -299,7 +335,13 @@ class IntentToolsIT extends IntegrationTest {
 
         // --- a user with no role is shown neither and answered by neither
         McpSyncClient stranger = assistant(STRANGER, PASSWORD);
-        assertThat(toolsOf(stranger)).containsOnlyKeys("top_customers");
+        // ... but for the endpoint tool that names no roles, which every user is offered and answered by
+        assertThat(toolsOf(stranger)).containsOnlyKeys("open_calls");
+        assertThat(items(stranger.tool("open_calls")
+                                 .call())).isEmpty();
+        assertThat(stranger.tool(unlisted("top_customers"))
+                           .call()
+                           .isError()).isTrue();
         CallToolResult refusedRead = stranger.tool(unlisted("customer"))
                                              .arguments(Map.of("id", ada))
                                              .call();
@@ -327,6 +369,23 @@ class IntentToolsIT extends IntegrationTest {
                                                                  containsString("[The customers nobody has called this month.]"),
                                                                  containsString("[The customers worth a call this week.]")))));
         assertThat(generated("custom/tools/TopCustomers.java")).isEqualTo(scaffold);
+
+        // --- and so are its roles: a tool whose roles are dropped from the intent keeps the class's,
+        // untold;
+        // one given other roles than its class carries is told, with both lists
+        writeProjectFile("app.intent", INTENT_YAML.replace("    roles: [Finance]\n", "")
+                                                  .replace("    endpoint: custom.tools.OpenCalls\n",
+                                                          "    endpoint: custom.tools.OpenCalls\n    roles: [Finance]\n"));
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .post(GENERATE)
+                                                 .then()
+                                                 .statusCode(200)
+                                                 .body("warnings", not(hasItem(containsString("tool [top_customers]"))))
+                                                 .body("warnings",
+                                                         hasItem(allOf(containsString("tool [open_calls] declares the roles [Finance]"),
+                                                                 containsString("[custom.tools.OpenCalls] carries no @Roles")))));
+        assertThat(generated("custom/tools/TopCustomers.java")).isEqualTo(scaffold);
+        assertThat(generated("custom/tools/OpenCalls.java")).doesNotContain("@Roles(");
     }
 
     private List<String> names(McpSyncClient assistant, Map<String, Object> arguments) {
@@ -441,6 +500,10 @@ class IntentToolsIT extends IntegrationTest {
                                                           .body("warnings", not(hasItem(containsString("no generation stage claims it"))))
                                                           // and the endpoint class it has just scaffolded is what the intent says
                                                           .body("warnings", not(hasItem(containsString("tool [top_customers]"))))
+                                                          // and the one no role restricts is told
+                                                          .body("warnings",
+                                                                  hasItem(allOf(containsString("tool [open_calls] declares no roles"),
+                                                                          containsString("[custom.tools.OpenCalls] carries no @Roles"))))
                                                           .extract()
                                                           .jsonPath()
                                                           .getList("codeGenerations")));

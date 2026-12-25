@@ -37,6 +37,11 @@ document.addEventListener('alpine:init', () => {
 #foreach($property in $properties)
 #if($property.requiredByChecksJs && !$property.sensitiveProperty && $property.name != "Name" && $property.name != $skipOwnerFk && $property.name != $skipParentFk)#set($ignore = $checkedProperties.add($property))#end
 #end
+#if($followedPropertiesJs)
+    // The values the server fills from other fields (intent `follows:`), which this form shows but
+    // does not compute - see basePage.trackFollowed.
+    follows: ${followedPropertiesJs},
+#end
 #if($checkedProperties.size() > 0)
     // The fields a check requires (#9626): each check with its condition over the form and its message.
     requiredChecks: {
@@ -218,6 +223,9 @@ document.addEventListener('alpine:init', () => {
           if (this.loadChildren) this.loadChildren();
           await this.ensureHeldOptions();
           this.state = 'default';
+#if($followedPropertiesJs)
+          this.trackFollowed('form', this.follows, record);
+#end
           // What the server holds is what every exit compares the buffer against (issue #7359).
           this.markPristine();
         } catch (e) {
@@ -501,6 +509,9 @@ document.addEventListener('alpine:init', () => {
       const named = App.services.apiErrors.namedProperty(e, Object.keys(this.form));
       if (named) {
         this.fieldError = named;
+#if($followedPropertiesJs)
+        this.showReleased('form', named);
+#end
         this.error = App.services.apiErrors.messageWithLabels(e, {});
         return;
       }
@@ -529,24 +540,36 @@ document.addEventListener('alpine:init', () => {
       this.saving = true;
       try {
         if (this.mode === 'edit') {
+#if($followedPropertiesJs)
+          const sent = this.toPayload();
+          const saved = await App.services.api.put(this.apiPath + '/' + this.id, this.releaseFollowed('form', sent));
+          this.adoptFollowed('form', this.follows, saved, sent);
+          await this.ensureHeldOptions();
+#else
           await App.services.api.put(this.apiPath + '/' + this.id, this.toPayload());
+#end
           await this.loadItems();
           // The buffer is now what the server holds, and the user is told so (issue #7359).
-          this.markPristine();
+          this.markPristine(#if($followedPropertiesJs)this.savedFollowed('form')#end);
           App.services.toast(T('$projectName:${tprefix}.messages.saved', 'Saved'), 'positive');
         } else {
-          const created = await App.services.api.post(this.apiPath, this.toPayload());
+          const sent = this.toPayload();
+          const created = await App.services.api.post(this.apiPath, sent);
           const pk = created && (created.Id != null ? created.Id : created.id);
           if (pk != null) {
             this.id = pk;
             this.mode = 'edit';
             this.itemsEnabled = true;
+#if($followedPropertiesJs)
+            this.adoptFollowed('form', this.follows, created, sent);
+            await this.ensureHeldOptions();
+#end
             const url = '#/my/${name}/' + encodeURIComponent(this.id) + '/edit';
             if (window.location.hash !== url && window.history && window.history.replaceState) {
               window.history.replaceState(window.history.state, '', url);
             }
             await this.loadItems();
-            this.markPristine();
+            this.markPristine(#if($followedPropertiesJs)this.savedFollowed('form')#end);
             App.services.toast(T('$projectName:${tprefix}.messages.saved', 'Saved'), 'positive');
           }
         }
@@ -692,6 +715,7 @@ document.addEventListener('alpine:init', () => {
       await this.ensureItemOptions(row ? [row] : []);
       this.itemMode = row ? 'edit' : 'create';
       this.draft = row ? { ...row } : {};
+      this.trackFollowed('draft', d.follows, row);
       // MULTISELECT columns bind an ARRAY draft (that is what puts the dialog's select in multiple
       // mode): split the stored csv on edit, start empty on create.
       for (const col of this.itemColumns()) {
@@ -722,6 +746,7 @@ document.addEventListener('alpine:init', () => {
         const labels = {};
         for (const col of columns) labels[col.name] = T(col.tkey, col.label);
         this.itemFieldError = named;
+        this.showReleased('draft', named);
         this.itemError = App.services.apiErrors.messageWithLabels(e, labels);
         return;
       }
@@ -775,7 +800,7 @@ document.addEventListener('alpine:init', () => {
       try {
         const pk = d.primaryKey;
         if (this.itemMode === 'edit' && body[pk] != null) {
-          await App.services.api.put(this.itemsApiPath + '/' + encodeURIComponent(body[pk]), body);
+          await App.services.api.put(this.itemsApiPath + '/' + encodeURIComponent(body[pk]), this.releaseFollowed('draft', body));
         } else {
           await App.services.api.post(this.itemsApiPath, body);
         }

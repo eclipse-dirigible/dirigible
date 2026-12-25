@@ -72,8 +72,9 @@ class McpProposalsEndpoint {
      * @param id the proposal
      * @param request the request of the signed-in person
      * @param response the response
-     * @return what the application's own operation answered - a success ends the proposal, anything
-     *         else leaves it waiting - or 404 when none of that id waits for the person
+     * @return what the application's own operation answered - a success ends the proposal, a refusal
+     *         leaves it waiting - or 409 when its confirmation was started before and the change may
+     *         have been made, or 404 when none of that id waits for the person
      */
     @PostMapping(PROPOSALS + "/{id}/confirm")
     ResponseEntity<String> confirm(@PathVariable("id") long id, HttpServletRequest request, HttpServletResponse response) {
@@ -95,17 +96,22 @@ class McpProposalsEndpoint {
     }
 
     /**
-     * Dismisses one proposal: it is removed and nothing is changed.
+     * Dismisses one proposal: it is removed and nothing is changed by that.
      *
      * @param id the proposal
      * @param request the request of the signed-in person
-     * @return 204, or 404 when none of that id waits for the person
+     * @return 204 when nothing was changed; 200 with {@code mayHaveChanged} when its confirmation was
+     *         started before, so the change may have been made; 404 when none of that id waits for the
+     *         person
      */
     @PostMapping(PROPOSALS + "/{id}/dismiss")
-    ResponseEntity<Void> dismiss(@PathVariable("id") long id, HttpServletRequest request) {
-        return proposer.dismiss(id, request) ? ResponseEntity.noContent()
-                                                             .build()
-                : ResponseEntity.notFound()
-                                .build();
+    ResponseEntity<Map<String, Object>> dismiss(@PathVariable("id") long id, HttpServletRequest request) {
+        return switch (proposer.dismiss(id, request)) {
+            case UNCHANGED -> ResponseEntity.noContent()
+                                            .build();
+            case STARTED -> ResponseEntity.ok(Map.of("mayHaveChanged", true));
+            case NONE -> ResponseEntity.notFound()
+                                       .build();
+        };
     }
 }

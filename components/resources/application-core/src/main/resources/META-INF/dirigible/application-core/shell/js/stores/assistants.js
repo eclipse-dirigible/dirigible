@@ -267,6 +267,8 @@ document.addEventListener('alpine:init', () => {
           return this.t('shell.assistants.outcome.REFUSED', 'Refused at confirmation');
         case 'EXPIRED':
           return this.t('shell.assistants.outcome.EXPIRED', 'Expired');
+        case 'INTERRUPTED':
+          return this.t('shell.assistants.outcome.INTERRUPTED', 'Outcome not known');
         default:
           return this.t('shell.assistants.outcome.TOO_LARGE', 'Result too large');
       }

@@ -166,6 +166,60 @@ class ExportFileTest {
         assertEquals("\"x\",\n", new String(file.content(), StandardCharsets.UTF_8));
     }
 
+    /**
+     * A field's own quoting overrides the file's (#7912): text in quotes and numbers bare, a quote in a
+     * value doubled, and a value that must be quoted still is.
+     */
+    @Test
+    void aFieldQuotesAsItDeclaresWhateverTheFile() {
+        ExportField[] fields = {ExportField.named("Name"), ExportField.named("Days")
+                                                                      .quote(false),
+                ExportField.named("Amount")
+                           .scale(2)
+                           .decimalSeparator(",")
+                           .quote(false)};
+        ExportFile all = ExportFile.delimited("UTF-8", "\r\n", ",", "\"", true);
+        all.record("line", fields, "Иван \"Пешо\"", 18, 1500);
+        assertEquals("\"Иван \"\"Пешо\"\"\",18,\"1500,00\"\r\n", new String(all.content(), StandardCharsets.UTF_8));
+
+        ExportField[] quoted = {ExportField.named("Name")
+                                           .quote(true),
+                ExportField.named("Days"), ExportField.named("Note")
+                                                      .quote(true)};
+        ExportFile minimal = ExportFile.delimited("UTF-8", "\n", ";", "\"", false);
+        minimal.record("line", quoted, "Ann", 3, null);
+        assertEquals("\"Ann\";3;\n", new String(minimal.content(), StandardCharsets.UTF_8));
+    }
+
+    /**
+     * The end-of-file marker is written once, after the last record's terminator, unquoted and with no
+     * terminator of its own - alone in a file with no record (#7912).
+     */
+    @Test
+    void theEndOfFileMarkerFollowsTheLastRecordOnce() {
+        ExportField[] fields = {ExportField.named("Name")};
+        ExportFile file = ExportFile.delimited("windows-1251", "\r\n", ",", "\"", true)
+                                    .endOfFile("\u001A");
+        file.record("line", fields, "Фирма");
+        file.record("trailer", fields, "T");
+        assertArrayEquals("\"Фирма\"\r\n\"T\"\r\n\u001A".getBytes(WINDOWS_1251), file.content());
+        assertArrayEquals(file.content(), file.content());
+
+        assertArrayEquals(new byte[] {0x1A}, ExportFile.delimited("UTF-8", "\r\n", ",", "\"", true)
+                                                       .endOfFile("\u001A")
+                                                       .content());
+        ExportFile positional = ExportFile.fixedWidth("UTF-8", "\n")
+                                          .endOfFile("EOF");
+        positional.record("line", new ExportField[] {ExportField.named("Code")
+                                                                .width(2)},
+                "H");
+        assertEquals("H \nEOF", new String(positional.content(), StandardCharsets.UTF_8));
+        assertThrows(IllegalArgumentException.class, () -> ExportFile.xml("UTF-8", "Root")
+                                                                     .endOfFile("\u001A"));
+        assertThrows(IllegalArgumentException.class, () -> ExportFile.fixedWidth("UTF-8", "\n")
+                                                                     .endOfFile(""));
+    }
+
     @Test
     void aValueNeedingQuotesIsRefusedWhenTheFormatQuotesNothing() {
         ExportFile file = ExportFile.delimited("UTF-8", "\n", "|", "", false);

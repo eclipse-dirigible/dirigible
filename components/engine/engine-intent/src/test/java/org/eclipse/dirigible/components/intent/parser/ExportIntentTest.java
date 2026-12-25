@@ -226,6 +226,35 @@ class ExportIntentTest {
                 "normalises its text, but it writes a number");
     }
 
+    /** A statutory text file: a field's own quoting and CTRL+Z after the last record (#7912). */
+    @Test
+    void aFieldMayQuoteOnItsOwnAndAFileMayEndInAMarker() {
+        String yaml = replace("    quoting: all\n", "    quoting: all\n    endOfFile: \"\\x1A\"\n");
+        IntentModel model = IntentParser.parse(yaml.replace("{ from: number }", "{ from: number, quote: false }"));
+
+        ExportIntent notes = model.getExports()
+                                  .get(2);
+        assertEquals("\u001A", notes.getEndOfFile());
+        assertEquals(Boolean.FALSE, notes.getRecords()
+                                         .get(0)
+                                         .getFields()
+                                         .get(0)
+                                         .getQuote());
+    }
+
+    @Test
+    void aQuoteOrMarkerThatCannotActIsRefused() {
+        assertRefused(replace("{ from: supplier.vatNumber, width: 15 }", "{ from: supplier.vatNumber, width: 15, quote: true }"),
+                "declares quote, which only a delimited export has");
+        assertRefused(replace("    quoting: all\n", "    quote: ''\n").replace("{ from: number }", "{ from: number, quote: true }"),
+                "declares quote: true, but the export's quote is empty");
+        assertRefused(replace("    format: xml\n", "    format: xml\n    endOfFile: \"\\x1A\"\n"),
+                "declares endOfFile, which only a fixedWidth or delimited file has");
+        assertRefused(replace("    quoting: all\n", "    quoting: all\n    endOfFile: ''\n"), "endOfFile must not be empty");
+        assertRefused(replace("encoding: windows-1251", "encoding: windows-1251\n    endOfFile: \"中\""),
+                "endOfFile cannot be written in windows-1251");
+    }
+
     @Test
     void anExportReadingATranslatedValueMayDeclareTheLanguagesItsFileIsWrittenIn() {
         IntentModel model = IntentParser.parse(multilingual("    ledger: ExportRun\n    fileName: \"VAT-{fromDate}.txt\"",

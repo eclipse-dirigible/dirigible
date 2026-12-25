@@ -13,15 +13,15 @@ The engine itself (architecture, generators, the assistants, glue) is described 
 | File | Constructs and keys |
 | --- | --- |
 | [`intent-dsl/models.md`](intent-dsl/models.md) | multi-model projects, `uses:` and `optional: true`, unknown-key validation, perspectives, `kind: setting`, `systemWritten:`, the intent's `name:` and table prefix, `.settings` |
-| [`intent-dsl/keys.md`](intent-dsl/keys.md) | integer primary keys, `generated:`, `uuid`, entity-level and field-level `unique:`, `ignoreCase`, `single:` |
+| [`intent-dsl/keys.md`](intent-dsl/keys.md) | integer primary keys, `generated:`, `uuid`, entity-level (also over one to-one relation: one shop per company) and field-level `unique:`, `ignoreCase`, `single:` |
 | [`intent-dsl/fields.md`](intent-dsl/fields.md) | `label:`, `countryLabels:`, boolean `labels:`, `format:` (`email`, `iban`, `url`), `pattern:`, `patternMessage:`, `normalize:`, `month` / `week`, `roundTo:`, `emptyText:`, `defaultValue:`, `fixedAfterCreate:` on a field |
-| [`intent-dsl/relations.md`](intent-dsl/relations.md) | `composition:`, `manyToMany`, `subset`, `where:`, `pickable:`, `show:`, `init:`, `tree:`, `hierarchy:` / `leafOnly:`, `related:`, `readOnly:` and `fixedAfterCreate:` on a relation, `fixedWhenReferenced:` |
+| [`intent-dsl/relations.md`](intent-dsl/relations.md) | `composition:`, `manyToMany`, `subset`, `where:`, `pickable:`, `show:`, `init:` (a seed, `{ flag }`, `{ from, valueFrom }`), `tree:`, `hierarchy:` / `leafOnly:`, `related:`, `readOnly:` and `fixedAfterCreate:` on a relation, `fixedWhenReferenced:` |
 | [`intent-dsl/deletes.md`](intent-dsl/deletes.md) | `whenMasterDeleted:`, `whenTargetDeleted:`, the refusal of a write that names a missing record |
 | [`intent-dsl/derived-values.md`](intent-dsl/derived-values.md) | `resolves:`, `follows:`, `dependsOn:` (one trigger, or a list on a relation, #9619), calculated-field actions and entity `imports:` |
 | [`intent-dsl/numbering.md`](intent-dsl/numbering.md) | `number:`, `per:`, the `.numbers` artefact, `transitions[].stamp: number` |
 | [`intent-dsl/lifecycle.md`](intent-dsl/lifecycle.md) | `lifecycle:`, `transitions:`, `prompt:`, `personal:`, `stampOn:`, the status column a flow writes |
 | [`intent-dsl/periods.md`](intent-dsl/periods.md) | `period:`, `immutableInPeriod:`, `immutableWhen:` / `immutable:` |
-| [`intent-dsl/checks.md`](intent-dsl/checks.md) | `checks:` of kind `compare`, `exists`, `notExists`, `agree`, `guard`; check messages with `{field}` |
+| [`intent-dsl/checks.md`](intent-dsl/checks.md) | `checks:` of kind `compare`, `exists`, `notExists` (and its `having:`), `agree`, `guard`; check messages with `{field}` |
 | [`intent-dsl/checks-conditional.md`](intent-dsl/checks-conditional.md) | `requiredWhen`, `whenAnyItem:`, `forbidWhen`, `verbs:`, `visibleWhen:` |
 | [`intent-dsl/warnings.md`](intent-dsl/warnings.md) | `severity: warn`, `duplicate`, `itemsCompare`, `except:`, `among:`, warning codes and `id:` |
 | [`intent-dsl/rollups.md`](intent-dsl/rollups.md) | `rollups:`, `where:`, `guardAt`, `enforce:`, `capacity:` / `balance:`, targeted derived writes, re-parenting |
@@ -42,7 +42,7 @@ The engine itself (architecture, generators, the assistants, glue) is described 
 | [`intent-dsl/imports-exports.md`](intent-dsl/imports-exports.md) | `imports:`, `exports:`, `captures:` |
 | [`intent-dsl/print.md`](intent-dsl/print.md) | `fileName:`, print templates, the one-hop reach of a print, the stored Snapshot, `audit: true` on a print |
 | [`intent-dsl/actions.md`](intent-dsl/actions.md) | `call:`, `description:`, `submit:`, `multiselect`, `default:`, `destructive: true`, dialog inputs |
-| [`intent-dsl/sharing.md`](intent-dsl/sharing.md) | `share:`, `{shareUrl}`, `expiry:` |
+| [`intent-dsl/sharing.md`](intent-dsl/sharing.md) | `share:`, `{shareUrl}`, `expiry:`, `serves:` |
 | [`intent-dsl/tools.md`](intent-dsl/tools.md) | `tools:`, `aggregate:`, `create:` / `update:` proposals |
 | [`intent-dsl/translations.md`](intent-dsl/translations.md) | `multilingual: true`, `languages:`, `language:` on a seed, catalog messages, refusals from the catalog |
 | [`intent-dsl/storage.md`](intent-dsl/storage.md) | `renamedFrom:` / `dropped:`, relation indexes, defaults on update, system-owned columns, `history: true` |

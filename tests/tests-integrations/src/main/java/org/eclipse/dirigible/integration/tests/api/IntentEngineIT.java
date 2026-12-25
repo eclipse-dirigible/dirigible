@@ -2527,15 +2527,23 @@ class IntentEngineIT extends IntegrationTest {
         int tryOpens = job.indexOf("try {", loop);
         int load = job.indexOf("new CustomerRepository().findById(entity.Customer)");
         int language = job.indexOf("attachLanguageSource =");
-        int render = job.indexOf("Print.render(\"Invoice\",");
+        int message = job.indexOf("Message message = message(entity", loop);
         int send = job.indexOf("Mail.sendAsApplication(");
         int catches = job.indexOf("} catch (Exception ex) {");
-        assertTrue(loop > 0 && recipient > 0 && tryOpens > 0 && load > 0 && language > 0 && render > 0 && send > 0 && catches > 0,
+        assertTrue(loop > 0 && recipient > 0 && tryOpens > 0 && load > 0 && language > 0 && message > 0 && send > 0 && catches > 0,
                 "got: " + job);
         // The ordering is the whole fix: the try must open before the first per-row database read.
         assertTrue(tryOpens < load, "the recipient's one-hop relation load runs inside the fail-soft try");
-        assertTrue(load < language && language < render, "the render language's load and the attachment render follow it, in the same try");
-        assertTrue(render < send && send < catches, "render, then send, then the row's catch - one try encloses all of them");
+        assertTrue(load < language && language < message,
+                "the render language's load and the message with its attachment follow it, in the same try");
+        assertTrue(message < send && send < catches, "message, then send, then the row's catch - one try encloses all of them");
+        // The message reads its row again and renders the attachment under the mail's language
+        // (#9662, #9663), in the method the row's try calls.
+        int messageMethod = job.indexOf("private static Message message(");
+        int binding = job.indexOf("User.bindLanguage(language)", messageMethod);
+        int render = job.indexOf("Print.render(\"Invoice\",", messageMethod);
+        assertTrue(messageMethod > catches && binding > messageMethod && render > binding,
+                "the attachment renders under the mail's language: " + job);
         int nextTry = job.indexOf("try {", tryOpens + 1);
         assertTrue(nextTry < 0 || nextTry > catches, "one try encloses the whole row - no second try wraps only the send");
         // The recipient local is declared ahead of the try, so the row's failure line can still name it.
@@ -2630,7 +2638,7 @@ class IntentEngineIT extends IntegrationTest {
         int create = job.indexOf("UnitOfWork.run(", loop);
         // #7365: the send is the unit of work's last act, so it is the unchecked `mail(...)` call
         // inside the lambda - `Mail.send` itself lives in that helper, below the loop.
-        int send = job.indexOf("mail(recipient, subject, parts);", loop);
+        int send = job.indexOf("mail(recipient, message.subject(), message.parts());", loop);
         assertTrue(loop > 0 && ladder > 0 && days > 0 && notDue > 0 && guard > 0 && recipient > 0 && create > 0 && send > 0, "got: " + job);
         // The ladder is read first: which level a row is at decides both what is written and what is
         // said, so it cannot be resolved after either.

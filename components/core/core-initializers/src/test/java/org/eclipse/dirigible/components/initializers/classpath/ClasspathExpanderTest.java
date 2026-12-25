@@ -15,6 +15,8 @@ import org.eclipse.dirigible.repository.local.LocalRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -106,6 +108,22 @@ class ClasspathExpanderTest {
         expander.expand(jar);
 
         assertThat(repository.hasCollection(IRepositoryStructure.PATH_REGISTRY_PUBLIC + "/skipped-module")).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/perspective-git/services/env.js", "/ide-git/services/env.js",
+            "/perspective-tracing/service/enable-tracing.js", "/view-databases/js/databaseTable.js", "/view-result/js/databaseTable.js",
+            "/view-result/js/crud.js", "/ide-result/js/databaseTable.js", "/ide-result/js/crud.js"})
+    void the_startup_sweep_removes_a_retired_script_and_nothing_beside_it(String script) {
+        String path = IRepositoryStructure.PATH_REGISTRY_PUBLIC + script;
+        String sibling = script.substring(0, script.lastIndexOf('/')) + "/kept.js";
+        repository.createResource(path, "retired".getBytes(StandardCharsets.UTF_8));
+        repository.createResource(IRepositoryStructure.PATH_REGISTRY_PUBLIC + sibling, "kept".getBytes(StandardCharsets.UTF_8));
+
+        expander.expandContent();
+
+        assertThat(repository.hasResource(path)).isFalse();
+        assertThat(resourceContent(sibling)).isEqualTo("kept");
     }
 
     private String resourceContent(String registryRelativePath) {

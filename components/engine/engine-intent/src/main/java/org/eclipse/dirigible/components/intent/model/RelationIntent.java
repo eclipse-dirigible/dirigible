@@ -84,6 +84,15 @@ public class RelationIntent {
      */
     private transient String initFlag;
     /**
+     * The other object form of {@link #init} ({@code init: { from: Kind, valueFrom: StartStatus }},
+     * dirigible #9305): a to-one relation of this entity, whose record's {@code valueFrom} to-one a new
+     * row takes when it is created - a start status that is data on a related row, not a constant.
+     * Transient, lifted off the raw {@code init} mapping like {@link #initFlag}.
+     */
+    private transient String initFrom;
+    /** The to-one of the {@link #initFrom} record whose value a new row takes (dirigible #9305). */
+    private transient String initValueFrom;
+    /**
      * Optional form-control width as a 12-column grid span (3/4/6/12: 3 = quarter, 4 = third, 6 = half,
      * 12 = full). Emitted as the FK property's {@code widgetSize}; the Harmonia form maps it to
      * {@code grid-column: span N}. Absent (the default) leaves it unset (the form falls back to half
@@ -466,6 +475,22 @@ public class RelationIntent {
 
     public void setInitFlag(String initFlag) {
         this.initFlag = initFlag;
+    }
+
+    public String getInitFrom() {
+        return initFrom;
+    }
+
+    public void setInitFrom(String initFrom) {
+        this.initFrom = initFrom;
+    }
+
+    public String getInitValueFrom() {
+        return initValueFrom;
+    }
+
+    public void setInitValueFrom(String initValueFrom) {
+        this.initValueFrom = initValueFrom;
     }
 
     public Integer getSize() {
