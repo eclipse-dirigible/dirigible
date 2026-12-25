@@ -41,5 +41,3 @@ The gate also runs **`changed-its`**: the `*IT` classes the PR adds or changes (
 **`nightly.yml`** (cron `0 2 * * *` + `workflow_dispatch`) and **push to master** (`build.yml`) run the full suite on H2 and PostgreSQL.
 
 **Apart from the ITs the PR itself touches, a green PR gate says nothing about the `ui` / `slow` / `samples` shards or about PostgreSQL.** Before pushing, run by name the ITs your change can reach there. What to run, the local PostgreSQL recipe and the rules for writing an IT that stays green are in [`keeping-master-green.md`](keeping-master-green.md).
-
-**`release.yml`** refuses in `preflight` a commit whose own `Build` run on master is unfinished or red (#9742); the `release-without-green-build` input releases anyway.
