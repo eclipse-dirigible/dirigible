@@ -738,7 +738,7 @@ public final class ExportSupport {
             }
             entry.put("orderBy", order);
         }
-        entry.put("parameters", parameters(export, source));
+        entry.put("parameters", parameters(export, source, byName));
         Map<String, NotificationSupport.RelationLoad> loads = new LinkedHashMap<>();
         Map<String, Map<String, Object>> withheld = new LinkedHashMap<>();
         List<Map<String, Object>> aggregates = new ArrayList<>();
@@ -829,7 +829,7 @@ public final class ExportSupport {
         return gates.readAccess(projectName, IntentEntities.compositionPerspective(source.name(), compositionParents), source.name());
     }
 
-    private static List<Map<String, Object>> parameters(ExportIntent export, Source source) {
+    private static List<Map<String, Object>> parameters(ExportIntent export, Source source, Map<String, EntityIntent> byName) {
         List<Map<String, Object>> parameters = new ArrayList<>();
         for (ExportParameterIntent declared : export.getParameters()) {
             Map<String, Object> parameter = new LinkedHashMap<>();
@@ -844,7 +844,7 @@ public final class ExportSupport {
                 parameter.put("kind", "filter");
                 parameter.put("property", IntentNaming.pascalCase(field));
                 parameter.put("op", declared.getOp() == null ? "eq" : declared.getOp());
-                parameter.put("convert", Readings.convert(type));
+                parameter.put("convert", Readings.convert("relation".equals(type) ? keyType(source.entity(), field, byName) : type));
             }
             parameters.add(parameter);
         }
@@ -1150,6 +1150,14 @@ public final class ExportSupport {
         }
         RelationIntent relation = toOneRelation(entity, name);
         return relation == null || relation.isCrossModel() ? null : "relation";
+    }
+
+    /**
+     * The type the key of a to-one relation's target is read as: {@code long} where it is one (#9797).
+     */
+    private static String keyType(EntityIntent entity, String relation, Map<String, EntityIntent> byName) {
+        EntityIntent target = byName.get(toOneRelation(entity, relation).getTo());
+        return "BIGINT".equals(IntentEntities.keySqlType(target)) ? "long" : "relation";
     }
 
     /** The type of a field or one-hop path, or {@code null} when it does not resolve. */

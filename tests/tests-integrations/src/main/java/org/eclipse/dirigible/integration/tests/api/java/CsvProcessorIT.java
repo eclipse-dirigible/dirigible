@@ -18,9 +18,15 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.test.annotation.DirtiesContext;
 
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -194,6 +200,38 @@ public class CsvProcessorIT extends IntegrationTest {
                           .execute("DROP TABLE \"CSV_A\"");
             }
 
+        }
+    }
+
+    /**
+     * A timestamp with an offset is stored as the moment it names, whichever form it is written in.
+     *
+     * @throws Exception if the import or the read fails
+     */
+    @Test
+    public void importTimestampsWithAnOffset() throws Exception {
+        try (Connection connection = dataSourceManager.getDefaultDataSource()
+                                                      .getConnection();
+                Statement statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE \"CSV_T\" (\"T1\" INT PRIMARY KEY, \"T2\" TIMESTAMP)");
+            try {
+                csvimProcessor.setStrictMode(true);
+                byte[] content = ("T1,T2\n1,2026-11-02T10:30:00+02:00\n2,2026-11-02 10:30:00 +0200\n"
+                        + "3,2026/11/02 10:30:00 +0200\n4,2026-11-02 10:30:00").getBytes(StandardCharsets.UTF_8);
+                CsvFile csvFile = new CsvFile(null, "CSV_T", null, "import", true, true, ",", "\"", null, false, null);
+                csvimProcessor.process(csvFile, content, defaultDataSourceName);
+
+                List<Timestamp> stored = new ArrayList<>();
+                try (ResultSet rs = statement.executeQuery("SELECT \"T2\" FROM \"CSV_T\" ORDER BY \"T1\"")) {
+                    while (rs.next()) {
+                        stored.add(rs.getTimestamp(1));
+                    }
+                }
+                Timestamp moment = Timestamp.from(Instant.parse("2026-11-02T08:30:00Z"));
+                assertEquals(List.of(moment, moment, moment, Timestamp.valueOf("2026-11-02 10:30:00")), stored);
+            } finally {
+                statement.execute("DROP TABLE \"CSV_T\"");
+            }
         }
     }
 }
