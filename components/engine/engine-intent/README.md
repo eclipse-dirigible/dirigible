@@ -635,7 +635,10 @@ straight to those digits) and document totals alike, never to more than the colu
 A date follows another date plus a number of days with `follows:` (#9210) - a due date that is the
 document date plus the customer's payment days. The form recomputes it when the date or the customer
 changes, until the user types a date of their own; the server fills it only where it arrives empty and
-never replaces a value sent. The days are an integer field of the record or of a to-one's target:
+never replaces a value sent. An update that leaves the date out follows a changed input too (#9709),
+unless the stored date is the user's own, i.e. differs from what the stored inputs give. Days that are
+calculated on the write are computed after the date, which does not see them (#9800). The days are an
+integer field of the record or of a to-one's target:
 
 ```yaml
 - { name: due, type: date, follows: "addDays(date, Customer.dueDays)" }

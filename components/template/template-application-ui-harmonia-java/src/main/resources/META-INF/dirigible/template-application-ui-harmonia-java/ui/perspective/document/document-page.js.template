@@ -295,6 +295,16 @@ document.addEventListener('alpine:init', () => {
     // at this document. Set here (not inline in the view) so Velocity substitutes it - a $store.*(...)
     // call in the template would emit any nested ${...} verbatim.
     caView: '${name}',
+#if($followedPropertiesJs)
+
+    // What the page knows of each following value, null until init asks for the first time. Declared,
+    // because Alpine sets an undeclared property on the shell's scope, where the next page finds it.
+#foreach($property in $properties)
+#if($property.followsDate && $property.widgetType == "DATE" && (!$property.followsDaysRelation || $property.followsDaysControllerUrl) || ($property.followsKind == "longestPrefix" || $property.followsKind == "lookup") && $property.widgetType == "DROPDOWN" && $property.widgetDropdownControllerUrl || $property.followsKind == "path" && $property.widgetType == "DROPDOWN" && $property.followsPathControllerUrl)
+    follows${property.name}: null,
+#end
+#end
+#end
 
     get isEdit() { return this.mode === 'edit'; },
     get isPreview() { return this.mode === 'preview'; },
@@ -489,7 +499,8 @@ document.addEventListener('alpine:init', () => {
       // the date this page computed. The watchers come after the record, the defaults and the URL
       // prefills are in the form, so only a change the user makes moves the date; the first answer
       // decides whether the date already in the form is the computed one or the user's own.
-      this.follows${property.name} = { on: true, value: null, pass: 0, decided: false };
+      this.follows${property.name} = this.followState('${property.name}',
+        ['${property.followsDate}', '#if($property.followsDaysRelation)${property.followsDaysRelation}#{else}${property.followsDaysProperty}#end']);
       this.${dollar}watch('form.${property.name}', (v) => {
         const follows = this.follows${property.name};
         if (v == null || v === '') follows.on = true;
@@ -512,7 +523,7 @@ document.addEventListener('alpine:init', () => {
       // the preview always follows - there is no pick of the user's to keep.
       this.follows${property.name} = { on: true, value: null, pass: 0 };
 #else
-      this.follows${property.name} = { on: true, value: null, pass: 0, decided: false, from: this.form.#if($property.followsKind == "path")${property.followsPathRelation}#{else}${property.followsInput}#end };
+      this.follows${property.name} = this.followState('${property.name}', ['#if($property.followsKind == "path")${property.followsPathRelation}#{else}${property.followsInput}#end']);
       this.${dollar}watch('form.${property.name}', (v) => {
         const follows = this.follows${property.name};
         if (v == null || v === '') follows.on = true;
@@ -617,8 +628,9 @@ document.addEventListener('alpine:init', () => {
           ? [] : String(this.form.${property.name}).split(',').map(v => v.trim());
 #end
 #end
-#if($followedRelationsJs)
-      if (!optionsLoaded) this.refollow(${followedRelationsJs});
+#if($followedPropertiesJs)
+      if (!optionsLoaded) this.refollow(${followedPropertiesJs});
+      else this.loadedForm = { ...this.form };
 #end
       await this.ensureHeldOptions();
       // The header now holds exactly what the server holds: that is the state every exit is compared
@@ -900,7 +912,7 @@ document.addEventListener('alpine:init', () => {
     // and so does "nothing to compute" (#9636): the date of the previous inputs is not kept. A lookup
     // that failed has no answer and changes nothing. The first answer, over the form as it was loaded,
     // takes a date equal to the computed one for a followed one, so a stored date that differs from it
-    // - or has no inputs - stays. Only the latest pass writes: an earlier one still waiting for its
+    // stays. Only the latest pass writes: an earlier one still waiting for its
     // record must not put an outdated date over a newer one.
     async applyFollows${property.name}() {
       const follows = this.follows${property.name};
@@ -910,9 +922,20 @@ document.addEventListener('alpine:init', () => {
         next = await this.followed${property.name}();
       } catch (e) {
         console.error('[${name}DocumentPage] follows refresh failed for ${property.name}', e);
+        // Unanswered: a save leaves it to the server rather than send what the previous input gave (#9708).
+        if (pass === follows.pass) follows.failed = true;
         return;
       }
       if (pass !== follows.pass) return;
+      // The first answer cannot tell whose the stored date is when it is for other inputs than the
+      // record was loaded with, or when there is nothing to compute one from as far as this caller may
+      // read: the days may be withheld. The server knows, so it decides on save (#9709).
+      if (!follows.decided && (this.form.${property.name} ?? '') !== ''
+          && (next == null || String([this.form.${property.followsDate}, this.form.#if($property.followsDaysRelation)${property.followsDaysRelation}#{else}${property.followsDaysProperty}#end]) !== String(follows.from))) {
+        follows.failed = true;
+        return;
+      }
+      follows.failed = false;
       const current = this.form.${property.name};
       if (!follows.decided) {
         follows.on = current == null || current === '' || current === next;
@@ -986,7 +1009,7 @@ document.addEventListener('alpine:init', () => {
     // and so does "no match" (#9569): the record computed for the previous text is not kept. A lookup
     // that failed has no answer and changes nothing. The first answer, over the form as it was loaded,
     // takes a value equal to the computed one for a followed one, so a stored value that differs from
-    // it - or matches nothing - stays. Only the latest pass writes, and the picker lists the record it
+    // it stays. Only the latest pass writes, and the picker lists the record it
     // was given even when its first page does not.
     async applyFollows${property.name}() {
       const follows = this.follows${property.name};
@@ -1001,22 +1024,24 @@ document.addEventListener('alpine:init', () => {
         return;
       }
       if (pass !== follows.pass) return;
+      const matched = next != null;
+#if($property.followsOtherwise)
+      // Nothing to follow gives the record the model names (otherwise:, #9475), as the server does.
+      if (!matched) next = '${property.followsOtherwise}';
+#end
+      const current = this.form.${property.name};
+      const computed = next == null ? '' : String(next);
 #if($property.followsDerived != "true")
-      // The lookup for the record as it was loaded failed and the input has changed since: this answer
-      // cannot tell whose the stored record is, so it is the server that decides on save (#9708).
-      if (!follows.decided && (this.form.${property.name} ?? '') !== ''
-          && String(this.form.#if($property.followsKind == "path")${property.followsPathRelation}#{else}${property.followsInput}#end ?? '') !== String(follows.from ?? '')) {
+      // The first answer cannot tell whose the stored record is when the input has changed since it was
+      // loaded, or when nothing was found as far as this caller may read: what it follows may be
+      // withheld. The server knows, so it decides on save (#9708).
+      if (!follows.decided && (current ?? '') !== '' && (!matched && String(current) !== computed
+          || String(this.form.#if($property.followsKind == "path")${property.followsPathRelation}#{else}${property.followsInput}#end ?? '') !== String(follows.from ?? ''))) {
         follows.failed = true;
         return;
       }
 #end
       follows.failed = false;
-#if($property.followsOtherwise)
-      // Nothing to follow gives the record the model names (otherwise:, #9475), as the server does.
-      if (next == null) next = '${property.followsOtherwise}';
-#end
-      const current = this.form.${property.name};
-      const computed = next == null ? '' : String(next);
 #if($property.followsDerived != "true")
       if (!follows.decided) {
         follows.on = current == null || current === '' || String(current) === computed;
@@ -1035,16 +1060,16 @@ document.addEventListener('alpine:init', () => {
     // ----- Header (master) save ------------------------------------------------------------------
     // A read-only following relation (#9475) is not checked here: the server derives it on save and
     // names the field to correct when it finds no record.
-    // A following relation whose lookup failed is not either: the server looks it up (releaseUnanswered).
+    // A following value whose lookup failed is not either: the server looks it up (releaseUnanswered).
     validationSchema() {
       return {
 ## Nor is a relation the server reads off a related row on a create (`init: { from: }`, #9305): the
 ## form has no input for it.
 #foreach($property in $properties)
 #if(!$property.dataAutoIncrement && !$property.isCalculatedProperty && $property.followsDerived != "true" && $property.aggregate != "true" && $property.isRequiredProperty == "true" && !$property.dataDefaultValue && !$property.relationshipInitFrom)
-        ${property.name}: #if($followedRelationsJs && $property.followsKind && $property.followsKind != "addDays")this.isUnanswered(${followedRelationsJs}, '${property.name}') ? [] : #end[{ rule: 'required', message: T('$projectName:${tprefix}.messages.error.required', 'This field is required.') }],
+        ${property.name}: #if($followedPropertiesJs && $property.followsKind)this.isUnanswered(${followedPropertiesJs}, '${property.name}') ? [] : #end[{ rule: 'required', message: T('$projectName:${tprefix}.messages.error.required', 'This field is required.') }],
 #elseif($property.requiredByChecksJs)
-        ${property.name}: #if($followedRelationsJs && $property.followsKind && $property.followsKind != "addDays")this.isUnanswered(${followedRelationsJs}, '${property.name}') ? [] : #end[...this.requiredCheckRules('${property.name}')#if($property.widgetType == "EMAIL"), { rule: 'email', message: T('$projectName:${tprefix}.messages.error.email', 'Enter a valid email address.') }#end],
+        ${property.name}: #if($followedPropertiesJs && $property.followsKind)this.isUnanswered(${followedPropertiesJs}, '${property.name}') ? [] : #end[...this.requiredCheckRules('${property.name}')#if($property.widgetType == "EMAIL"), { rule: 'email', message: T('$projectName:${tprefix}.messages.error.email', 'Enter a valid email address.') }#end],
 #elseif(!$property.dataAutoIncrement && !$property.isCalculatedProperty && $property.aggregate != "true" && $property.widgetType == "EMAIL")
         ${property.name}: [{ rule: 'email', message: T('$projectName:${tprefix}.messages.error.email', 'Enter a valid email address.') }],
 #end
@@ -1099,7 +1124,7 @@ document.addEventListener('alpine:init', () => {
       }
       this.state = 'saving';
       try {
-        const payload = #if($followedRelationsJs)this.releaseUnanswered(${followedRelationsJs}, this.toPayload())#{else}this.toPayload()#end;
+        const payload = #if($followedPropertiesJs)this.releaseUnanswered(${followedPropertiesJs}, this.toPayload())#{else}this.toPayload()#end;
         if (this.isEdit) {
           await App.services.api.put(this.apiPath + '/' + encodeURIComponent(this.id), payload);
           this.inlineCreated = [];

@@ -1933,6 +1933,9 @@ class GlueGenerator {
         // Which posted documents are history (issue #7959). A .glue written before it counts every one,
         // as that shape's handler did.
         context.put("deadEntryCondition", strOr(item, "deadEntryCondition", ""));
+        // The following values a rewrite leaves to the repository (#9709). A .glue written before it names
+        // none, and its handler carries them back as that shape's did.
+        context.put("followingUnassigned", item.containsKey("followingUnassigned") ? item.get("followingUnassigned") : List.of());
         // The compared item cells, each carrying how the write leaves its column. #7188 renamed the
         // #7163 key `expressionDefault` to `compareOnlyWhenDerived` and the template reads only the new
         // one, so a .glue generated between the two rendered its CURRENT_DATE-default cells with that

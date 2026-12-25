@@ -318,8 +318,10 @@ public class FieldIntent {
      * ({@code follows: addDays(Date, Customer.DueDays)}, dirigible #9210): the first operand is a date
      * field of the same entity, the second the days - an integer field of the entity, or of the record
      * one of its to-one relations points at. The generated form recomputes the field when an input
-     * changes, while it is empty or still holds the value the form computed; the generated repository
-     * fills it only when it arrives empty, and a missing input leaves it as it is.
+     * changes, while it is empty or still holds the value the form computed. The generated repository
+     * fills it only when it arrives empty; on an update it then keeps the stored date as long as the
+     * inputs are the same or the date is not what they give, and otherwise computes it again - or
+     * empties it when an input is missing (dirigible #9709).
      */
     private String follows;
 

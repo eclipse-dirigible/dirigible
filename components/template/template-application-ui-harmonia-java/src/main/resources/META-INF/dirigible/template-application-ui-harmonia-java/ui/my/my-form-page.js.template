@@ -42,10 +42,10 @@ document.addEventListener('alpine:init', () => {
 #foreach($property in $properties)
 #if($property.requiredByChecksJs && !$property.sensitiveProperty && $property.name != "Name" && $property.name != $skipOwnerFk && $property.name != $skipParentFk)#set($ignore = $checkedProperties.add($property))#end
 #end
-#if($followedRelationsJs)
-    // The relations the server fills from another field (intent `follows:`), which this form shows but
+#if($followedPropertiesJs)
+    // The values the server fills from other fields (intent `follows:`), which this form shows but
     // does not compute - see basePage.trackFollowed.
-    follows: ${followedRelationsJs},
+    follows: ${followedPropertiesJs},
 #end
 #if($checkedProperties.size() > 0)
     // The fields a check requires (#9626): each check with its condition over the form and its message.
@@ -168,7 +168,7 @@ document.addEventListener('alpine:init', () => {
 #end
           await this.ensureHeldOptions();
           this.state = 'default';
-#if($followedRelationsJs)
+#if($followedPropertiesJs)
           this.trackFollowed('form', this.follows, record);
 #end
           // What the server holds is what every exit compares the buffer against (issue #7359).
@@ -493,7 +493,7 @@ document.addEventListener('alpine:init', () => {
       const named = App.services.apiErrors.namedProperty(e, Object.keys(this.form));
       if (named) {
         this.fieldError = named;
-#if($followedRelationsJs)
+#if($followedPropertiesJs)
         this.showReleased('form', named);
 #end
         this.error = App.services.apiErrors.messageWithLabels(e, {});
@@ -525,7 +525,7 @@ document.addEventListener('alpine:init', () => {
       try {
         let created = null;
         if (this.mode === 'edit') {
-          await App.services.api.put(this.apiPath + '/' + this.id, #if($followedRelationsJs)this.releaseFollowed('form', this.toPayload())#{else}this.toPayload()#end);
+          await App.services.api.put(this.apiPath + '/' + this.id, #if($followedPropertiesJs)this.releaseFollowed('form', this.toPayload())#{else}this.toPayload()#end);
         } else {
           created = await App.services.api.post(this.apiPath, this.toPayload());
         }

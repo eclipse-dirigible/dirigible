@@ -408,15 +408,20 @@ public class ${name}MyController {
 #else
         entity.${personalProperty} = existing.${personalProperty};
 #end
-#foreach($sensitive in $sensitiveProperties)
+#foreach($property in $properties)
+#if($sensitiveProperties.contains($property.name) && $property.followsKind)
+        // Not writable here, and it follows other values: the repository keeps it or follows them.
+        entity.${property.name} = null;
+#elseif($sensitiveProperties.contains($property.name))
         // Sensitive fields are not writable here - the stored value is kept.
-        entity.${sensitive} = existing.${sensitive};
+        entity.${property.name} = existing.${property.name};
+#end
 #end
 #foreach($property in $properties)
 #if($property.roleWrite)
         // Role-scoped field: a caller outside its roles keeps the stored value.
         if (!isInAnyRole("${property.roleWrite}")) {
-            entity.${property.name} = existing.${property.name};
+            entity.${property.name} = #if($property.followsKind)null#{else}existing.${property.name}#end;
         }
 #end
 #end

@@ -77,10 +77,10 @@ App.registerDetail('${masterEntity}', {
   apiPath: '/${javaPerspectiveName}/${name}Controller',
   masterEntityId: '${masterEntityId}',
   primaryKey: '${primaryKeysString}',
-#if($followedRelationsJs)
-  // The relations the server fills from another field of the row (intent `follows:`): a dialog that edits
-  // a row sends one empty when what it follows changed and the user did not pick it (#9708).
-  follows: ${followedRelationsJs},
+#if($followedPropertiesJs)
+  // The values the server fills from other fields of the row (intent `follows:`): a dialog that edits
+  // a row sends one empty when what it follows changed and the user did not set it (#9708).
+  follows: ${followedPropertiesJs},
 #end
 #if($detailCalendar)
   // Rendered as an embedded x-h-calendar panel on the master page (intent view: calendar on a

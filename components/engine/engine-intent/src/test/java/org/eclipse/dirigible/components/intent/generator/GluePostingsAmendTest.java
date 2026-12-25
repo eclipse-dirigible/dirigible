@@ -383,4 +383,26 @@ class GluePostingsAmendTest {
                 posting("      - { name: Status, kind: manyToOne, to: JournalEntryStatus, function: EntityStatus, init: Posted }").get(
                         "amendableGuard"));
     }
+
+    /**
+     * What the created document follows and the posting does not assign is left to its repository
+     * (#9709); an assigned one is the posting's, and a derived one the repository computes anyway.
+     */
+    @Test
+    void the_following_values_the_posting_does_not_assign_are_left_to_the_repository() {
+        String reason = "      - { name: reason, type: string, length: 400 }\n";
+        String fields = reason + "      - { name: days, type: integer }\n" //
+                + "      - { name: date, type: date }\n" //
+                + "      - { name: reviewOn, type: date, follows: \"addDays(date, days)\" }\n"
+                + "      - { name: closeOn, type: date, follows: \"addDays(date, days)\" }\n";
+        String invoice = "      - { name: Invoice, kind: manyToOne, to: Invoice }\n";
+        String relations = invoice + "      - { name: Account, kind: manyToOne, to: Account, follows: \"lookup(number, reason)\" }\n"
+                + "      - { name: Counter, kind: manyToOne, to: Account, readOnly: true, follows: \"lookup(number, reason)\" }\n";
+        String map = "map: { reason: \"Invoice {id}\" }";
+        String yaml = yaml(WITH_STATUS).replace(reason, fields)
+                                       .replace(invoice, relations)
+                                       .replace(map, "map: { reason: \"Invoice {id}\", closeOn: issueDate }");
+        assertEquals(List.of("ReviewOn", "Account"), postingOf(yaml).get("followingUnassigned"));
+        assertEquals(List.of(), posting(WITH_STATUS).get("followingUnassigned"));
+    }
 }

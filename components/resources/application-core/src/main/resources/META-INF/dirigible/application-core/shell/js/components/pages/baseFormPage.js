@@ -122,9 +122,9 @@ function baseFormPage() {
     },
 
     /**
-     * The save payload with every following relation whose last lookup failed sent empty (#9708): what
-     * the form still shows was found for an earlier input, and sent it would read as the user's pick.
-     * A relation read through such a one is unanswered with it; one the user picked is theirs.
+     * The save payload with every following value the page has no answer for sent empty (#9708): what
+     * the form still shows was found for an earlier input, and sent it would read as the user's own.
+     * A value read through such a one is unanswered with it; one the user set is theirs.
      */
     releaseUnanswered(follows, payload) {
       this.unanswered = [];
@@ -136,45 +136,87 @@ function baseFormPage() {
       }
       return released;
     },
-    /** Whether the server decides on the following relation `name`: a save sends it empty (releaseUnanswered). */
+    /**
+     * Whether the server decides on the following value `name`: a save sends it empty (releaseUnanswered).
+     * That is one whose last lookup failed, or one saved before the page asked for the first time - its
+     * other parts may still load - while an input is no longer the loaded one. On a create page a value
+     * the page did not compute came from the caller (a URL prefill, typed early) and is theirs.
+     * `by` is a single name in a page generated before dates were on the list.
+     */
     isUnanswered(follows, name, seen = []) {
-      const relation = follows.find((f) => f.name === name);
-      const state = relation && this['follows' + name];
-      return !!state && state.on && !seen.includes(name)
-        && (!!state.failed || this.isUnanswered(follows, relation.by, [...seen, name]));
+      const followed = follows.find((f) => f.name === name);
+      if (!followed || seen.includes(name)) return false;
+      const state = this['follows' + name];
+      if (state ? !state.on : !this.holdsLoaded(name)) return false;
+      const undecided = !state || (!state.decided && !followed.derived);
+      if (undecided && !followed.derived && !this.isEdit && (this.form[name] ?? '') !== '') return false;
+      const inputs = [].concat(followed.by);
+      const changed = this.inputsChanged(inputs);
+      // The server keeps a stored value beside its stored inputs, so that one is sent as it is.
+      const kept = undecided && this.loadedForm && !changed && (this.form[name] ?? '') !== '';
+      return !!(state && state.failed && !kept) || (undecided && changed)
+        || inputs.some((by) => this.isUnanswered(follows, by, [...seen, name]));
+    },
+
+    // Whether the form still holds what the record filled `name` with - on a create page, anything.
+    holdsLoaded(name) {
+      const loaded = this.loadedForm || this.form;
+      return String(loaded[name] ?? '') === String(this.form[name] ?? '');
+    },
+
+    // Whether one of `inputs` is not what the record filled it with - on a create page, is filled at all.
+    inputsChanged(inputs) {
+      const loaded = this.loadedForm || (this.isEdit ? this.form : {});
+      return inputs.some((input) => String(loaded[input] ?? '') !== String(this.form[input] ?? ''));
+    },
+
+    // The form as the record last filled it, before the user can edit it - null on a create page.
+    loadedForm: null,
+
+    /**
+     * What the page knows of the following value `name` before the first answer: the inputs `by` the
+     * record was loaded with, and whether the value is still the loaded one. The form shows while the
+     * rest of the page still loads, so either may have been edited by now.
+     */
+    followState(name, by) {
+      const loaded = this.loadedForm || this.form;
+      return { on: this.holdsLoaded(name), value: null, pass: 0, decided: false, from: by.map((input) => loaded[input]) };
     },
 
     /**
      * After the form took over the stored record again (a save that stays on the page, a re-read): what
-     * the following relations hold is the server's by now, not a pick, so whether each one follows is
+     * the following values hold is the server's by now, not the user's, so whether each one follows is
      * decided anew, by the first answer for the stored input. One stored empty
      * follows from the next change of its input: filling it here would leave an unsaved change nobody
      * made. The first load of a page leaves it to init.
      */
     refollow(follows) {
+      // A page saved while the rest of it still loads has no states yet: they start from this record.
+      this.loadedForm = { ...this.form };
       if (this.isPreview) return;
-      const relations = follows.filter(({ name, derived }) => !derived && this['follows' + name]);
+      const followed = follows.filter(({ name, derived }) => !derived && this['follows' + name]);
       const held = (name) => (this.form[name] ?? '') !== '';
-      for (const { name, by } of relations) {
+      for (const { name, by } of followed) {
         const state = this['follows' + name];
         state.pass++;
         Object.assign(state,
-          { on: true, value: String(this.form[name] ?? ''), decided: !held(name), failed: false, from: this.form[by] });
+          { on: true, value: String(this.form[name] ?? ''), decided: !held(name), failed: false,
+            from: [].concat(by).map((input) => this.form[input]) });
       }
-      for (const { name } of relations) if (held(name)) this.following(this['applyFollows' + name]());
+      for (const { name } of followed) if (held(name)) this.following(this['applyFollows' + name]());
     },
-    // The relations the running save sent empty for that reason.
+    // The values the running save sent empty for that reason.
     unanswered: [],
 
     /**
-     * After a refusal that names `name`: a relation that was sent empty is shown empty, so that the
-     * message is about what the user sees, and picking the record it had is a pick. One the user picked
+     * After a refusal that names `name`: a value that was sent empty is shown empty, so that the
+     * message is about what the user sees, and picking the record it had is a pick. One the user set
      * while the save was running stays.
      */
     showUnanswered(name) {
       const state = this['follows' + name];
-      if (!this.unanswered.includes(name) || !state.on) return;
-      state.value = null;
+      if (!this.unanswered.includes(name) || (state ? !state.on : !this.holdsLoaded(name))) return;
+      if (state) state.value = null;
       this.form[name] = '';
     },
 
