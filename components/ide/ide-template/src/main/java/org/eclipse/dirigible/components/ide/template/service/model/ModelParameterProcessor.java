@@ -3440,6 +3440,7 @@ final class ModelParameterProcessor {
         if (trigger != null && truthy(trigger, "widgetDropdownControllerUrl")) {
             property.put("widgetDependsOnControllerUrl", trigger.get("widgetDropdownControllerUrl"));
         }
+        resolveDependsOnTriggers(property, entity);
         // A conditional value whose path hops through a relation needs that relation's URL to fetch
         // the classifier record: the relation is either on this entity or on the document header.
         String valueBy = str(property, "widgetDependsOnValueBy");
@@ -3463,6 +3464,47 @@ final class ModelParameterProcessor {
         if (hop != null && truthy(hop, "widgetDropdownControllerUrl")) {
             property.put("widgetDependsOnValueByUrl", hop.get("widgetDropdownControllerUrl"));
         }
+    }
+
+    /**
+     * A relation narrowed by several triggers (#9619): every trigger, the first one included, with the
+     * URL its record is read from, as the JavaScript list the generated pages narrow the picker by
+     * ({@code widgetDependsOnTriggers}). A trigger whose URL is unknown is left out, as a single
+     * trigger without one is.
+     *
+     * @param property the property
+     * @param entity the owning entity
+     */
+    private static void resolveDependsOnTriggers(Map<String, Object> property, Map<String, Object> entity) {
+        List<Map<String, Object>> more = asMaps(property.get("widgetDependsOnMore"));
+        if (more.isEmpty() || !truthy(property, "widgetDependsOnControllerUrl")) {
+            return;
+        }
+        StringBuilder triggers = new StringBuilder("[");
+        appendDependsOnTrigger(triggers, str(property, "widgetDependsOnProperty"), str(property, "widgetDependsOnControllerUrl"),
+                str(property, "widgetDependsOnValueFrom"), str(property, "widgetDependsOnFilterBy"));
+        for (Map<String, Object> trigger : more) {
+            Map<String, Object> source = findProperty(entity, str(trigger, "property"));
+            if (source != null && truthy(source, "widgetDropdownControllerUrl")) {
+                appendDependsOnTrigger(triggers, str(trigger, "property"), str(source, "widgetDropdownControllerUrl"),
+                        str(trigger, "valueFrom"), str(trigger, "filterBy"));
+            }
+        }
+        property.put("widgetDependsOnTriggers", triggers.append(']')
+                                                        .toString());
+    }
+
+    private static void appendDependsOnTrigger(StringBuilder triggers, String property, String url, String valueFrom, String filterBy) {
+        triggers.append(triggers.length() == 1 ? "" : ", ")
+                .append("{ property: '")
+                .append(JsLiterals.escape(property))
+                .append("', url: '")
+                .append(JsLiterals.escape(url))
+                .append("', valueFrom: '")
+                .append(JsLiterals.escape(valueFrom))
+                .append("', filterBy: '")
+                .append(JsLiterals.escape(filterBy))
+                .append("' }");
     }
 
     /**

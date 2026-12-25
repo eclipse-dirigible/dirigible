@@ -3543,6 +3543,80 @@ class IntentEngineIT extends IntegrationTest {
                 "the item column metadata should flag the header-mediated trigger, got: " + detailRegister);
     }
 
+    /**
+     * A City picker narrowed by the Country and, when one is picked, by the Region (#9619): the form,
+     * the document header and the line dialog read every trigger, each with its own lookup URL, and the
+     * one-trigger Region picker keeps the code it had. The behaviour is driven in a browser by
+     * {@code DependsOnSeveralTriggersHarmoniaIT}.
+     */
+    @Test
+    void harmonia_pages_narrow_a_picker_by_every_trigger_it_lists() {
+        // The three pickers as they stand under an entity's `relations:`.
+        String places =
+                """
+                              - { name: Country, kind: manyToOne, to: Country }
+                              - { name: Region, kind: manyToOne, to: Region, dependsOn: { relation: Country, filterBy: Country } }
+                              - { name: City, kind: manyToOne, to: City, dependsOn: [{ relation: Country, filterBy: Country }, { relation: Region, filterBy: Region }] }
+                        """;
+        writeIntent("""
+                name: places
+                entities:
+                  - name: Country
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string, length: 60 }
+                  - name: Region
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string, length: 60 }
+                    relations:
+                      - { name: Country, kind: manyToOne, to: Country }
+                  - name: City
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string, length: 60 }
+                    relations:
+                      - { name: Country, kind: manyToOne, to: Country }
+                      - { name: Region, kind: manyToOne, to: Region }
+                  - name: Address
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                    relations:
+                """ + places + """
+                  - name: Trip
+                    function: Document
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                    relations:
+                """ + places + """
+                  - name: TripStop
+                    function: DocumentItem
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                    relations:
+                      - { name: Trip, kind: manyToOne, to: Trip, composition: true, required: true }
+                """ + places);
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .post(GENERATE_URL)
+                                                 .then()
+                                                 .statusCode(200));
+        generateFromModel("template-application-ui-harmonia-java/template/template.js", "places.model");
+
+        String triggers = "[{ property: 'Country', url: '/services/java/" + PROJECT + "/gen/places/api/";
+        String regionTrigger = "RegionController', valueFrom: 'Id', filterBy: 'Region' }]";
+        for (String page : List.of("Address/AddressFormPage.js", "Trip/TripDocumentPage.js")) {
+            String source = contentOf("gen/places/js/components/pages/" + page);
+            assertTrue(source.contains("this.dependsOnConditions(this.form, " + triggers) && source.contains(regionTrigger),
+                    page + " should narrow City by both triggers, got: " + source);
+            assertTrue(source.contains("conditions: [...narrowing],"), page + " should read City's page under the narrowing");
+            assertTrue(source.contains("conditions: [{ propertyName: 'Country', operator: 'EQ', value: from }],"),
+                    page + " should keep the one-trigger narrowing of Region");
+        }
+        String stops = contentOf("gen/places/js/components/pages/Trip/TripStop.detail.js");
+        assertTrue(stops.contains("triggers: " + triggers) && stops.contains(regionTrigger),
+                "the line dialog's City column should list both triggers, got: " + stops);
+    }
+
     @Test
     void an_authored_default_is_escaped_into_the_item_dialog_seed() {
         // #7207: the seed for a new line was interpolated into a JavaScript string literal verbatim,

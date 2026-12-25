@@ -734,6 +734,45 @@ class ModelParameterProcessorTest {
     }
 
     /**
+     * A City picker narrowed by the Country and, when one is picked, by the Region (#9619): the pages
+     * read every trigger's record from that trigger's own lookup, so each one is listed with its URL,
+     * the first one too. A picker with one trigger gets no list.
+     */
+    @Test
+    void aPickerNarrowedBySeveralTriggersListsEachWithTheUrlItsRecordIsReadFrom() {
+        Map<String, Object> country = dropdown("Country");
+        Map<String, Object> region = dropdown("Region");
+        region.put("widgetDependsOnProperty", "Country");
+        region.put("widgetDependsOnValueFrom", "Id");
+        region.put("widgetDependsOnFilterBy", "Country");
+        Map<String, Object> city = dropdown("City");
+        city.put("widgetDependsOnProperty", "Country");
+        city.put("widgetDependsOnValueFrom", "Id");
+        city.put("widgetDependsOnFilterBy", "Country");
+        city.put("widgetDependsOnMore", List.of(Map.of("property", "Region", "valueFrom", "Id", "filterBy", "Region")));
+        Map<String, Object> address = entity("Address", "Places", property("Id", "INTEGER"), country, region, city);
+
+        ModelParameterProcessor.process(model(address), javaParameters());
+
+        String api = "/services/java/bookstore/gen/sales_order/api/places/";
+        assertEquals(
+                "[{ property: 'Country', url: '" + api + "CountryController', valueFrom: 'Id', filterBy: 'Country' }, "
+                        + "{ property: 'Region', url: '" + api + "RegionController', valueFrom: 'Id', filterBy: 'Region' }]",
+                city.get("widgetDependsOnTriggers"));
+        assertNull(region.get("widgetDependsOnTriggers"), "one trigger keeps the attributes it always had");
+    }
+
+    private static Map<String, Object> dropdown(String name) {
+        Map<String, Object> property = property(name, "INTEGER");
+        property.put("widgetType", "DROPDOWN");
+        property.put("relationshipEntityName", name);
+        property.put("relationshipEntityPerspectiveName", "Places");
+        property.put("widgetDropDownKey", "Id");
+        property.put("widgetDropDownValue", "Name");
+        return property;
+    }
+
+    /**
      * The entity's default row order (intent {@code orderBy:}, dirigible #7727) reaches the generated
      * list endpoint twice, because the two paths query differently: as the HQL fragment the paged and
      * filtered queries append, and as the Criteria chain the scoped (my / partner) surfaces list

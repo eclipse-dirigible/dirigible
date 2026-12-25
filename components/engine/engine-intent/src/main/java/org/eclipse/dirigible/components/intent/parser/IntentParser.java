@@ -449,6 +449,7 @@ public final class IntentParser {
         normalizeDuplicable(tree);
         normalizeSettlementOrder(tree);
         wrapScalarNormalize(tree);
+        wrapRelationDependsOn(tree);
         expandFieldFlagShorthands(tree);
         normalizeOrderBy(tree);
         normalizeMeasures(tree);
@@ -6483,7 +6484,13 @@ public final class IntentParser {
                     } else if (relation.isEntityStatus()) {
                         issues.add(subject + " is an EntityStatus (a read-only badge) so it cannot declare dependsOn");
                     } else {
-                        validateDependsOn(entity, subject, relation.getDependsOn(), relation, byName, issues);
+                        Set<String> triggers = new HashSet<>();
+                        for (DependsOnIntent dependsOn : relation.getDependsOnTriggers()) {
+                            validateDependsOn(entity, subject, dependsOn, relation, byName, issues);
+                            if (dependsOn.getRelation() != null && !triggers.add(dependsOn.getRelation())) {
+                                issues.add(subject + " dependsOn lists the trigger [" + dependsOn.getRelation() + "] twice");
+                            }
+                        }
                     }
                 }
                 if (relation.getFollows() != null) {
@@ -9970,6 +9977,58 @@ public final class IntentParser {
                     writable.put("normalize", new ArrayList<>(List.of(declared)));
                 }
             }
+        }
+    }
+
+    /**
+     * A to-one relation's {@code dependsOn:} is one trigger or a list of them (#9619), so a picker can
+     * narrow by an optional middle level when it is set and by the outer one otherwise. The typed
+     * relation holds the list, so the one-trigger form is wrapped on the raw tree here, before the
+     * unknown-key walk and the typed mapping; an explicit null is dropped. A field copies one value, so
+     * a list there - or an empty list anywhere - is refused with a message rather than the typed
+     * mapping's type error.
+     *
+     * @param tree the SnakeYAML-loaded raw tree
+     */
+    @SuppressWarnings("unchecked")
+    private static void wrapRelationDependsOn(Object tree) {
+        if (!(tree instanceof Map<?, ?> root) || !(root.get("entities") instanceof List<?> entities)) {
+            return;
+        }
+        List<String> issues = new ArrayList<>();
+        for (Object entityNode : entities) {
+            if (!(entityNode instanceof Map<?, ?> entity)) {
+                continue;
+            }
+            if (entity.get("fields") instanceof List<?> fields) {
+                for (Object fieldNode : fields) {
+                    if (fieldNode instanceof Map<?, ?> field && field.get("dependsOn") instanceof List) {
+                        issues.add("entity [" + entity.get("name") + "] field [" + field.get("name")
+                                + "] dependsOn takes one trigger - a field copies one value; a list of triggers narrows a relation's picker");
+                    }
+                }
+            }
+            if (!(entity.get("relations") instanceof List<?> relations)) {
+                continue;
+            }
+            for (Object relationNode : relations) {
+                if (!(relationNode instanceof Map<?, ?> relation) || !relation.containsKey("dependsOn")) {
+                    continue;
+                }
+                Object declared = relation.get("dependsOn");
+                Map<Object, Object> writable = (Map<Object, Object>) relation;
+                if (declared == null) {
+                    writable.remove("dependsOn");
+                } else if (declared instanceof List<?> triggers && triggers.isEmpty()) {
+                    issues.add("entity [" + entity.get("name") + "] relation [" + relation.get("name")
+                            + "] dependsOn lists no trigger - name at least one, or leave the key out");
+                } else if (!(declared instanceof List)) {
+                    writable.put("dependsOn", new ArrayList<>(List.of(declared)));
+                }
+            }
+        }
+        if (!issues.isEmpty()) {
+            throw new IntentValidationException(issues);
         }
     }
 

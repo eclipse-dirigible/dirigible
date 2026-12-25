@@ -353,13 +353,14 @@ document.addEventListener('alpine:init', () => {
       }
 
       // Depends-On watchers for the item dialog, one per distinct trigger column (metadata-driven,
-      // registered once; openRowDialog suppresses them while a draft is being built).
+      // registered once; openRowDialog suppresses them while a draft is being built). A cleared
+      // trigger changes only a column narrowed by several (#9619), which it widens to the others.
       const draftDepTriggers = [...new Set(this.editColumns.filter(c => c.dependsOn && !c.dependsOn.header)
-                                                           .map(c => c.dependsOn.property))];
+                                                           .flatMap(c => (c.dependsOn.triggers || [c.dependsOn]).map(t => t.property)))];
       for (const t of draftDepTriggers) {
         this.${dollar}watch('draft.' + t, (v) => {
-          if (this._draftInitializing || v == null || v === '') return;
-          this.applyDraftDependsOn(t, true);
+          if (this._draftInitializing) return;
+          this.applyDraftDependsOn(t, v != null && v !== '');
         });
       }
 
@@ -463,6 +464,18 @@ document.addEventListener('alpine:init', () => {
       }
 #foreach($property in $properties)
 #if($property.widgetDependsOnProperty && $property.widgetDependsOnControllerUrl && $property.aggregate != "true")
+#if($property.widgetDependsOnTriggers)
+      // Depends-On by several triggers (#9619), the watchers first as below (#7604): a trigger given a
+      // value narrows the list by every trigger that holds one (adjust=true), a cleared one widens it
+      // to the others and keeps the selection. The catch-up reads them as they stand in the form.
+      const triggers${property.name} = ${property.widgetDependsOnTriggers};
+      for (const trigger of triggers${property.name}) {
+        this.${dollar}watch('form.' + trigger.property, (v) => this.following(this.applyDependsOn${property.name}(v, v != null && v !== '')));
+      }
+      const pickedDuringLoad${property.name} = !this.isEdit && !this.isPreview
+        && triggers${property.name}.some(t => this.form[t.property] != null && this.form[t.property] !== '' && this.queryParam(t.property) === null);
+      await this.following(this.applyDependsOn${property.name}(null, pickedDuringLoad${property.name}));
+#else
       // Depends-On: the watcher FIRST, then the catch-up for a trigger already in the form (#7604).
       // A pick made during the awaited loads above happened before any watcher existed, so it is
       // only ever seen here - and it is the USER's pick, so it applies its prefill (adjust=true).
@@ -490,6 +503,7 @@ document.addEventListener('alpine:init', () => {
         // known - loadOptions above deliberately left this picker empty (#7669).
         await this.loadAllOptions${property.name}();
       }
+#end
 #end
 #end
 #end
@@ -795,9 +809,14 @@ document.addEventListener('alpine:init', () => {
     // The right list for the trigger as it now stands: narrowed while the trigger has a value,
     // whole while it has none (a Refresh, a cleared trigger).
     async refreshOptions${property.name}() {
+#if($property.widgetDependsOnTriggers)
+      // Several triggers (#9619): applyDependsOn reads them all, and lists the whole when none holds a value.
+      await this.applyDependsOn${property.name}(null, false);
+#else
       const trigger${property.name} = this.form.${property.widgetDependsOnProperty};
       if (trigger${property.name} != null && trigger${property.name} !== '') await this.applyDependsOn${property.name}(trigger${property.name}, false);
       else await this.loadAllOptions${property.name}();
+#end
     },
 #end
 #end
@@ -832,6 +851,13 @@ document.addEventListener('alpine:init', () => {
     // ${property.widgetDependsOnEntity} record and read its #if($property.widgetDependsOnValueBy)case-selected property#{else}${property.widgetDependsOnValueFrom}#end.
     async applyDependsOn${property.name}(value, adjust) {
       try {
+#if($property.widgetDependsOnTriggers)
+        // Several triggers (#9619): each one that holds a value adds its condition, an empty one none.
+        // Only the latest pass writes: a cascade changes two of them at once.
+        const pass${property.name} = this.dependsOnPass${property.name} = (this.dependsOnPass${property.name} || 0) + 1;
+        const narrowing = await this.dependsOnConditions(this.form, ${property.widgetDependsOnTriggers});
+        if (pass${property.name} !== this.dependsOnPass${property.name}) return;
+#else
         const rec = await App.services.api.get('${property.widgetDependsOnControllerUrl}/' + encodeURIComponent(value), { baseUrl: '' });
 #if($property.widgetDependsOnValueBy)
         const prop${property.name} = await this.resolveDependsOnSource({ path: '${property.widgetDependsOnValueBy}', header: false, #if($property.widgetDependsOnValueByUrl)url: '${property.widgetDependsOnValueByUrl}', #{end}cases: ${property.widgetDependsOnValueCases}#if($property.widgetDependsOnValueDefault), deflt: '${property.widgetDependsOnValueDefault}'#end }, this.form);
@@ -839,23 +865,27 @@ document.addEventListener('alpine:init', () => {
 #else
         const from = rec == null ? null : rec.${property.widgetDependsOnValueFrom};
 #end
+#end
 #if($property.widgetType == "DROPDOWN")
-        if (from == null || from === '') {
+        if (#if($property.widgetDependsOnTriggers)!narrowing.length#{else}from == null || from === ''#end) {
           // The source record leaves it empty: nothing to narrow by, so the whole list - as with no trigger.
           await this.loadAllOptions${property.name}();
         } else {
 #if($property.widgetLeafOnly && $property.widgetHierarchyProperty)
           const rows = await App.services.api.post('${property.widgetDropdownControllerUrl}/search', {
-            conditions: [{ propertyName: '${property.widgetDependsOnFilterBy}', operator: 'EQ', value: from }#if($property.widgetOptionsFilterBy),
+            conditions: [#if($property.widgetDependsOnTriggers)...narrowing#{else}{ propertyName: '${property.widgetDependsOnFilterBy}', operator: 'EQ', value: from }#end#if($property.widgetOptionsFilterBy),
               { propertyName: '${property.widgetOptionsFilterBy}', operator: 'EQ', value: ${property.widgetOptionsFilterValueJs} }#end]
           }, { baseUrl: '' });
 #else
           // The narrowed list is bounded and searched like the whole one (#8343); a search keeps the narrowing.
           const rows = await this.pickerRows('${property.name}', '${property.widgetDropdownControllerUrl}', {
-            conditions: [{ propertyName: '${property.widgetDependsOnFilterBy}', operator: 'EQ', value: from }#if($property.widgetOptionsFilterBy),
+            conditions: [#if($property.widgetDependsOnTriggers)...narrowing#{else}{ propertyName: '${property.widgetDependsOnFilterBy}', operator: 'EQ', value: from }#end#if($property.widgetOptionsFilterBy),
               { propertyName: '${property.widgetOptionsFilterBy}', operator: 'EQ', value: ${property.widgetOptionsFilterValueJs} }#end],
             text: '${property.widgetDropDownValue}', ordered: '$!{property.widgetOptionsOrdered}'
           });
+#end
+#if($property.widgetDependsOnTriggers)
+          if (pass${property.name} !== this.dependsOnPass${property.name}) return;
 #end
 #if($property.widgetPickable)
           this.options${property.name} = this.sortOptions(this.pickableOptions(#labelRows($property "rows"), '${property.widgetDropDownKey}', '${property.widgetDropDownValue}', ${property.widgetPickable}), '$!{property.widgetOptionsOrdered}');
@@ -1611,11 +1641,31 @@ document.addEventListener('alpine:init', () => {
     // draftOptions; on a user change a single remaining option is auto-selected, anything else clears)
     // or copy the value and re-run the calculated-column preview (so price -> net/vat/total chains).
     async applyDraftDependsOn(triggerName, adjust) {
+      // A column narrowed by several triggers (#9619) is read again when any of them changes: under
+      // every trigger that holds a value, or - none does - from its whole list.
+      for (const col of this.editColumns.filter(c => c.lookup && c.dependsOn && c.dependsOn.triggers && c.dependsOn.triggers.some(t => t.property === triggerName))) {
+        try {
+          const conditions = await this.dependsOnConditions(this.draft, col.dependsOn.triggers);
+          if (!conditions.length) {
+            delete this.draftOptions[col.name];
+            continue;
+          }
+          if (col.filter) conditions.push({ propertyName: col.filter.by, operator: 'EQ', value: col.filter.value });
+          const rows = await App.services.api.post(col.lookup.url + '/search', { conditions }, { baseUrl: '' });
+          this.draftOptions[col.name] = this.sortOptions(this.pickableOptions((col.lookup.documentNumber ? this.documentNumberLabels(rows, col.lookup.text) : rows), col.lookup.key, col.lookup.text, col.pickable), col.ordered);
+          if (adjust) {
+            const pickable = this.draftOptions[col.name].filter(o => !o.disabled);
+            this.draft[col.name] = pickable.length === 1 ? String(pickable[0].value) : '';
+          }
+        } catch (e) {
+          console.error('[${name}DocumentPage] dependsOn refresh failed for ' + col.name, e);
+        }
+      }
       const value = this.draft[triggerName];
       if (value == null || value === '') return;
       // Header-mediated dependents (#6358) are driven off the header form, not off a draft column, so
       // they must not be picked up by a same-named row column.
-      const dependents = this.editColumns.filter(c => c.dependsOn && !c.dependsOn.header && c.dependsOn.property === triggerName);
+      const dependents = this.editColumns.filter(c => c.dependsOn && !c.dependsOn.header && !c.dependsOn.triggers && c.dependsOn.property === triggerName);
       for (const col of dependents) {
         try {
           const rec = await App.services.api.get(col.dependsOn.url + '/' + encodeURIComponent(value), { baseUrl: '' });
@@ -1744,9 +1794,9 @@ document.addEventListener('alpine:init', () => {
       this.resetItemOptions(col);
       this.loadItemOptions();
       // Re-apply the Depends-On filter for a populated trigger so Refresh keeps the cascade.
-      if (col.dependsOn && this.draft[col.dependsOn.property] != null && this.draft[col.dependsOn.property] !== '') {
-        this.applyDraftDependsOn(col.dependsOn.property, false);
-      }
+      const trigger = col.dependsOn && (col.dependsOn.triggers || [col.dependsOn]).map(t => t.property)
+                                                                                .find(t => this.draft[t] != null && this.draft[t] !== '');
+      if (trigger) this.applyDraftDependsOn(trigger, false);
     },
 
     // Read-only cell: a relationship cell shows its referenced label, a date cell is formatted, a
@@ -1886,7 +1936,7 @@ document.addEventListener('alpine:init', () => {
       this.recalcDraft();
       // Filter dependent dropdowns for already-populated triggers (edit) WITHOUT touching values.
       const depTriggers = [...new Set(this.editColumns.filter(c => c.dependsOn && !c.dependsOn.header)
-                                                      .map(c => c.dependsOn.property))];
+                                                      .flatMap(c => (c.dependsOn.triggers || [c.dependsOn]).map(t => t.property)))];
       for (const t of depTriggers) {
         if (draft[t] != null && draft[t] !== '') this.applyDraftDependsOn(t, false);
       }

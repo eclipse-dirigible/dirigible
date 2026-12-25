@@ -819,6 +819,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                     putSystemBackReference(fkProperty, relation, systemBackReferences.getOrDefault(name, Set.of()));
                     putDependsOn(fkProperty, entity, relation.getDependsOn(), info.keyField(), info.propertyNames(), byName, usesByAlias,
                             context);
+                    putDependsOnMore(fkProperty, entity, relation, info.keyField(), info.propertyNames(), byName, usesByAlias, context);
                     putOptionsFilter(fkProperty, relation, info.propertyNames());
                     putPickable(fkProperty, name, relation, info.propertyNames());
                     putInlineCreate(fkProperty, relation, null);
@@ -843,6 +844,8 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 putSystemBackReference(fkProperty, relation, systemBackReferences.getOrDefault(name, Set.of()));
                 putDependsOn(fkProperty, entity, relation.getDependsOn(), target == null ? "Id" : keyFieldName(target), null, byName,
                         usesByAlias, context);
+                putDependsOnMore(fkProperty, entity, relation, target == null ? "Id" : keyFieldName(target), null, byName, usesByAlias,
+                        context);
                 putOptionsFilter(fkProperty, relation, null);
                 putPickable(fkProperty, name, relation, null);
                 putInlineCreate(fkProperty, relation, target);
@@ -3079,6 +3082,34 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             String filterBy = notBlank(dependsOn.getFilterBy()) ? IntentNaming.pascalCase(dependsOn.getFilterBy()) : ownTargetKeyField;
             requireTargetProperty(filterBy, ownTargetPropertyNames, "filterBy", String.valueOf(p.get("relationshipEntityName")));
             p.put("widgetDependsOnFilterBy", filterBy);
+        }
+    }
+
+    /**
+     * The triggers after the first of a relation narrowed by several (#9619), as the property's
+     * {@code widgetDependsOnMore} list of {@code { property, valueFrom, filterBy }}. Each one is
+     * resolved and checked as {@link #putDependsOn} resolves the first, whose attributes stay as they
+     * are - so a relation with one trigger is emitted exactly as before.
+     */
+    private static void putDependsOnMore(Map<String, Object> p, EntityIntent owner, RelationIntent relation, String ownTargetKeyField,
+            Set<String> ownTargetPropertyNames, Map<String, EntityIntent> byName, Map<String, UsesIntent> usesByAlias,
+            IntentGenerationContext context) {
+        List<DependsOnIntent> triggers = relation.getDependsOnTriggers();
+        List<Map<String, Object>> more = new ArrayList<>();
+        for (DependsOnIntent dependsOn : triggers.subList(Math.min(1, triggers.size()), triggers.size())) {
+            Map<String, Object> resolved = new LinkedHashMap<>();
+            resolved.put("relationshipEntityName", p.get("relationshipEntityName"));
+            putDependsOn(resolved, owner, dependsOn, ownTargetKeyField, ownTargetPropertyNames, byName, usesByAlias, context);
+            if (resolved.containsKey("widgetDependsOnProperty")) {
+                Map<String, Object> trigger = new LinkedHashMap<>();
+                trigger.put("property", resolved.get("widgetDependsOnProperty"));
+                trigger.put("valueFrom", resolved.get("widgetDependsOnValueFrom"));
+                trigger.put("filterBy", resolved.get("widgetDependsOnFilterBy"));
+                more.add(trigger);
+            }
+        }
+        if (!more.isEmpty()) {
+            p.put("widgetDependsOnMore", more);
         }
     }
 
@@ -6952,11 +6983,11 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
      */
     // The singular "rollupGuard" is no longer emitted (#7448 made it a list) but stays here so an .edm
     // authored before that keeps round-tripping as an object rather than a JSON string.
-    private static final Set<String> STRUCTURED_ATTRIBUTES =
-            Set.of("rollupGuards", "rollupGuard", "checks", "labelParts", "aggregateKeys", "groupingKeys", "relatedEntities",
-                    "scopedCalendars", "agreeGuards", "lifecycleStatusNameList", "duplicateReset", "duplicateDefaults", "lookupColumns",
-                    "languages", "widgets", "customActionLabels", "customActionTexts", "generateRefusals", "processTaskLabels", "mailTexts",
-                    "writtenTexts", "singleFlags", "reports", "collectionColumns", "roundToLoads", "resolveCopies", "share", "tools");
+    private static final Set<String> STRUCTURED_ATTRIBUTES = Set.of("rollupGuards", "rollupGuard", "checks", "labelParts", "aggregateKeys",
+            "groupingKeys", "relatedEntities", "scopedCalendars", "agreeGuards", "lifecycleStatusNameList", "duplicateReset",
+            "duplicateDefaults", "lookupColumns", "languages", "widgets", "customActionLabels", "customActionTexts", "generateRefusals",
+            "processTaskLabels", "mailTexts", "writtenTexts", "singleFlags", "reports", "collectionColumns", "roundToLoads",
+            "resolveCopies", "share", "tools", "widgetDependsOnMore");
 
     /**
      * Compact, non-HTML-escaping JSON for the structured {@code .edm} attributes. Compact so the value

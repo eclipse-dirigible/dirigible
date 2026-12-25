@@ -446,6 +446,18 @@ document.addEventListener('alpine:init', () => {
       }
 #foreach($property in $properties)
 #if($property.widgetDependsOnProperty && $property.widgetDependsOnControllerUrl && !$property.widgetDependsOnHeader)
+#if($property.widgetDependsOnTriggers)
+      // Depends-On by several triggers (#9619), the watchers first as below (#7604): a trigger given a
+      // value narrows the list by every trigger that holds one (adjust=true), a cleared one widens it
+      // to the others and keeps the selection. The catch-up reads them as they stand in the form.
+      const triggers${property.name} = ${property.widgetDependsOnTriggers};
+      for (const trigger of triggers${property.name}) {
+        this.${dollar}watch('form.' + trigger.property, (v) => this.following(this.applyDependsOn${property.name}(v, v != null && v !== '')));
+      }
+      const pickedDuringLoad${property.name} = !this.isEdit && !this.isPreview
+        && triggers${property.name}.some(t => this.form[t.property] != null && this.form[t.property] !== '' && this.queryParam(t.property) === null);
+      await this.following(this.applyDependsOn${property.name}(null, pickedDuringLoad${property.name}));
+#else
       // Depends-On: the watcher FIRST, then the catch-up for a trigger already in the form (#7604).
       // A pick made during the awaited loads above happened before any watcher existed, so it is
       // only ever seen here - and it is the USER's pick, so it applies its prefill (adjust=true).
@@ -473,6 +485,7 @@ document.addEventListener('alpine:init', () => {
         // known - loadOptions above deliberately left this picker empty (#7669).
         await this.loadAllOptions${property.name}();
       }
+#end
 #end
 #end
 #end
@@ -711,9 +724,14 @@ document.addEventListener('alpine:init', () => {
     // The right list for the trigger as it now stands: narrowed while the trigger has a value,
     // whole while it has none (a Refresh, a cleared trigger).
     async refreshOptions${property.name}() {
+#if($property.widgetDependsOnTriggers)
+      // Several triggers (#9619): applyDependsOn reads them all, and lists the whole when none holds a value.
+      await this.applyDependsOn${property.name}(null, false);
+#else
       const trigger${property.name} = this.form.${property.widgetDependsOnProperty};
       if (trigger${property.name} != null && trigger${property.name} !== '') await this.applyDependsOn${property.name}(trigger${property.name}, false);
       else await this.loadAllOptions${property.name}();
+#end
     },
 #end
 #end
@@ -908,6 +926,13 @@ document.addEventListener('alpine:init', () => {
 #end
     async applyDependsOn${property.name}(value, adjust) {
       try {
+#if($property.widgetDependsOnTriggers)
+        // Several triggers (#9619): each one that holds a value adds its condition, an empty one none.
+        // Only the latest pass writes: a cascade changes two of them at once.
+        const pass${property.name} = this.dependsOnPass${property.name} = (this.dependsOnPass${property.name} || 0) + 1;
+        const narrowing = await this.dependsOnConditions(this.form, ${property.widgetDependsOnTriggers});
+        if (pass${property.name} !== this.dependsOnPass${property.name}) return;
+#else
         const rec = await App.services.api.get('${property.widgetDependsOnControllerUrl}/' + encodeURIComponent(value), { baseUrl: '' });
 #set($fromDecl = "const")
 #if($property.resolveCopied)#set($fromDecl = "let")#end
@@ -922,23 +947,27 @@ document.addEventListener('alpine:init', () => {
         // Depends-On value only where no register row covers it.
         from = await this.resolvedValue('${property.name}', from);
 #end
+#end
 #if($property.widgetType == "DROPDOWN")
-        if (from == null || from === '') {
+        if (#if($property.widgetDependsOnTriggers)!narrowing.length#{else}from == null || from === ''#end) {
           // The source record leaves it empty: nothing to narrow by, so the whole list - as with no trigger.
           await this.loadAllOptions${property.name}();
         } else {
 #if($property.widgetLeafOnly && $property.widgetHierarchyProperty)
           const rows = await App.services.api.post('${property.widgetDropdownControllerUrl}/search', {
-            conditions: [{ propertyName: '${property.widgetDependsOnFilterBy}', operator: 'EQ', value: from }#if($property.widgetOptionsFilterBy),
+            conditions: [#if($property.widgetDependsOnTriggers)...narrowing#{else}{ propertyName: '${property.widgetDependsOnFilterBy}', operator: 'EQ', value: from }#end#if($property.widgetOptionsFilterBy),
               { propertyName: '${property.widgetOptionsFilterBy}', operator: 'EQ', value: ${property.widgetOptionsFilterValueJs} }#end]
           }, { baseUrl: '' });
 #else
           // The narrowed list is bounded and searched like the whole one (#8343); a search keeps the narrowing.
           const rows = await this.pickerRows('${property.name}', '${property.widgetDropdownControllerUrl}', {
-            conditions: [{ propertyName: '${property.widgetDependsOnFilterBy}', operator: 'EQ', value: from }#if($property.widgetOptionsFilterBy),
+            conditions: [#if($property.widgetDependsOnTriggers)...narrowing#{else}{ propertyName: '${property.widgetDependsOnFilterBy}', operator: 'EQ', value: from }#end#if($property.widgetOptionsFilterBy),
               { propertyName: '${property.widgetOptionsFilterBy}', operator: 'EQ', value: ${property.widgetOptionsFilterValueJs} }#end],
             text: '${property.widgetDropDownValue}', ordered: '$!{property.widgetOptionsOrdered}'
           });
+#end
+#if($property.widgetDependsOnTriggers)
+          if (pass${property.name} !== this.dependsOnPass${property.name}) return;
 #end
 #if($property.widgetPickable)
           this.options${property.name} = this.sortOptions(this.pickableOptions(#labelRows($property "rows"), '${property.widgetDropDownKey}', '${property.widgetDropDownValue}', ${property.widgetPickable}), '$!{property.widgetOptionsOrdered}');

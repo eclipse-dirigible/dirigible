@@ -142,8 +142,14 @@ public class RelationIntent {
      * list is re-filtered (and a single match auto-selected) when the trigger's selection changes.
      * Emitted as the {@code widgetDependsOn*} attributes on the FK property. See
      * {@link DependsOnIntent}.
+     *
+     * <p>
+     * One trigger, or a list of them (#9619): each trigger that holds a value adds its condition and an
+     * empty one adds none, so a City picker narrows by the Region when one is picked and by the Country
+     * otherwise. The parser wraps the one-trigger form into the list; the triggers after the first are
+     * emitted as {@code widgetDependsOnMore}.
      */
-    private DependsOnIntent dependsOn;
+    private List<DependsOnIntent> dependsOn;
 
     /**
      * A to-one that follows a value until the user picks one of their own (dirigible #9326): the record
@@ -527,12 +533,18 @@ public class RelationIntent {
         this.show = show;
     }
 
+    /** The first (or only) trigger, or null when none is declared. */
     public DependsOnIntent getDependsOn() {
-        return dependsOn;
+        return dependsOn == null || dependsOn.isEmpty() ? null : dependsOn.get(0);
+    }
+
+    /** Every trigger in the order declared; empty when none is. */
+    public List<DependsOnIntent> getDependsOnTriggers() {
+        return dependsOn == null ? List.of() : dependsOn;
     }
 
     public void setDependsOn(DependsOnIntent dependsOn) {
-        this.dependsOn = dependsOn;
+        this.dependsOn = dependsOn == null ? null : List.of(dependsOn);
     }
 
     public String getFollows() {

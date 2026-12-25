@@ -99,9 +99,10 @@ public class ConsumedAttributesAudit {
             "extensionReferencedEntity", "extensionReferencedModel", "relationshipCardinality", "relationshipIdentityLabel",
             "relationshipIdentityProperty", "relationshipMasterDeleteRefused", "relationshipOwner", "relationshipPartnerIdentityLabel",
             "relationshipPartnerIdentityProperty", "relationshipPartner", "relationshipPersonal", "relationshipPersonalReadOnly",
-            "widgetDependsOnHeaderEntity", "widgetDependsOnValueBy", "widgetDependsOnValueByHeaderEntity", "widgetLength",
-            "widgetOptionsEntityPerspectiveName", "widgetOptionsFilterBy", "widgetOptionsFilterValue", "widgetOptionsFilterValueJs",
-            "visibleWhen", "fixedWhenReferencedMessage", "treeEdge", "treeEdgeMessage", "generateLineReleases",
+            "widgetDependsOnHeaderEntity", "widgetDependsOnMore", "widgetDependsOnValueBy", "widgetDependsOnValueByHeaderEntity",
+            "widgetLength", "widgetOptionsEntityPerspectiveName", "widgetOptionsFilterBy", "widgetOptionsFilterValue",
+            "widgetOptionsFilterValueJs", "visibleWhen", "fixedWhenReferencedMessage", "treeEdge", "treeEdgeMessage",
+            "generateLineReleases",
             // Read by the intent generator of ANOTHER model, off this one's .model (#8243).
             "statusStages",
             // Likewise: a model that answers a relation to this entity by its label in a tool (#9558).
