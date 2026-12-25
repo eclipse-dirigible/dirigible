@@ -1347,6 +1347,9 @@ class GlueGenerator {
         // the settlement sizes an allocation by re-summing them, never from the lagging paid column. A
         // descriptor carrying no clauses - or one written before the key existed - sums every row.
         context.put("invoiceRowsFilter", JavaLiterals.criteriaChain(asMaps(item.get("invoiceRowsFilter"))));
+        context.put("invoiceKeyClass", keyClass(item, "invoiceKeyType"));
+        context.put("invoiceKeyPrimitive", keyPrimitive(item, "invoiceKeyType"));
+        context.put("paymentKeyClass", keyClass(item, "paymentKeyType"));
         context.put("invoiceJavaPerspective", sanitize(item, "invoicePerspective"));
         context.put("junctionJavaPerspective", sanitize(item, "junctionPerspective"));
         context.put("paymentGenFolder", truthy(item, "crossModel") ? sanitize(item, "paymentModel") : str(parameters, "javaGenFolderName"));
@@ -1441,6 +1444,7 @@ class GlueGenerator {
         // Whether the created target withholds a field from its caller, so the answer strips it as its
         // controller does.
         context.put("targetWithholdsReads", Boolean.TRUE.equals(item.get("targetWithholdsReads")));
+        context.put("fromKeyClass", keyClass(item, "fromKeyType"));
         context.put("fromJavaPerspective", sanitize(item, "fromPerspective"));
         // The SOURCE's gen folder / owning project: this project unless the source belongs to another
         // model (intent `fromUses:`). That is what lets a create-from be authored on the module owning
@@ -1685,6 +1689,7 @@ class GlueGenerator {
                 "notifyToExpression", "notifyCcExpression", "notifyBccExpression", "notifySubjectExpression", "notifyBodyExpression",
                 "notifyHtmlExpression", "notifyRecordScoped", "attach", "attachEntity", "attachLanguageFkProperty",
                 "attachLanguageTargetEntity", "attachReport");
+        context.put("recordKeyClass", keyClass(item, "recordKeyType"));
         // The `when` guard over the loaded source, spelled with the SDK evaluator fully qualified: the
         // transition controller, unlike the posting and create-from handlers, imports no Calc.
         bindExpression(context, item, "guardReading", "guardExpr", true);
@@ -2094,6 +2099,7 @@ class GlueGenerator {
      */
     private static void bindPrintFeeder(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
         copy(context, item, "className", "entity", "rootScalars", "itemsEntity", "itemsFkProperty", "itemScalars");
+        context.put("rootKeyClass", keyClass(item, "rootKeyType"));
         context.put("javaPerspective", sanitize(item, "perspective"));
         context.put("itemsJavaPerspective", sanitize(item, "itemsPerspective"));
         context.put("hasCrossModel", Boolean.TRUE.equals(item.get("hasCrossModel")));
@@ -2161,6 +2167,7 @@ class GlueGenerator {
      */
     private static void bindSnapshot(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
         copy(context, item, "master", "masterPk", "languageFkProperty", "languageTargetEntity", "snapshotEntity", "snapshotMasterFk");
+        context.put("masterKeyPrimitive", keyPrimitive(item, "masterKeyType"));
         bindExpression(context, item, "language", "languageExpression", false);
         bindExpression(context, item, "fileName", "fileNameExpression", false);
         context.put("masterJavaPerspective", NamingHelper.sanitizeJavaIdentifier(strOr(item, "masterPerspective", "")));
@@ -2186,6 +2193,7 @@ class GlueGenerator {
         // perDefault: the partition a null FK falls back to (the relation's init:, #7101).
         copy(context, item, "entity", "masterPk", "field", "series", "per", "perDefault", "perspective");
         copyJavaLiterals(context, item, "series");
+        context.put("masterKeyPrimitive", keyPrimitive(item, "masterKeyType"));
         context.put("partitionJava", NumberPartitions.expression("entity", str(item, "per"), str(item, "perDefault")));
         context.put("javaPerspective", sanitize(item, "perspective"));
         // The status each stamp step precedes (#7577), keyed the way the running stamp finds itself:
@@ -2553,6 +2561,21 @@ class GlueGenerator {
             case "string", "text", "uuid" -> "id";
             default -> "Integer.valueOf(id)";
         };
+    }
+
+    /**
+     * The Java class a record's own key is taken in (#9826): the descriptor names a {@code long} key,
+     * and one naming none - an integer key, or a .glue written before the key existed - is an Integer.
+     */
+    private static String keyClass(Map<String, Object> item, String keyType) {
+        return "long".equals(str(item, keyType)) ? "Long" : "Integer";
+    }
+
+    /**
+     * The primitive of {@link #keyClass}, which also prefixes the {@link Number} accessor reading it.
+     */
+    private static String keyPrimitive(Map<String, Object> item, String keyType) {
+        return "long".equals(str(item, keyType)) ? "long" : "int";
     }
 
     private static void copy(Map<String, Object> target, Map<String, Object> source, String... keys) {

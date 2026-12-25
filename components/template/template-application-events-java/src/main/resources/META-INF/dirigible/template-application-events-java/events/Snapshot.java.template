@@ -36,7 +36,7 @@ public class ${master}SnapshotGenerator implements JavaDelegate {
         if (!(key instanceof Number)) {
             return;
         }
-        int id = ((Number) key).intValue();
+        ${masterKeyPrimitive} id = ((Number) key).${masterKeyPrimitive}Value();
 
         // The document itself: both the file name (its number, or whatever the intent's fileName
         // pattern reads off it) and the render language are properties of the DOCUMENT, not of the copy.

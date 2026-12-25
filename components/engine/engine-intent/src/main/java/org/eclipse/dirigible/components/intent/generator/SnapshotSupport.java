@@ -89,6 +89,7 @@ final class SnapshotSupport {
             Map<String, Object> snapshot = new LinkedHashMap<>();
             snapshot.put("master", master.getName());
             snapshot.put("masterPk", IntentEntities.keyFieldName(master));
+            IntentEntities.putLongKey(snapshot, "masterKeyType", IntentEntities.keySqlType(master));
             snapshot.put("masterPerspective", IntentEntities.resolvePerspective(master.getName(), compositionParents, model));
             putLanguage(snapshot, entity, master, byName, compositionParents, crossModel);
             putFileName(snapshot, entity, master, byName, compositionParents, crossModel);

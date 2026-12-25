@@ -240,7 +240,7 @@ public class ${className}Generate {
 #if(!$eventOnly)
 
     public static class Request {
-        public Integer id;
+        public ${fromKeyClass} id;
 #if($hasPrompt)
         // The declared `prompt:` inputs (issue #6685), keyed by the target's PascalCase property names.
         public java.util.Map<String, Object> values;
@@ -420,7 +420,7 @@ public class ${className}Generate {
      * The answer to a run naming a ${fromEntity} that does not exist (#8488) - a 404, worded once for
      * every path that finds no source.
      */
-    private static String sourceNotFound(Integer sourceId) {
+    private static String sourceNotFound(${fromKeyClass} sourceId) {
         Response.setStatus(404);
         return Json.stringify(java.util.Map.of("error", "${fromEntity} " + sourceId + " does not exist"));
     }
@@ -443,7 +443,7 @@ public class ${className}Generate {
      * ONE unit, or returns null when the source is gone. Every row is built - and every cell converted -
      * before the first is saved, so a refused cell writes nothing.
      */
-    public java.util.List<gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Entity> generateRows(Integer sourceId) {
+    public java.util.List<gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Entity> generateRows(${fromKeyClass} sourceId) {
         return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
             // Locked before the guard reads, so two concurrent clicks cannot both find no rows.
             if (!new gen.${fromGenFolder}.data.${fromJavaPerspective}.${fromEntity}Repository().lockForUpdate(sourceId)) {
@@ -498,7 +498,7 @@ public class ${className}Generate {
      * Creates the ${toEntity} for the given ${fromEntity} as a click does - flipping the ${fromEntity}
      * wherever it stands - or returns null when the source is gone.
      */
-    public gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Entity create(Integer sourceId) {
+    public gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Entity create(${fromKeyClass} sourceId) {
         return create(sourceId, false, null);
     }
 #end
@@ -516,7 +516,7 @@ public class ${className}Generate {
      * @param eventStatus the ${sourceStatusProperty} the triggering event's row carried
 #end
      */
-    public gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Entity create(Integer sourceId#if($hasPrompt), java.util.Map<String, Object> values#end#if($flipFollowsEvent), boolean onEvent, Object eventStatus#end) {
+    public gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Entity create(${fromKeyClass} sourceId#if($hasPrompt), java.util.Map<String, Object> values#end#if($flipFollowsEvent), boolean onEvent, Object eventStatus#end) {
         // ONE transaction for the whole create-from: the target header, its lines and the source's
         // sourceStatus flip either all become durable or none of them does. Written as separate
         // transactions, a line that a validation or a constraint refuses left behind a header-only
@@ -907,7 +907,7 @@ public class ${className}Generate {
      * refusals and back-link write hold. Returns the reversals, or null when the source is gone.
 #end
      */
-    public java.util.List<gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Entity> undo(Integer sourceId) {
+    public java.util.List<gen.${toGenFolder}.data.${toJavaPerspective}.${toEntity}Entity> undo(${fromKeyClass} sourceId) {
         return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
             if (!new gen.${fromGenFolder}.data.${fromJavaPerspective}.${fromEntity}Repository().lockForUpdate(sourceId)) {
                 return null;

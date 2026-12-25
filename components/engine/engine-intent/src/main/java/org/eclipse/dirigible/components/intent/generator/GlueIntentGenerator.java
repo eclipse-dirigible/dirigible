@@ -1279,6 +1279,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             e.put("invoiceEntity", s.getInvoice());
             e.put("invoicePerspective", IntentEntities.resolvePerspective(s.getInvoice(), compositionParents, model));
             e.put("invoicePk", IntentEntities.keyFieldName(invoice));
+            IntentEntities.putLongKey(e, "invoiceKeyType", IntentEntities.keySqlType(invoice));
             e.put("invoiceTotal", IntentNaming.pascalCase(s.getTotal()));
             e.put("invoiceStatus", s.getStatus() == null ? "" : IntentNaming.pascalCase(s.getStatus()));
             e.put("payableCondition", payableCondition(s.getPayableStatuses()));
@@ -1305,6 +1306,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             e.put("paymentPerspective", paymentPerspective);
             String paymentPk = payTarget != null ? payTarget.keyField() : "Id";
             e.put("paymentPk", paymentPk);
+            IntentEntities.putLongKey(e, "paymentKeyType",
+                    payTarget != null ? payTarget.fkType() : IntentEntities.keySqlType(byName.get(s.getPayment())));
             e.put("invoiceOrder", totalOrder(s.getOrder(), IntentEntities.keyFieldName(invoice)));
             e.put("paymentOrder", totalOrder(s.getOrder(), paymentPk));
             e.put("paymentPot", IntentNaming.pascalCase(s.getPot()));
@@ -1570,6 +1573,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             e.put("fromEntity", g.getFrom());
             e.put("fromPerspective", fromPerspective);
             e.put("fromPk", fromPk);
+            IntentEntities.putLongKey(e, "fromKeyType", sourceInfo != null ? sourceInfo.fkType() : IntentEntities.keySqlType(source));
             // The NEGATIVE of "has a button" on purpose: the template gates the @Controller half on
             // !$eventOnly, so a .glue written before this key existed keeps rendering the endpoint it
             // always did (a regeneration from an older glue file must not silently drop the button).
@@ -2720,6 +2724,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // The record's own PK: its notify reads the record again, in the language the mail is
             // delivered in (#9663), and a fan-out selects its rows by it.
             e.put("recordKeyProperty", IntentEntities.keyFieldName(entity));
+            IntentEntities.putLongKey(e, "recordKeyType", IntentEntities.keySqlType(entity));
             e.put("statusProperty", statusProperty);
             e.put("setStatus", String.valueOf(t.getSetStatus()));
             // The role gate of the click (issue #7913): the flip writes the record, so its caller must hold
@@ -3024,8 +3029,12 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
 
     /** Test hook: build the {@code settlementListeners} glue collection without a repository. */
     static List<Map<String, Object>> buildSettlementListenersForTest(IntentModel model) {
-        IntentGenerationContext context =
-                new IntentGenerationContext(model, "/" + model.getName(), model.getName(), "workspace", model.getName(), null);
+        return buildSettlementListenersForTest(model,
+                new IntentGenerationContext(model, "/" + model.getName(), model.getName(), "workspace", model.getName(), null));
+    }
+
+    /** Test hook: build the {@code settlementListeners} glue collection against the given context. */
+    static List<Map<String, Object>> buildSettlementListenersForTest(IntentModel model, IntentGenerationContext context) {
         return buildSettlementListeners(buildSettlements(model, IntentEntities.byName(model), IntentEntities.compositionParents(model),
                 IntentSettings.parse("{}"), context));
     }

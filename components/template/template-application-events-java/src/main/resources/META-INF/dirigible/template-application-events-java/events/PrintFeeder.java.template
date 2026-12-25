@@ -55,7 +55,7 @@ public class ${className}PrintFeeder {
     private static final String NOT_FOUND = "{}";
 
     @Get("/{id}")
-    public String serve(@PathParam("id") Integer id) {
+    public String serve(@PathParam("id") ${rootKeyClass} id) {
         // The role gate (issue #7921): a print reads the ${entity}, so its caller must hold the read gate
         // its generated controller demands. Asked before anything is read, so a refused caller cannot
         // probe which ids exist either. Reading the document reads what it prints: the related records
@@ -75,7 +75,7 @@ public class ${className}PrintFeeder {
      * The { document, items } payload of one ${entity}. Not gated: the in-process callers (a snapshot, an
      * attached print) run behind their own gate or where nobody is signed in at all.
      */
-    public String feed(Integer id) {
+    public String feed(${rootKeyClass} id) {
 #if($withholdsReads)
         // In-process callers are no caller a field could be withheld from: every value is printed.
         return feed(id, false);
@@ -86,7 +86,7 @@ public class ${className}PrintFeeder {
      * read into it is first stripped of the fields its entity withholds from them - the rule its
      * controllers apply to every response.
      */
-    private String feed(Integer id, boolean forCaller) {
+    private String feed(${rootKeyClass} id, boolean forCaller) {
         gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Entity root = readable(
                 new gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository().findById(id), forCaller);
 #else

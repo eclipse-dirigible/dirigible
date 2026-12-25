@@ -68,6 +68,7 @@ final class NumberingSupport {
                 descriptor.put("entity", entity.getName());
                 descriptor.put("perspective", IntentEntities.resolvePerspective(entity.getName(), compositionParents, model));
                 descriptor.put("masterPk", IntentEntities.keyFieldName(entity));
+                IntentEntities.putLongKey(descriptor, "masterKeyType", IntentEntities.keySqlType(entity));
                 descriptor.putAll(coordinates(entity, field, number));
                 // The status each step running this stamp precedes (#7577): the stamp asks the
                 // repository whether that move will be accepted BEFORE it spends a series value.

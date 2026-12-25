@@ -136,6 +136,7 @@ final class PrintFeederSupport {
         feeder.put("className", master.getName());
         feeder.put("entity", master.getName());
         feeder.put("perspective", IntentEntities.resolvePerspective(master.getName(), compositionParents, model));
+        IntentEntities.putLongKey(feeder, "rootKeyType", IntentEntities.keySqlType(master));
         feeder.put("rootScalars", rootScalarDescriptors(master));
 
         feeder.put("itemsEntity", items.getName());

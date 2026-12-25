@@ -489,6 +489,21 @@ public final class IntentEntities {
     }
 
     /**
+     * Names the type of a record's own key in a glue descriptor when it is a {@code long} (#9826): the
+     * classes rendered from the descriptor take the record's id in that type. An integer key is not
+     * named, so its descriptor is what it was.
+     *
+     * @param descriptor the glue descriptor
+     * @param name the descriptor's key for the type
+     * @param keySqlType the SQL type of the record's key, may be {@code null}
+     */
+    static void putLongKey(Map<String, Object> descriptor, String name, String keySqlType) {
+        if ("BIGINT".equals(keySqlType)) {
+            descriptor.put(name, "long");
+        }
+    }
+
+    /**
      * The entity's {@code function: EntityStatus} relation - the to-one FK its lifecycle is written to
      * - or {@code null} when the entity declares none.
      *

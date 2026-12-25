@@ -47,7 +47,7 @@ public class ${entity}NumberStamp implements JavaDelegate {
         if (!(key instanceof Number)) {
             return;
         }
-        int id = ((Number) key).intValue();
+        ${masterKeyPrimitive} id = ((Number) key).${masterKeyPrimitive}Value();
         ${entity}Repository repository = new ${entity}Repository();
         ${entity}Entity entity = repository.findById(id);
         if (entity == null) {

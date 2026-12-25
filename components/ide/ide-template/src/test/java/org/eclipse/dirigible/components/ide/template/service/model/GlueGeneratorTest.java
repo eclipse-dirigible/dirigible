@@ -1174,6 +1174,33 @@ class GlueGeneratorTest {
         return rendered.get(0);
     }
 
+    /**
+     * The class a generated handler takes a record's id in is the class of the record's key (#9826): a
+     * descriptor naming no type - an integer key, or a .glue written before the type was named - binds
+     * what it always did.
+     */
+    @Test
+    void theTypeOfARecordsOwnKeyIsBoundFromItsDescriptor() throws IOException {
+        assertKeyBinding("transitions", "recordKeyType", "recordKeyClass", "Long", "Integer");
+        assertKeyBinding("generates", "fromKeyType", "fromKeyClass", "Long", "Integer");
+        assertKeyBinding("printFeeders", "rootKeyType", "rootKeyClass", "Long", "Integer");
+        assertKeyBinding("settlements", "invoiceKeyType", "invoiceKeyClass", "Long", "Integer");
+        assertKeyBinding("settlements", "invoiceKeyType", "invoiceKeyPrimitive", "long", "int");
+        assertKeyBinding("settlements", "paymentKeyType", "paymentKeyClass", "Long", "Integer");
+        assertKeyBinding("numbering", "masterKeyType", "masterKeyPrimitive", "long", "int");
+        assertKeyBinding("snapshots", "masterKeyType", "masterKeyPrimitive", "long", "int");
+    }
+
+    private static void assertKeyBinding(String collection, String keyType, String bound, String longKey, String integerKey)
+            throws IOException {
+        Map<String, Object> parameters = Map.of("javaGenFolderName", "shop", "projectName", "shop");
+        assertThat(bound(collection, new LinkedHashMap<>(Map.of("name", "Any", keyType, "long")), parameters)).as(collection)
+                                                                                                              .containsEntry(bound,
+                                                                                                                      longKey);
+        assertThat(bound(collection, new LinkedHashMap<>(Map.of("name", "Any")), parameters)).as(collection)
+                                                                                             .containsEntry(bound, integerKey);
+    }
+
     private static Map<String, Object> boundArrival(String collection, Map<String, Object> arrival) throws IOException {
         return bound(collection, arrival, Map.of("javaGenFolderName", "shop"));
     }
