@@ -13,13 +13,10 @@ import java.sql.SQLException;
 
 import org.eclipse.dirigible.components.data.structures.domain.Schema;
 import org.eclipse.dirigible.components.data.structures.domain.Table;
-import org.eclipse.dirigible.components.data.structures.domain.View;
 import org.eclipse.dirigible.components.data.structures.synchronizer.table.TableAlterProcessor;
 import org.eclipse.dirigible.components.data.structures.synchronizer.table.TableCreateProcessor;
 import org.eclipse.dirigible.components.data.structures.synchronizer.table.TableForeignKeysCreateProcessor;
 import org.eclipse.dirigible.components.data.structures.synchronizer.table.TableForeignKeysDropProcessor;
-import org.eclipse.dirigible.components.data.structures.synchronizer.view.ViewCreateProcessor;
-import org.eclipse.dirigible.components.data.structures.synchronizer.view.ViewDropProcessor;
 import org.eclipse.dirigible.database.sql.SqlFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,7 +39,7 @@ public class SchemaUpdateProcessor {
      * @throws SQLException naming the refused tables, or when no connection can be acquired
      */
     public static void execute(SchemaPassConnection connection, Schema schemaModel) throws SQLException {
-        RefusedTables refusedTables = new RefusedTables();
+        RefusedStructures refused = new RefusedStructures();
 
         for (Table tableModel : schemaModel.getTables()) {
             try {
@@ -54,7 +51,7 @@ public class SchemaUpdateProcessor {
                 }
             } catch (SQLException | RuntimeException e) {
                 logger.error("Failed to create or alter table [{}] of schema [{}]", tableModel.getName(), schemaModel.getName(), e);
-                refusedTables.add(tableModel.getName(), e);
+                refused.add(tableModel.getName(), e);
                 connection.recoverAfterRefusal();
             }
         }
@@ -71,19 +68,9 @@ public class SchemaUpdateProcessor {
             }
         }
 
-        for (View viewModel : schemaModel.getViews()) {
-            try {
-                ViewDropProcessor.execute(connection.get(), viewModel);
-                ViewCreateProcessor.execute(connection.get(), viewModel);
-            } catch (SQLException e) {
-                if (logger.isErrorEnabled()) {
-                    logger.error(e.getMessage(), e);
-                }
-                connection.recoverAfterRefusal();
-            }
-        }
+        SchemaViews.recreate(connection, schemaModel, refused);
 
-        refusedTables.throwIfAny(schemaModel);
+        refused.throwIfAny(schemaModel);
     }
 
 }

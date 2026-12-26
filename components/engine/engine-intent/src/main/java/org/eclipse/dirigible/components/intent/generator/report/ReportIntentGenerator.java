@@ -398,9 +398,15 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
 
     /**
      * One generated {@code .view} artifact riding with a report: the file it is written to, the
-     * database object it declares, and the parameter-free SQL that object holds.
+     * database object it declares, what it says about itself (null for nothing), and the parameter-free
+     * SQL that object holds. No generated view reads another one: the database refuses to drop a view
+     * that is read, so a changed one could not be replaced on a later publish (dirigible #9840).
      */
-    private record ViewArtifact(String fileName, String viewName, String query) {
+    private record ViewArtifact(String fileName, String viewName, String description, String query) {
+
+        ViewArtifact(String fileName, String viewName, String query) {
+            this(fileName, viewName, null, query);
+        }
     }
 
     /** Everything one report emits: its {@code .report} document and the structural views it reads. */
@@ -415,6 +421,9 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         Map<String, Object> document = new LinkedHashMap<>();
         document.put("name", view.viewName());
         document.put("type", "VIEW");
+        if (view.description() != null) {
+            document.put("description", view.description());
+        }
         document.put("query", view.query());
         return REPORT_JSON.toJson(document);
     }
@@ -449,8 +458,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         Map<String, WidgetDimension> dimensionColumns = new LinkedHashMap<>();
         Map<String, Map<String, Object>> measureColumns = new LinkedHashMap<>();
         List<ViewArtifact> views = new ArrayList<>();
-        // A general ledger reads its union inside its own view (prepareCorrespondence), so no view hangs
-        // off another one - a view another reads cannot be replaced on a later publish.
+        // A general ledger reads its union inside its own view (prepareCorrespondence).
         if (union != null && !(balance && report.hasCorrespondence())) {
             views.add(union.view());
         }
@@ -511,7 +519,16 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 // The ledger references are resolved (and their joins registered) BEFORE the filter's, so
                 // the emitted FROM introduces the statement's own tables first - the order the balance
                 // report already establishes.
-                statementQuery = prepareStatement(context, model, source, baseAlias, baseTable, report, joins, columns);
+                statementQuery = prepareStatement(context, model, source, baseAlias, baseTable, report, joins, columns,
+                        union == null ? null : union.view());
+                if (statementQuery.accounts()
+                                  .unionCodes() != null) {
+                    // Before #9840 the lines view read this one, so the database refused its changes and it
+                    // may be older than its file. The description changes the file once: it is published again.
+                    ViewArtifact rows = union.view();
+                    views.set(views.indexOf(rows), new ViewArtifact(rows.fileName(), rows.viewName(),
+                            "The rows of the members of report [" + report.getName() + "], read by its query only", rows.query()));
+                }
                 views.add(new ViewArtifact(report.getName() + "Lines.view", statementQuery.viewName(), statementQuery.linesViewSql()));
                 if (statementQuery.cashBasis() != null) {
                     views.add(statementQuery.cashBasis()
@@ -1969,9 +1986,10 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     private static final String VIEW_OPENING_REGISTER = "OPENING_REGISTER";
 
     /**
-     * The union's rows inside a correspondence view (dirigible #9567). Every generated table and view
-     * has an underscore in its name, so none can be this one: H2 reads an existing view rather than a
-     * WITH of the same name, and a report's earlier {@code _UNION} view stays in the database.
+     * The union's rows inside a correspondence view (dirigible #9567), and their account codes inside a
+     * statement's lines view (dirigible #9840). Every generated table and view has an underscore in its
+     * name, so none can be this one: H2 reads an existing view rather than a WITH of the same name, and
+     * a report's earlier {@code _UNION} view is dropped only after the new view is created.
      */
     private static final String UNION_ROWS = "UnionRows";
 
@@ -3074,10 +3092,12 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * @param report the statement report
      * @param joins the joins collected so far, added to
      * @param columns the emitted columns, appended to
+     * @param unionView the view of the report's {@code union:}, or null for a single source
      * @return everything the query assembly needs afterwards
      */
     private static StatementQuery prepareStatement(IntentGenerationContext context, IntentModel model, EntityIntent source,
-            String baseAlias, String baseTable, ReportIntent report, Map<String, Join> joins, List<Map<String, Object>> columns) {
+            String baseAlias, String baseTable, ReportIntent report, Map<String, Join> joins, List<Map<String, Object>> columns,
+            ViewArtifact unionView) {
         ColumnRef date = resolve(context, model, source, baseAlias, report.getDate()
                                                                           .trim());
         registerJoin(joins, date);
@@ -3099,10 +3119,18 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         columns.add(column(STATEMENT_LINES_ALIAS, "Label", "Label", "CHARACTER VARYING", "NONE", false));
         columns.add(column(STATEMENT_LINES_ALIAS, "Amount", "Amount", "DECIMAL", "NONE", false));
         // The lines view enumerates account codes from the nomenclature the account path points at -
-        // classification is a fact about accounts, not about postings - or from the source table
-        // itself when the code is a plain field on it.
-        AccountSource accounts = account.join != null ? new AccountSource(account.join.table, account.tableAlias, account.physicalColumn)
-                : new AccountSource(baseTable, account.tableAlias, account.physicalColumn);
+        // classification is a fact about accounts, not about postings - or from the source itself when
+        // the code is a plain field on it: its table, or the union's members read inside the lines view.
+        AccountSource accounts;
+        if (account.join != null) {
+            accounts = new AccountSource(account.join.table, account.tableAlias, account.physicalColumn, null);
+        } else if (unionView != null) {
+            String codes = "SELECT DISTINCT " + account.qualified() + " as " + quote(account.physicalColumn) + "\nFROM ("
+                    + unionView.query() + ") as " + account.tableAlias;
+            accounts = new AccountSource(UNION_ROWS, account.tableAlias, account.physicalColumn, codes);
+        } else {
+            accounts = new AccountSource(baseTable, account.tableAlias, account.physicalColumn, null);
+        }
         String viewName = IntentNaming.tableName(context, report.getName()) + "_LINES";
         String debitAmount = "COALESCE(" + debit.qualified() + ", 0)";
         String creditAmount = "COALESCE(" + credit.qualified() + ", 0)";
@@ -3355,9 +3383,10 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
 
     /**
      * Where the lines view enumerates account codes from: the physical table, the SQL alias it is read
-     * under, and the code column.
+     * under, the code column, and - when the table is no table but the codes of a union's members - the
+     * query of those codes, which the lines view then declares under the table's name.
      */
-    private record AccountSource(String table, String alias, String column) {
+    private record AccountSource(String table, String alias, String column, String unionCodes) {
     }
 
     /**
@@ -3509,6 +3538,13 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         String linesViewSql() {
             String codeColumn = accounts.alias() + "." + quote(accounts.column());
             StringBuilder sql = new StringBuilder();
+            if (accounts.unionCodes() != null) {
+                sql.append("WITH ")
+                   .append(quote(accounts.table()))
+                   .append(" AS (")
+                   .append(accounts.unionCodes())
+                   .append(")\n");
+            }
             for (int index = 0; index < lines.size(); index++) {
                 StatementLine line = lines.get(index);
                 int ordinal = index + 1;
