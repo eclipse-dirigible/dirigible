@@ -772,7 +772,8 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   open-ended, both inclusive) to cover the source date - e.g. entries outside every fiscal year of their company:
   `notExists: { entity: FiscalYear, match: { Company: Company }, between: { start: startDate, end: endDate, value: date } }`;
   `filter:` narrows the target's own rows (`filter: "reversed = false"`). A source row whose match value is empty is
-  listed. Combines with `having:`; not with `union:` or a ledger `kind:`.
+  listed. Combines with `having:`; not with `union:` or a ledger `kind:`. The source fields it compares count as read
+  by the report: one with `visibleTo:` is warned about, one with `tools: false` keeps the report from being a tool.
 - `where` (on a user-picked to-one relation) - **a static option filter**: a single
   `<target property>: <literal>` pair that permanently narrows the dropdown's option list to matching
   target rows. Unlike `dependsOn` (which reacts to a sibling selection) the condition is constant.
@@ -4787,7 +4788,8 @@ tools:
   tools.
 - **`tools: false`** on a field or a to-one relation keeps it out of every tool: it is in no tool's
   result, no tool proposes a value for it, it cannot be named in `by` / `text` / `fields`, and a
-  report that reads it cannot be offered as a tool. Use it for personal data (a tax number, a birth date, a salary). The application's own
+  report that reads it cannot be offered as a tool - also one that only compares it in a filter, a
+  parameter or the source side of a `notExists:`. Use it for personal data (a tax number, a birth date, a salary). The application's own
   pages and REST API are unchanged by it. The primary key cannot be kept out.
 - An `endpoint:` class is scaffolded once under `custom/` (a controller with the tool's name and
   description on one read operation) and is the developer's from then on; one tool per class. Use it

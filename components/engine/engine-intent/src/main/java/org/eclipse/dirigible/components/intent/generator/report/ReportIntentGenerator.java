@@ -4505,6 +4505,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             return;
         }
         Set<RestrictedField> read = new LinkedHashSet<>(restrictedFields(model, source, readExpressions(report)));
+        read.addAll(restrictedFields(model, source, notExistsSourcePaths(report)));
         for (ReportUnionMemberIntent member : report.getUnion()) {
             EntityIntent entity = member.getModel() == null ? entityByName(model, member.getSource()) : null;
             if (entity != null) {
@@ -4520,8 +4521,8 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
 
     /**
      * The expressions a report reads its source by: what it shows, sums, filters on, windows by,
-     * buckets by and compares a parameter with. The source fields of a {@code notExists:} are not among
-     * them (#9859).
+     * buckets by and compares a parameter with. What its {@code notExists:} compares is
+     * {@link #notExistsSourcePaths}.
      *
      * @param report the report
      * @return the expressions, as authored
@@ -4540,6 +4541,28 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
               .forEach(parameter -> expressions.add(parameter.getTarget()));
         expressions.removeIf(Objects::isNull);
         return expressions;
+    }
+
+    /**
+     * The paths a report's {@code notExists:} reads its source by: the source side of each
+     * {@code match} pair and the {@code between} value (dirigible #9859). Which rows the report lists
+     * depends on them. They are apart from {@link #readExpressions} because a bare to-one among them is
+     * compared by its key, while a dimension shows it by its target's label.
+     *
+     * @param report the report
+     * @return the paths, as authored; empty without a {@code notExists:}
+     */
+    public static List<String> notExistsSourcePaths(ReportIntent report) {
+        ReportNotExistsIntent notExists = report.getNotExists();
+        if (notExists == null) {
+            return List.of();
+        }
+        List<String> paths = new ArrayList<>(notExists.getMatch()
+                                                      .values());
+        paths.add(notExists.getBetween()
+                           .get("value"));
+        paths.removeIf(Objects::isNull);
+        return paths;
     }
 
     /**
