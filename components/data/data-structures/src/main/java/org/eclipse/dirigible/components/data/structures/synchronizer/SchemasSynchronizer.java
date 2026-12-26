@@ -21,12 +21,14 @@ import org.eclipse.dirigible.components.base.artefact.topology.TopologyWrapper;
 import org.eclipse.dirigible.components.base.synchronizer.MultitenantBaseSynchronizer;
 import org.eclipse.dirigible.components.base.synchronizer.SynchronizerCallback;
 import org.eclipse.dirigible.components.base.synchronizer.SynchronizersOrder;
+import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.data.sources.config.DefaultDataSourceName;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.data.structures.domain.*;
 import org.eclipse.dirigible.components.data.structures.service.SchemaService;
 import org.eclipse.dirigible.components.data.structures.service.TableService;
 import org.eclipse.dirigible.components.data.structures.service.ViewService;
+import org.eclipse.dirigible.components.data.structures.synchronizer.schema.RefusedStructuresException;
 import org.eclipse.dirigible.components.data.structures.synchronizer.schema.SchemaCreateProcessor;
 import org.eclipse.dirigible.components.data.structures.synchronizer.schema.SchemaPassConnection;
 import org.eclipse.dirigible.components.data.structures.synchronizer.table.TableAlterProcessor;
@@ -46,6 +48,8 @@ import java.text.ParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 
 import static java.text.MessageFormat.format;
 
@@ -98,6 +102,9 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
      */
     private SynchronizerCallback callback;
 
+    /** What each tenant's database refuses of the failed schemas. */
+    private final TenantRefusals refusals;
+
     /**
      * Instantiates a new schema synchronizer.
      *
@@ -105,15 +112,18 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
      * @param datasourcesManager the datasources manager
      * @param tableService the table service
      * @param viewService the view service
+     * @param defaultDataSourceName the name of the default data source
+     * @param tenantContext the tenant context
      */
     @Autowired
     public SchemasSynchronizer(SchemaService schemaService, DataSourcesManager datasourcesManager, TableService tableService,
-            ViewService viewService, @DefaultDataSourceName String defaultDataSourceName) {
+            ViewService viewService, @DefaultDataSourceName String defaultDataSourceName, TenantContext tenantContext) {
         this.schemaService = schemaService;
         this.datasourcesManager = datasourcesManager;
         this.tableService = tableService;
         this.viewService = viewService;
         this.defaultDataSourceName = defaultDataSourceName;
+        this.refusals = new TenantRefusals(tenantContext);
     }
 
     /**
@@ -137,6 +147,58 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
      */
     @Override
     protected List<Schema> parseImpl(String location, byte[] content) throws ParseException {
+        final Schema schema = read(location, content);
+        refusals.forget(schema.getKey());
+        try {
+            adoptStored(schema);
+            Schema result = getService().save(schema);
+            return List.of(result);
+        } catch (Exception e) {
+            if (logger.isErrorEnabled()) {
+                logger.error(e.getMessage(), e);
+            }
+            if (logger.isErrorEnabled()) {
+                logger.error("schema: {}", schema);
+            }
+            if (logger.isErrorEnabled()) {
+                logger.error("content: {}", new String(content));
+            }
+            throw new ParseException(e.getMessage(), 0);
+        }
+    }
+
+    /**
+     * Gives the declared schema the identity of the stored one, so it is saved in its place.
+     *
+     * @return the stored schema, or nothing when there is none yet
+     */
+    private Optional<Schema> adoptStored(Schema schema) {
+        Schema maybe = getService().findByKey(schema.getKey());
+        if (maybe != null) {
+            schema.setId(maybe.getId());
+            schema.getTables()
+                  .forEach(t -> {
+                      Table m = getTableService().findByKey(schema.constructKey(Table.ARTEFACT_TYPE, schema.getLocation(), t.getName()));
+                      if (m != null) {
+                          t.setId(m.getId());
+                          TablesSynchronizer.reassignIds(t, m);
+                      }
+                  });
+            schema.getViews()
+                  .forEach(v -> {
+                      View m = getViewService().findByKey(schema.constructKey(View.ARTEFACT_TYPE, schema.getLocation(), v.getName()));
+                      if (m != null) {
+                          v.setId(m.getId());
+                      }
+                  });
+        }
+        return Optional.ofNullable(maybe);
+    }
+
+    /**
+     * The schema as its file declares it, before it is compared with what is stored.
+     */
+    private Schema read(String location, byte[] content) {
         final Schema schema = parseSchema(location, new String(content, StandardCharsets.UTF_8));
         Configuration.configureObject(schema);
         schema.setLocation(location);
@@ -156,41 +218,7 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
               });
         schema.getViews()
               .forEach(v -> v.setSchemaReference(schema));
-
-        try {
-            Schema maybe = getService().findByKey(schema.getKey());
-            if (maybe != null) {
-                schema.setId(maybe.getId());
-                schema.getTables()
-                      .forEach(t -> {
-                          Table m = getTableService().findByKey(schema.constructKey(Table.ARTEFACT_TYPE, location, t.getName()));
-                          if (m != null) {
-                              t.setId(m.getId());
-                              TablesSynchronizer.reassignIds(t, m);
-                          }
-                      });
-                schema.getViews()
-                      .forEach(v -> {
-                          View m = getViewService().findByKey(schema.constructKey(View.ARTEFACT_TYPE, location, v.getName()));
-                          if (m != null) {
-                              v.setId(m.getId());
-                          }
-                      });
-            }
-            Schema result = getService().save(schema);
-            return List.of(result);
-        } catch (Exception e) {
-            if (logger.isErrorEnabled()) {
-                logger.error(e.getMessage(), e);
-            }
-            if (logger.isErrorEnabled()) {
-                logger.error("schema: {}", schema);
-            }
-            if (logger.isErrorEnabled()) {
-                logger.error("content: {}", new String(content));
-            }
-            throw new ParseException(e.getMessage(), 0);
-        }
+        return schema;
     }
 
     /**
@@ -647,6 +675,25 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
     }
 
     /**
+     * Stores the schema again as its file declares it where the rows hold other structures, in the
+     * state it was in. No statement reaches the described tables.
+     *
+     * @param location the location
+     * @param content the file, which the stored schema was parsed from
+     */
+    @Override
+    public void followFile(String location, byte[] content) {
+        Schema declared = read(location, content);
+        adoptStored(declared).filter(stored -> !StoredStructures.match(stored, declared))
+                             .ifPresent(stored -> {
+                                 logger.info("The stored schema of [{}] differs from its file and is brought in line with it", location);
+                                 StoredStructures.carryState(stored, declared);
+                                 getService().save(declared);
+                                 refusals.forget(declared.getKey());
+                             });
+    }
+
+    /**
      * Retrieve.
      *
      * @param location the location
@@ -711,7 +758,7 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
                     // (#7766).
                     if (ArtefactLifecycle.NEW.equals(schema.getLifecycle()) || ArtefactLifecycle.FAILED.equals(schema.getLifecycle())) {
                         try {
-                            executeSchemaCreate(connection, schema);
+                            attempt(connection, schema);
                             callback.registerState(this, wrapper, ArtefactLifecycle.CREATED);
                         } catch (SQLException | RuntimeException e) {
                             logger.error("Failed to create schema [{}]", schema.getName(), e);
@@ -724,7 +771,7 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
                 case UPDATE:
                     if (schema.getLifecycle()
                               .equals(ArtefactLifecycle.MODIFIED)) {
-                        executeSchemaUpdate(connection, schema);
+                        recordRefusals(schema, () -> executeSchemaUpdate(connection, schema));
                         callback.registerState(this, wrapper, ArtefactLifecycle.UPDATED);
                     }
                     if (schema.getLifecycle()
@@ -740,6 +787,12 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
                     }
                     break;
                 case START:
+                    // the only phase of an idle instance's retry, which a FAILED schema heals in too (#9860)
+                    if (ArtefactLifecycle.FAILED.equals(schema.getLifecycle())) {
+                        attempt(connection, schema);
+                        callback.registerState(this, wrapper, ArtefactLifecycle.CREATED);
+                        break;
+                    }
                     // a declared unique key or check the alter could not add is attempted again (#8317, #8794)
                     if (ArtefactLifecycle.CREATED.equals(schema.getLifecycle())
                             || ArtefactLifecycle.UPDATED.equals(schema.getLifecycle())) {
@@ -753,11 +806,41 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
 
             return true;
 
-        } catch (SQLException e) {
+        } catch (SQLException | RuntimeException e) {
             callback.addError(e.getMessage());
             callback.registerState(this, wrapper, ArtefactLifecycle.FAILED, e);
             return false;
         }
+    }
+
+    /**
+     * Creates the schema in the current tenant, or what this tenant's database refused of a failed one.
+     */
+    private void attempt(SchemaPassConnection connection, Schema schema) throws SQLException {
+        Optional<Set<String>> refusedBefore =
+                ArtefactLifecycle.FAILED.equals(schema.getLifecycle()) ? refusals.of(schema.getKey()) : Optional.empty();
+        if (refusedBefore.isEmpty()) {
+            recordRefusals(schema, () -> executeSchemaCreate(connection, schema));
+        } else if (!refusedBefore.get()
+                                 .isEmpty()) {
+            recordRefusals(schema, () -> SchemaCreateProcessor.retry(connection, schema, refusedBefore.get()));
+        }
+    }
+
+    private void recordRefusals(Schema schema, SchemaPass pass) throws SQLException {
+        try {
+            pass.run();
+            refusals.record(schema.getKey(), Set.of());
+        } catch (RefusedStructuresException e) {
+            refusals.record(schema.getKey(), e.getNames());
+            throw e;
+        }
+    }
+
+    /** The statements of one pass over a schema. */
+    @FunctionalInterface
+    private interface SchemaPass {
+        void run() throws SQLException;
     }
 
     /**
@@ -810,6 +893,7 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
     public void cleanupImpl(Schema schema) {
         try {
             getService().delete(schema);
+            refusals.forget(schema.getKey());
         } catch (Exception e) {
             callback.addError(e.getMessage());
             callback.registerState(this, schema, ArtefactLifecycle.DELETED, e);

@@ -1021,6 +1021,7 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
                             }
                             break;
                         case PARSED: // not new nor modified
+                            synchronizer.followFile(definition.getLocation(), definition.getContent());
                             parsed = synchronizer.retrieve(definition.getLocation());
                             if (parsed.isEmpty()) {
                                 // PARSED, yet no artefact row: lost to a write that failed after the
@@ -1414,7 +1415,7 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
 
             case FAILED:
             case FATAL:
-                if (message != null && message.equals(artefact.getError())) {
+                if (isRepeated(message, artefact.getError())) {
                     // The same failure again - a FAILED artefact is retried every pass (#7248), and a
                     // permanently refused one must not stack-trace at ERROR on each of them.
                     logger.debug("Processing of artefact with key [{}], location [{}] for lifecycle [{}] failed again with [{}]",
@@ -1433,6 +1434,11 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
         }
         Synchronizer s = synchronizer;
         s.setStatus(artefact, lifecycle, message);
+    }
+
+    /** Where only some tenants fail, the artefact's error carries their reasons under their names. */
+    private static boolean isRepeated(String message, String error) {
+        return message != null && error != null && (message.equals(error) || !message.isBlank() && error.contains(message));
     }
 
     public void registerState(Synchronizer<? extends Artefact, ?> synchronizer, TopologyWrapper<? extends Artefact> wrapper,

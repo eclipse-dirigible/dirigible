@@ -35,17 +35,19 @@ final class SchemaViews {
     private SchemaViews() {}
 
     /**
-     * Creates the schema's views, in the place of those the database already holds. A view may read
+     * Creates views of the schema, in the place of those the database already holds. A view may read
      * another one of the schema: so one that is refused is attempted again as long as another one was
      * placed, and those reading it are dropped when it still is. The other views are never missing.
      *
      * @param connection the connection
      * @param schemaModel the schema model
+     * @param views the views to create, all the schema's or some of them
      * @param refused collects the views the database refused in the end
      * @throws SQLException if no usable connection can be acquired
      */
-    static void recreate(SchemaPassConnection connection, Schema schemaModel, RefusedStructures refused) throws SQLException {
-        Map<View, SQLException> refusals = place(connection, schemaModel.getViews());
+    static void recreate(SchemaPassConnection connection, Schema schemaModel, List<View> views, RefusedStructures refused)
+            throws SQLException {
+        Map<View, SQLException> refusals = place(connection, views);
         if (!refusals.isEmpty()) {
             List<View> affected = withReaders(schemaModel.getViews(), refusals.keySet());
             for (View view : affected.reversed()) {
@@ -59,7 +61,9 @@ final class SchemaViews {
             refusals = place(connection, affected);
         }
         refusals.forEach((view, refusal) -> {
-            logger.error("Failed to create view [{}] of schema [{}]", view.getName(), schemaModel.getName(), refusal);
+            logger.atLevel(refused.logLevel())
+                  .setCause(refusal)
+                  .log("Failed to create view [{}] of schema [{}]", view.getName(), schemaModel.getName());
             refused.add(view.getName(), refusal);
         });
     }

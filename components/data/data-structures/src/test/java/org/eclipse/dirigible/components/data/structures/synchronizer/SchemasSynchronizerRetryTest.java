@@ -60,8 +60,8 @@ class SchemasSynchronizerRetryTest {
         dataSourcesManager = mock(DataSourcesManager.class);
         when(dataSourcesManager.getDataSource(LATER_DATA_SOURCE)).thenThrow(
                 new IllegalArgumentException("DataSource [" + LATER_DATA_SOURCE + "] not found"));
-        synchronizer =
-                new SchemasSynchronizer(schemaService, dataSourcesManager, mock(TableService.class), mock(ViewService.class), "DefaultDB");
+        synchronizer = new SchemasSynchronizer(schemaService, dataSourcesManager, mock(TableService.class), mock(ViewService.class),
+                "DefaultDB", OneTenant.context());
 
         SynchronizerCallback callback = mock(SynchronizerCallback.class);
         doAnswer(invocation -> {

@@ -90,16 +90,7 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
      */
     @Override
     protected List<Table> parseImpl(String location, byte[] content) throws ParseException {
-        Table table = JsonHelper.fromJson(new String(content, StandardCharsets.UTF_8), Table.class);
-        Configuration.configureObject(table);
-        table.setLocation(location);
-        if (table.getKind() == null) {
-            table.setKind(table.getType());
-        }
-        table.setType(Table.ARTEFACT_TYPE);
-        table.updateKey();
-        assignParent(table);
-
+        Table table = read(location, content);
         try {
             Table maybe = getService().findByKey(table.getKey());
             if (maybe != null) {
@@ -107,6 +98,7 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
                 reassignIds(table, maybe);
             }
             Table result = getService().save(table);
+            removeFormerNames(result);
             return List.of(result);
         } catch (Exception e) {
             if (logger.isErrorEnabled()) {
@@ -120,6 +112,22 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
             }
             throw new ParseException(e.getMessage(), 0);
         }
+    }
+
+    /**
+     * The table as its file declares it, before it is compared with what is stored.
+     */
+    private static Table read(String location, byte[] content) {
+        Table table = JsonHelper.fromJson(new String(content, StandardCharsets.UTF_8), Table.class);
+        Configuration.configureObject(table);
+        table.setLocation(location);
+        if (table.getKind() == null) {
+            table.setKind(table.getType());
+        }
+        table.setType(Table.ARTEFACT_TYPE);
+        table.updateKey();
+        assignParent(table);
+        return table;
     }
 
     /**
@@ -197,7 +205,7 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
                      }
                  });
         }
-        if (table.getConstraints() != null) {
+        if (table.getConstraints() != null && maybe.getConstraints() != null) {
             table.getConstraints()
                  .setId(maybe.getConstraints()
                              .getId());
@@ -252,6 +260,47 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
                              ck.setId(m.getId());
                          }
                      });
+            }
+        }
+    }
+
+    /**
+     * Stores the table again as its file declares it where the rows hold other columns, indexes or
+     * constraints, in the state it was in, and removes the row of a name the file had before. No
+     * statement reaches the described table.
+     *
+     * @param location the location
+     * @param content the file, which the stored table was parsed from
+     */
+    @Override
+    public void followFile(String location, byte[] content) {
+        Table declared = read(location, content);
+        Table stored = getService().findByKey(declared.getKey());
+        if (stored == null) {
+            return;
+        }
+        if (!StoredStructures.match(stored, declared)) {
+            logger.info("The stored table of [{}] differs from its file and is brought in line with it", location);
+            declared.setId(stored.getId());
+            reassignIds(declared, stored);
+            StoredStructures.carryState(stored, declared);
+            getService().save(declared);
+        }
+        removeFormerNames(declared);
+    }
+
+    /**
+     * A file declares one table: when its name changes, the row of the former name leaves, or that
+     * table would be created again for a new tenant (#9860). The table in the database stays, with its
+     * data.
+     */
+    private void removeFormerNames(Table declared) {
+        for (Table former : getService().findByLocation(declared.getLocation())) {
+            if (!former.getKey()
+                       .equals(declared.getKey())) {
+                logger.warn("[{}] declares table [{}] instead of [{}], which stays in the database", declared.getLocation(),
+                        declared.getName(), former.getName());
+                getService().delete(former);
             }
         }
     }

@@ -99,8 +99,8 @@ class SchemasSynchronizerRefusedTableTest {
 
         SchemaService schemaService = mock(SchemaService.class);
         when(schemaService.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
-        synchronizer =
-                new SchemasSynchronizer(schemaService, dataSourcesManager, mock(TableService.class), mock(ViewService.class), "DefaultDB");
+        synchronizer = new SchemasSynchronizer(schemaService, dataSourcesManager, mock(TableService.class), mock(ViewService.class),
+                "DefaultDB", OneTenant.context());
 
         SynchronizerCallback callback = mock(SynchronizerCallback.class);
         doAnswer(invocation -> {
@@ -175,6 +175,32 @@ class SchemasSynchronizerRefusedTableTest {
         assertTrue(synchronizer.completeImpl(wrapper, ArtefactPhase.CREATE), "The retry completes once nothing is refused");
         assertEquals(ArtefactLifecycle.CREATED, schema.getLifecycle());
         assertTrue(exists(REFUSED_TABLE), "The retry creates the table refused the first time");
+    }
+
+    /**
+     * An idle instance retries a FAILED artefact in START alone (#9860). The retry attempts the refused
+     * table only, and the schema heals.
+     *
+     * @throws SQLException if the database cannot be read
+     */
+    @Test
+    void aFailedSchemaIsRetriedOnAnIdleInstanceForItsRefusedTableAlone() throws SQLException {
+        Schema schema = schema();
+        TopologyWrapper<Schema> wrapper = new TopologyWrapper<>(schema, new HashMap<>(), synchronizer);
+        assertFalse(synchronizer.completeImpl(wrapper, ArtefactPhase.CREATE));
+        try (Statement statement = keeper.createStatement()) {
+            statement.execute("DROP TABLE \"T7766_LAST\"");
+        }
+
+        assertFalse(synchronizer.completeImpl(wrapper, ArtefactPhase.START), "Still refused");
+        assertEquals(ArtefactLifecycle.FAILED, schema.getLifecycle());
+
+        refusing.set(false);
+
+        assertTrue(synchronizer.completeImpl(wrapper, ArtefactPhase.START));
+        assertEquals(ArtefactLifecycle.CREATED, schema.getLifecycle());
+        assertTrue(exists(REFUSED_TABLE));
+        assertFalse(exists("T7766_LAST"), "A table that was accepted is not attempted again by the retry of another one");
     }
 
     private static Schema schema() {

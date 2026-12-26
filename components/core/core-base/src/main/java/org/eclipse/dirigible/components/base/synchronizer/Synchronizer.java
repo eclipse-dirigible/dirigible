@@ -76,6 +76,17 @@ public interface Synchronizer<A extends Artefact, ID> {
     }
 
     /**
+     * Brings the stored artefacts of an unchanged definition in line with its file, before they are
+     * retrieved in place of a parse. The rows are a copy of the file, and may hold more than it
+     * declares: an earlier release did not remove what left the file.
+     *
+     * @param location the definition location
+     * @param content the definition file's own content, which the stored artefacts were parsed from
+     * @throws ParseException the parse exception
+     */
+    default void followFile(String location, byte[] content) throws ParseException {}
+
+    /**
      * Retrieve all the processed artefacts by the definition location.
      *
      * @param location the location

@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -44,6 +45,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
+import org.mockito.InOrder;
 import org.springframework.beans.factory.ObjectProvider;
 
 import ch.qos.logback.classic.Level;
@@ -146,5 +148,10 @@ class SynchronizationProcessorParsedDefinitionTest {
         verify(synchronizer, never()).parse(anyString(), any());
         verify(definitionService, never()).save(any());
         assertEquals(DefinitionState.PARSED, definition.getState());
+        InOrder order = inOrder(synchronizer);
+        order.verify(synchronizer)
+             .followFile(LOCATION, definition.getContent());
+        order.verify(synchronizer)
+             .retrieve(LOCATION);
     }
 }

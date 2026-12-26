@@ -62,13 +62,16 @@ public class Table extends Artefact {
     @Expose
     protected String schema;
 
-    /** The columns. */
-    @OneToMany(mappedBy = "table", fetch = FetchType.EAGER, cascade = CascadeType.ALL)
+    /**
+     * The columns; one the file no longer declares leaves its row, or a retry or a new tenant would add
+     * it again (#9860). Whether the live column goes is decided by {@link #dropped}.
+     */
+    @OneToMany(mappedBy = "table", fetch = FetchType.EAGER, cascade = CascadeType.ALL, orphanRemoval = true)
     @Expose
     private List<TableColumn> columns = new ArrayList<TableColumn>();
 
     /** The indexes. */
-    @OneToMany(mappedBy = "table", fetch = FetchType.EAGER, cascade = CascadeType.ALL)
+    @OneToMany(mappedBy = "table", fetch = FetchType.EAGER, cascade = CascadeType.ALL, orphanRemoval = true)
     @Nullable
     @Expose
     private List<TableIndex> indexes = new ArrayList<TableIndex>();
