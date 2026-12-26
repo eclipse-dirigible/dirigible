@@ -9,6 +9,10 @@
  */
 package org.eclipse.dirigible.components.initializers.synchronizer;
 
+import java.util.Set;
+import static org.mockito.Mockito.doThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -153,5 +157,30 @@ class SynchronizationProcessorParsedDefinitionTest {
              .followFile(LOCATION, definition.getContent());
         order.verify(synchronizer)
              .retrieve(LOCATION);
+    }
+
+    /**
+     * Rows that cannot be brought in line with their file (#9860) may hold what it dropped: nothing is
+     * attempted from them, for a new tenant neither, and the next retry follows the file again. The
+     * definition itself is not broken.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aDefinitionThatCannotBeFollowedIsLeftOutUntilItCan() throws ParseException {
+        Artefact artefact = new Artefact(LOCATION, "plain.service", TYPE, "", null) {};
+        artefact.setLifecycle(ArtefactLifecycle.FAILED);
+        when(synchronizer.retrieve(LOCATION)).thenReturn(new ArrayList<>(List.of(artefact)));
+        doThrow(new IllegalStateException("rows changed")).when(synchronizer)
+                                                          .followFile(anyString(), any());
+
+        processor.processSynchronizers();
+
+        verify(synchronizer, never()).complete(any(), any(ArtefactPhase.class));
+        verify(synchronizer, never()).retrieve(LOCATION);
+        verify(definitionService, never()).save(any());
+        assertEquals(DefinitionState.PARSED, definition.getState());
+        assertTrue(processor.isFailedRetryPending());
+        assertThrows(IllegalStateException.class, () -> processor.initializeTenants(Set.of("t-b")));
+        assertFalse(processor.isSynchronizationRunning());
     }
 }

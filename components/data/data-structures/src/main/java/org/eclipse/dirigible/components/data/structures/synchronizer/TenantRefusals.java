@@ -30,6 +30,9 @@ final class TenantRefusals {
     /** The refused names by tenant, by artefact key; an empty set where everything was accepted. */
     private final Map<String, Map<String, Set<String>>> refused = new ConcurrentHashMap<>();
 
+    /** The last reason of a refusal by tenant, by artefact key. */
+    private final Map<String, Map<String, String>> reasons = new ConcurrentHashMap<>();
+
     TenantRefusals(TenantContext tenantContext) {
         this.tenantContext = tenantContext;
     }
@@ -47,12 +50,33 @@ final class TenantRefusals {
     }
 
     void record(String artefactKey, Set<String> names) {
+        if (names.isEmpty()) {
+            reasons.computeIfPresent(artefactKey, (key, byTenant) -> {
+                byTenant.remove(currentTenant());
+                return byTenant;
+            });
+        }
         refused.computeIfAbsent(artefactKey, key -> new ConcurrentHashMap<>())
                .put(currentTenant(), Set.copyOf(names));
     }
 
+    /**
+     * Records why the current tenant's database refused the artefact.
+     *
+     * @param artefactKey the artefact key
+     * @param reason the reason
+     * @return true, if it was refused for the same reason the last time, which is no news
+     */
+    boolean isRepeated(String artefactKey, String reason) {
+        String before = reasons.computeIfAbsent(artefactKey, key -> new ConcurrentHashMap<>())
+                               .put(currentTenant(), String.valueOf(reason));
+        return String.valueOf(reason)
+                     .equals(before);
+    }
+
     void forget(String artefactKey) {
         refused.remove(artefactKey);
+        reasons.remove(artefactKey);
     }
 
     private String currentTenant() {

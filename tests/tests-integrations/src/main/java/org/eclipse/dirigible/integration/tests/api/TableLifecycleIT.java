@@ -55,7 +55,7 @@ class TableLifecycleIT extends StructuresLifecycleIntegrationTest {
         publish("order.table", order);
 
         assertThat(exists("TL_ORDER")).isFalse();
-        awaitFailed("order.table", "TL_ORDER");
+        assertFailed("order.table", "TL_ORDER");
         in(tenant, () -> assertThat(foreignKeys("TL_ORDER")).isEqualTo(1));
 
         execute("DROP TABLE \"TL_BLOCKER\"");
@@ -63,9 +63,7 @@ class TableLifecycleIT extends StructuresLifecycleIntegrationTest {
 
         await().atMost(Duration.ofSeconds(60))
                .untilAsserted(() -> assertThat(tableAt("order.table").getLifecycle()).isEqualTo(ArtefactLifecycle.CREATED));
-        // the state is recorded tenant by tenant, so CREATED may be read before the last one is attempted
-        await().atMost(Duration.ofSeconds(60))
-               .untilAsserted(() -> assertThat(foreignKeys("TL_ORDER")).isEqualTo(1));
+        assertThat(foreignKeys("TL_ORDER")).isEqualTo(1);
         await().atMost(Duration.ofSeconds(60))
                .until(() -> !synchronizationProcessor.isFailedRetryPending());
         assertThat(tableAt("order.table").getLifecycle()).isEqualTo(ArtefactLifecycle.CREATED);
@@ -95,7 +93,7 @@ class TableLifecycleIT extends StructuresLifecycleIntegrationTest {
 
         assertThat(exists("TL_TOWN")).isFalse();
         in(tenant, () -> assertThat(exists("TL_TOWN")).isTrue());
-        awaitFailed("town.table", "TL_TOWN", "TL_READER", tenant.getId());
+        assertFailed("town.table", "TL_TOWN", "TL_READER", tenant.getId());
 
         in(tenant, () -> execute("DROP VIEW \"TL_READER\""));
 
@@ -164,14 +162,12 @@ class TableLifecycleIT extends StructuresLifecycleIntegrationTest {
     }
 
     /**
-     * A retry records its state tenant by tenant, so the table may read CREATED while one is running.
+     * Not awaited: a retry that heals nothing never lets the table read CREATED, not even for a moment.
      */
-    private void awaitFailed(String file, String... reason) {
-        await().atMost(Duration.ofSeconds(60))
-               .untilAsserted(() -> {
-                   assertThat(tableAt(file).getLifecycle()).isEqualTo(ArtefactLifecycle.FAILED);
-                   assertThat(tableAt(file).getError()).contains(reason);
-               });
+    private void assertFailed(String file, String... reason) {
+        Table table = tableAt(file);
+        assertThat(table.getLifecycle()).isEqualTo(ArtefactLifecycle.FAILED);
+        assertThat(table.getError()).contains(reason);
     }
 
     private Table tableAt(String file) {

@@ -165,6 +165,26 @@ class BaseSynchronizerTenantOutcomesTest {
         verify(ledger).record(artefact, "t-b", ArtefactLifecycle.CREATED, null);
     }
 
+    /**
+     * The row carries what an earlier tenant registered, also when the last one had nothing to do or
+     * left its failure as it was.
+     */
+    @Test
+    void aTenantThatRegistersNothingDoesNotHideWhatTheRowCarries() {
+        artefact.setLifecycle(ArtefactLifecycle.FAILED);
+        artefact.setError("Failed for tenant(s) t-b: boom");
+        tenants.put("t-a", new Behaviour(ArtefactLifecycle.CREATED, "", true));
+        tenants.put("t-b", new Behaviour(null, null, false));
+        tenants.put("t-c", new Behaviour(null, null, true));
+
+        assertFalse(complete());
+        assertEquals(ArtefactLifecycle.FAILED, synchronizer.sharedLifecycle);
+
+        tenants.remove("t-b");
+        assertTrue(complete());
+        assertEquals(ArtefactLifecycle.CREATED, artefact.getLifecycle());
+    }
+
     /** A synchronizer that fails again without registering a state keeps the reason as it was. */
     @Test
     void aRepeatedFailureWithoutAStateKeepsTheReason() {

@@ -9,6 +9,17 @@
  */
 package org.eclipse.dirigible.components.data.structures.synchronizer;
 
+import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
+import java.util.concurrent.Future;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Callable;
+import java.util.stream.IntStream;
+import java.util.List;
+import org.hibernate.stat.Statistics;
+import org.hibernate.SessionFactory;
+import jakarta.persistence.EntityManagerFactory;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.nio.charset.StandardCharsets;
@@ -62,6 +73,11 @@ class StoredStructuresFollowTheFileTest {
     private ViewService viewService;
     @Autowired
     private TableColumnRepository columnRepository;
+
+    @Autowired
+    private DataSourcesManager dataSourcesManager;
+    @Autowired
+    private EntityManagerFactory entityManagerFactory;
 
     @AfterEach
     void forget() {
@@ -264,6 +280,188 @@ class StoredStructuresFollowTheFileTest {
         assertThat(views.retrieve("/app/lines.view")).extracting(View::getName)
                                                      .containsExactly("ROWS");
         assertThat(views.isRetired(view("/app/lines.view", "LINES"))).isTrue();
+    }
+
+    /**
+     * Every pass compares every unchanged file with its rows, so a big schema must not cost more than
+     * reading it.
+     */
+    @Test
+    void followingAnUnchangedSchemaCostsWhatReadingItCosts() throws ParseException {
+        for (int size : new int[] {10, 40}) {
+            String file = schema(IntStream.range(0, size)
+                                          .mapToObj(i -> "{\"name\": \"T" + i + "\", \"type\": \"TABLE\", \"columns\": [" + column("A")
+                                                  + "]}")
+                                          .toArray(String[]::new));
+            parseSchema(file);
+
+            long reading = statements(() -> schemas.retrieve(SCHEMA));
+            long following = statements(() -> schemas.followFile(SCHEMA, file.getBytes(StandardCharsets.UTF_8)));
+            long parsing = statements(() -> parseSchemaUnchecked(file));
+
+            assertThat(reading).as("reading [%d] tables", size)
+                               .isLessThanOrEqualTo(10L * size);
+            assertThat(following).as("following [%d] tables", size)
+                                 .isLessThanOrEqualTo(reading);
+            assertThat(parsing).as("parsing [%d] tables", size)
+                               .isLessThanOrEqualTo(3 * reading);
+        }
+    }
+
+    @Test
+    void followingAnUnchangedTableCostsTheSameHoweverManyThereAre() throws ParseException {
+        String file = tableFile("LINE", column("A"), "");
+        parseTable(file);
+        long alone = statements(() -> tables.followFile(TABLE, file.getBytes(StandardCharsets.UTF_8)));
+        for (int i = 0; i < 20; i++) {
+            tables.parseImpl("/app/other" + i + ".table", tableFile("OTHER" + i, column("A"), "").getBytes(StandardCharsets.UTF_8));
+        }
+
+        long among = statements(() -> tables.followFile(TABLE, file.getBytes(StandardCharsets.UTF_8)));
+
+        assertThat(among).isEqualTo(alone)
+                         .isLessThanOrEqualTo(20);
+    }
+
+    /** Two instances of the new version start on the database an earlier release left. */
+    @Test
+    void twoInstancesCorrectTheSameRowsAtTheSameTime() throws Exception {
+        String schemaFile = schema(line("\"A\""));
+        String tableFile = tableFile("ROW", column("A"), "");
+        for (int round = 0; round < 15; round++) {
+            parseSchema(schemaFile);
+            parseTable(tableFile);
+            leaveColumn(schemaTable());
+            leaveColumn(storedTable());
+
+            inTwoInstances(() -> {
+                schemas.followFile(SCHEMA, schemaFile.getBytes(StandardCharsets.UTF_8));
+                tables.followFile(TABLE, tableFile.getBytes(StandardCharsets.UTF_8));
+            });
+
+            assertThat(schemaTable().getColumns()).extracting(TableColumn::getName)
+                                                  .containsExactly("A");
+            assertThat(storedTable().getColumns()).extracting(TableColumn::getName)
+                                                  .containsExactly("A");
+            forget();
+        }
+    }
+
+    /** Two instances find the same changed file. */
+    @Test
+    void twoInstancesParseTheSameFileAtTheSameTime() throws Exception {
+        for (int round = 0; round < 15; round++) {
+            parseSchema(schema(line("\"A\", \"B\"")));
+
+            inTwoInstances(() -> parseSchemaUnchecked(schema(line("\"A\""))));
+
+            assertThat(schemaTable().getColumns()).extracting(TableColumn::getName)
+                                                  .containsExactly("A");
+            forget();
+        }
+    }
+
+    /**
+     * A release that does not know the mark stores a view as declared again and leaves the mark, which
+     * would have the declared view dropped.
+     */
+    @Test
+    void theRetirementOfAViewThatIsDeclaredIsTakenBack() throws ParseException {
+        String file = schema(view("LINES"));
+        parseSchema(file);
+        Schema stored = storedSchema();
+        View view = view(SCHEMA, "LINES");
+        view.retire("DefaultDB");
+        view.setSchemaReference(stored);
+        viewService.save(view);
+        assertThat(views.isRetired(view(SCHEMA, "LINES"))).isTrue();
+        assertThat(viewService.findRetired(SCHEMA, "DefaultDB")).as("never dropped while a schema has it")
+                                                                .isEmpty();
+
+        schemas.followFile(SCHEMA, file.getBytes(StandardCharsets.UTF_8));
+
+        assertThat(views.isRetired(view(SCHEMA, "LINES"))).isFalse();
+        assertThat(storedSchema().getViews()).hasSize(1);
+    }
+
+    /** The schema comes back while the drop of its view is still refused. */
+    @Test
+    void aSchemaDeclaringAViewThatWaitsToBeDroppedIsStored() throws ParseException {
+        parseSchema(schema(view("LINES")));
+        schemas.cleanup(storedSchema());
+        assertThat(views.isRetired(view(SCHEMA, "LINES"))).isTrue();
+
+        parseSchema(schema(view("LINES")));
+
+        assertThat(views.isRetired(view(SCHEMA, "LINES"))).isFalse();
+        assertThat(storedSchema().getViews()).hasSize(1);
+    }
+
+    /** What another instance parsed, and this one found unchanged, is this one's file too. */
+    @Test
+    void whatAnInstanceFoundUnchangedIsNotAnothers() throws Exception {
+        SchemasSynchronizer second =
+                new SchemasSynchronizer(schemaService, dataSourcesManager, tableService, viewService, "DefaultDB", OneTenant.context());
+        Thread.sleep(20);
+        String file = schema(view("LINES"), view("TOTALS"));
+        parseSchema(file);
+        second.followFile(SCHEMA, file.getBytes(StandardCharsets.UTF_8));
+
+        second.parseImpl(SCHEMA, schema(view("LINES")).getBytes(StandardCharsets.UTF_8));
+
+        assertThat(views.isRetired(view(SCHEMA, "TOTALS"))).isTrue();
+        assertThat(storedSchema().getViews()).hasSize(1);
+        second.cleanup(storedSchema());
+        assertThat(schemaService.getAll()).isEmpty();
+    }
+
+    @Test
+    void whatIsDeclaredElsewhereIsFoundInAnyCase() throws ParseException {
+        parseTable(tableFile("LINE", column("A"), ""));
+        views.parseImpl("/app/lines.view", viewFile("LINES"));
+        Table table = new Table("/app/moved.table", "line", "", null, "TABLE", null);
+        View view = new View("/app/moved.view", "lines", "", null, "VIEW", null, "SELECT 1");
+
+        assertThat(tableService.isDeclaredElsewhere(table)).isTrue();
+        assertThat(tableService.isDeclaredElsewhere(storedTable())).isFalse();
+        assertThat(viewService.isDeclaredElsewhere(view)).isTrue();
+
+        View declared = view("/app/lines.view", "LINES");
+        declared.retire("DefaultDB");
+        viewService.save(declared);
+        assertThat(viewService.isDeclaredElsewhere(view)).as("a retired view is declared by nobody")
+                                                         .isFalse();
+    }
+
+    private long statements(Runnable work) {
+        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class)
+                                                    .getStatistics();
+        statistics.setStatisticsEnabled(true);
+        statistics.clear();
+        work.run();
+        return statistics.getPrepareStatementCount();
+    }
+
+    private static void inTwoInstances(Runnable work) throws Exception {
+        CyclicBarrier start = new CyclicBarrier(2);
+        Callable<Void> instance = () -> {
+            start.await();
+            work.run();
+            return null;
+        };
+        try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+            for (Future<Void> done : executor.invokeAll(List.of(instance, instance))) {
+                done.get();
+            }
+        }
+    }
+
+    private void parseSchemaUnchecked(String file) {
+        try {
+            parseSchema(file);
+        } catch (ParseException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static byte[] viewFile(String name) {

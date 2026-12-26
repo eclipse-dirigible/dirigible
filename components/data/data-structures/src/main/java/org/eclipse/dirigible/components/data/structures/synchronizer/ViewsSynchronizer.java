@@ -80,6 +80,9 @@ public class ViewsSynchronizer extends MultitenantBaseSynchronizer<View, Long> {
     /** The refusals of the drops of the cleanup that is running, or that ran last, by artefact key. */
     private final Map<String, Exception> refusedDrops = new ConcurrentHashMap<>();
 
+    /** Why each tenant's database refused to drop a view the last time. */
+    private final TenantRefusals refusals;
+
     /** The synchronization callback. */
     private SynchronizerCallback callback;
 
@@ -95,6 +98,7 @@ public class ViewsSynchronizer extends MultitenantBaseSynchronizer<View, Long> {
         this.viewService = viewService;
         this.datasourcesManager = datasourcesManager;
         this.tenantContext = tenantContext;
+        this.refusals = new TenantRefusals(tenantContext);
     }
 
     /**
@@ -120,14 +124,9 @@ public class ViewsSynchronizer extends MultitenantBaseSynchronizer<View, Long> {
     protected List<View> parseImpl(String location, byte[] content) throws ParseException {
         View view = read(location, content);
         instanceArtefacts.parsed(view);
+        refusals.forget(view.getKey());
         try {
-            View maybe = getService().findByKey(view.getKey());
-            if (maybe != null) {
-                view.setId(maybe.getId());
-                view.setCreatedAt(maybe.getCreatedAt());
-            }
-            view = getService().save(view);
-            retireFormerNames(view);
+            view = StoredStructures.store(location, () -> replaceStored(read(location, content)));
         } catch (Exception e) {
             if (logger.isErrorEnabled()) {
                 logger.error(e.getMessage(), e);
@@ -141,6 +140,20 @@ public class ViewsSynchronizer extends MultitenantBaseSynchronizer<View, Long> {
             throw new ParseException(e.getMessage(), 0);
         }
         return List.of(view);
+    }
+
+    /**
+     * Stores the declared view in the place of the stored one, if there is one.
+     */
+    private View replaceStored(View view) {
+        View maybe = getService().findByKey(view.getKey());
+        if (maybe != null) {
+            view.setId(maybe.getId());
+            view.setCreatedAt(maybe.getCreatedAt());
+        }
+        View result = getService().save(view);
+        retireFormerNames(result);
+        return result;
     }
 
     /**
@@ -176,7 +189,12 @@ public class ViewsSynchronizer extends MultitenantBaseSynchronizer<View, Long> {
      */
     @Override
     public void followFile(String location, byte[] content) {
-        retireFormerNames(read(location, content));
+        View declared = read(location, content);
+        instanceArtefacts.parsed(declared);
+        StoredStructures.store(location, () -> {
+            retireFormerNames(declared);
+            return declared;
+        });
     }
 
     /**
@@ -338,7 +356,7 @@ public class ViewsSynchronizer extends MultitenantBaseSynchronizer<View, Long> {
                     view.getLocation());
             return;
         }
-        if (isDeclaredElsewhere(viewService, view)) {
+        if (viewService.isDeclaredElsewhere(view)) {
             logger.info("View [{}] of [{}] belongs to another file, hence it stays in the database", view.getName(), view.getLocation());
         } else {
             super.cleanup(view);
@@ -346,6 +364,7 @@ public class ViewsSynchronizer extends MultitenantBaseSynchronizer<View, Long> {
         Exception refusal = refusedDrops.get(view.getKey());
         if (refusal == null) {
             getService().delete(view);
+            refusals.forget(view.getKey());
         } else {
             registerRefusal(view, refusal);
         }
@@ -364,22 +383,6 @@ public class ViewsSynchronizer extends MultitenantBaseSynchronizer<View, Long> {
     }
 
     /**
-     * Whether another file, or the same one under another key, declares a view of that name.
-     *
-     * @param viewService the view service
-     * @param view the view that is no longer declared
-     * @return true, if the view in the database is another artefact's
-     */
-    static boolean isDeclaredElsewhere(ViewService viewService, View view) {
-        return viewService.getAll()
-                          .stream()
-                          .anyMatch(other -> other.getRetiredFrom() == null && other.getName()
-                                                                                    .equals(view.getName())
-                                  && !other.getKey()
-                                           .equals(view.getKey()));
-    }
-
-    /**
      * Drops the view in the current tenant's schema.
      *
      * @param view the view
@@ -389,10 +392,14 @@ public class ViewsSynchronizer extends MultitenantBaseSynchronizer<View, Long> {
         try {
             drop(view);
         } catch (SQLException | RuntimeException e) {
-            callback.addError(e.getMessage());
             String tenantId = tenantContext.getCurrentTenant()
                                            .getId();
-            logger.warn("View [{}] of [{}] cannot be dropped for tenant [{}]", view.getName(), view.getLocation(), tenantId, e);
+            if (refusals.isRepeated(view.getKey(), e.getMessage())) {
+                logger.debug("View [{}] of [{}] still cannot be dropped for tenant [{}]", view.getName(), view.getLocation(), tenantId, e);
+            } else {
+                callback.addError(e.getMessage());
+                logger.warn("View [{}] of [{}] cannot be dropped for tenant [{}]", view.getName(), view.getLocation(), tenantId, e);
+            }
             refusedDrops.put(view.getKey(), new SQLException("Tenant [" + tenantId + "]: " + e.getMessage(), e));
         }
     }

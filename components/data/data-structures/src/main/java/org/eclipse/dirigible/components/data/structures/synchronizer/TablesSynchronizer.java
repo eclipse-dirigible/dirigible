@@ -116,15 +116,7 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
         refusals.forget(table.getKey());
         instanceArtefacts.parsed(table);
         try {
-            Table maybe = getService().findByKey(table.getKey());
-            if (maybe != null) {
-                table.setId(maybe.getId());
-                table.setCreatedAt(maybe.getCreatedAt());
-                reassignIds(table, maybe);
-            }
-            Table result = getService().save(table);
-            removeFormerNames(result);
-            return List.of(result);
+            return List.of(StoredStructures.store(location, () -> replaceStored(read(location, content))));
         } catch (Exception e) {
             if (logger.isErrorEnabled()) {
                 logger.error(e.getMessage(), e);
@@ -137,6 +129,21 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
             }
             throw new ParseException(e.getMessage(), 0);
         }
+    }
+
+    /**
+     * Stores the declared table in the place of the stored one, if there is one.
+     */
+    private Table replaceStored(Table table) {
+        Table maybe = getService().findByKey(table.getKey());
+        if (maybe != null) {
+            table.setId(maybe.getId());
+            table.setCreatedAt(maybe.getCreatedAt());
+            reassignIds(table, maybe);
+        }
+        Table result = getService().save(table);
+        removeFormerNames(result);
+        return result;
     }
 
     /**
@@ -299,20 +306,25 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
      */
     @Override
     public void followFile(String location, byte[] content) {
-        Table declared = read(location, content);
+        instanceArtefacts.parsed(read(location, content));
+        StoredStructures.store(location, () -> bringInLine(read(location, content)));
+    }
+
+    private Table bringInLine(Table declared) {
         Table stored = getService().findByKey(declared.getKey());
         if (stored == null) {
-            return;
+            return null;
         }
         if (!StoredStructures.match(stored, declared)) {
-            logger.info("The stored table of [{}] differs from its file and is brought in line with it", location);
+            logger.info("The stored table of [{}] differs from its file and is brought in line with it", declared.getLocation());
             declared.setId(stored.getId());
             reassignIds(declared, stored);
             StoredStructures.carryState(stored, declared);
-            getService().save(declared);
             refusals.forget(declared.getKey());
+            getService().save(declared);
         }
         removeFormerNames(declared);
+        return declared;
     }
 
     /**
@@ -374,8 +386,9 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
                     // A FAILED table is attempted again, as a FAILED view is: registered CREATED with an
                     // error, nothing ever attempted it (#9858).
                     if (ArtefactLifecycle.NEW.equals(table.getLifecycle()) || ArtefactLifecycle.FAILED.equals(table.getLifecycle())) {
-                        attempt(connection, table);
-                        callback.registerState(this, wrapper, ArtefactLifecycle.CREATED);
+                        if (attempt(connection, table)) {
+                            callback.registerState(this, wrapper, ArtefactLifecycle.CREATED);
+                        }
                     }
                     break;
                 case UPDATE:
@@ -426,8 +439,8 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
                     if (ArtefactLifecycle.FAILED.equals(table.getLifecycle())) {
                         if (attempt(connection, table)) {
                             createForeignKeys(connection, table);
+                            callback.registerState(this, wrapper, ArtefactLifecycle.CREATED);
                         }
-                        callback.registerState(this, wrapper, ArtefactLifecycle.CREATED);
                         break;
                     }
                     // a declared unique key or check the alter could not add is attempted again (#8317, #8794)
@@ -440,10 +453,39 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
 
             return true;
         } catch (SQLException | RuntimeException e) {
-            callback.addError(e.getMessage());
-            callback.registerState(this, wrapper, ArtefactLifecycle.FAILED, e);
+            registerRefusal(wrapper, flow, e);
             return false;
         }
+    }
+
+    /**
+     * Registers the refusal. An idle instance's retry that is refused for the reason it was refused for
+     * before changes nothing, so the row is left as it is.
+     */
+    private void registerRefusal(TopologyWrapper<Table> wrapper, ArtefactPhase flow, Exception refusal) {
+        Table table = wrapper.getArtefact();
+        callback.addError(refusal.getMessage());
+        boolean repeated = refusals.isRepeated(table.getKey(), refusal.getMessage());
+        if (repeated && ArtefactPhase.START == flow && ArtefactLifecycle.FAILED == table.getLifecycle()) {
+            logger.debug("Table [{}] of [{}] is refused again", table.getName(), table.getLocation(), refusal);
+            table.setError(refusal.getMessage());
+        } else {
+            callback.registerState(this, wrapper, ArtefactLifecycle.FAILED, refusal);
+        }
+    }
+
+    /**
+     * Completes the phase in every tenant. A failed table none of whose tenants has anything left to
+     * attempt is created: no tenant registered that, as each registers only what it attempted.
+     */
+    @Override
+    public boolean complete(TopologyWrapper<Table> wrapper, ArtefactPhase flow) {
+        boolean completed = super.complete(wrapper, flow);
+        if (completed && (ArtefactPhase.CREATE == flow || ArtefactPhase.START == flow) && ArtefactLifecycle.FAILED == wrapper.getArtefact()
+                                                                                                                             .getLifecycle()) {
+            callback.registerState(this, wrapper, ArtefactLifecycle.CREATED);
+        }
+        return completed;
     }
 
     /**
@@ -582,7 +624,7 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
                     table.getName(), table.getLocation());
             return;
         }
-        if (isDeclaredElsewhere(table)) {
+        if (tableService.isDeclaredElsewhere(table)) {
             logger.info("Table [{}] of [{}] belongs to another file, hence it stays in the database", table.getName(), table.getLocation());
         } else {
             super.cleanup(table);
@@ -611,15 +653,6 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
         }
     }
 
-    private boolean isDeclaredElsewhere(Table table) {
-        return getService().getAll()
-                           .stream()
-                           .anyMatch(other -> other.getName()
-                                                   .equals(table.getName())
-                                   && !other.getKey()
-                                            .equals(table.getKey()));
-    }
-
     /**
      * Drops the table in the current tenant's schema when it is empty there.
      *
@@ -633,10 +666,15 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
                 holdingRows.add(table.getKey());
             }
         } catch (SQLException | RuntimeException e) {
-            callback.addError(e.getMessage());
             String tenantId = tenantContext.getCurrentTenant()
                                            .getId();
-            logger.warn("Table [{}] of [{}] cannot be dropped for tenant [{}]", table.getName(), table.getLocation(), tenantId, e);
+            if (refusals.isRepeated(table.getKey(), e.getMessage())) {
+                logger.debug("Table [{}] of [{}] still cannot be dropped for tenant [{}]", table.getName(), table.getLocation(), tenantId,
+                        e);
+            } else {
+                callback.addError(e.getMessage());
+                logger.warn("Table [{}] of [{}] cannot be dropped for tenant [{}]", table.getName(), table.getLocation(), tenantId, e);
+            }
             refusedDrops.put(table.getKey(), new SQLException("Tenant [" + tenantId + "]: " + e.getMessage(), e));
         }
     }

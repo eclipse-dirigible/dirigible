@@ -70,12 +70,12 @@ class SchemaLifecycleIT extends StructuresLifecycleIntegrationTest {
                         "{\"name\": \"NEW_NAME\", \"type\": \"INTEGER\", \"nullable\": true, \"renamedFrom\": \"OLD_NAME\"}"),
                         table("SL_LATE", "", column("ID"))));
 
-        awaitFailed("items.schema", "SL_LATE");
+        assertFailed("items.schema", "SL_LATE");
         assertItems();
         in(tenant, this::assertItems);
 
         publishSomethingElse();
-        awaitFailed("items.schema", "SL_LATE");
+        assertFailed("items.schema", "SL_LATE");
         assertItems();
         in(tenant, this::assertItems);
 
@@ -198,6 +198,34 @@ class SchemaLifecycleIT extends StructuresLifecycleIntegrationTest {
         assertThat(schemaService.findByLocation(location("parks.schema"))).isEmpty();
     }
 
+    /**
+     * The changed view cannot take the place of the one a hand-made view reads. The view of the schema
+     * that reads it works, and is not dropped and created again by every retry.
+     */
+    @Test
+    void aRetryLeavesTheReadersOfARefusedViewAlone() throws SQLException {
+        String land = table("SL_LAND", "", column("ID"), column("SIZE"));
+        String reader = view("SL_LAND_READER", "SELECT 1 as \"X\" FROM \"SL_LANDS\"");
+        publish("lands.schema", schema(land, view("SL_LANDS", "SELECT \"ID\" FROM \"SL_LAND\""), reader));
+        execute("CREATE VIEW \"SL_HAND_MADE\" AS SELECT \"ID\" FROM \"SL_LANDS\"");
+
+        publish("lands.schema", schema(land, view("SL_LANDS", "SELECT \"SIZE\" FROM \"SL_LAND\""), reader));
+
+        assertFailed("lands.schema", "SL_LANDS");
+        execute("COMMENT ON VIEW \"SL_LAND_READER\" IS 'the same as before'");
+        publishSomethingElse();
+        publishSomethingElse();
+        assertFailed("lands.schema", "SL_LANDS");
+        assertThat(comment("SL_LAND_READER")).as("a view that is dropped loses its comment")
+                                             .isEqualTo("the same as before");
+
+        execute("DROP VIEW \"SL_HAND_MADE\"");
+        awaitHealed("lands.schema");
+
+        assertThat(columns("SL_LANDS")).containsExactly("SIZE");
+        assertThat(columns("SL_LAND_READER")).containsExactly("X");
+    }
+
     @Test
     void theEmptyTablesOfARemovedFileStay() throws SQLException {
         publish("bare.schema", schema(table("SL_BARE", "", column("ID"))));
@@ -263,14 +291,13 @@ class SchemaLifecycleIT extends StructuresLifecycleIntegrationTest {
     }
 
     /**
-     * A retry records its state tenant by tenant, so the schema may read CREATED while one is running.
+     * Not awaited: a retry that heals nothing never lets the schema read CREATED, not even for a
+     * moment.
      */
-    private void awaitFailed(String file, String reason) {
-        await().atMost(Duration.ofSeconds(60))
-               .untilAsserted(() -> {
-                   assertThat(schemaAt(file).getLifecycle()).isEqualTo(ArtefactLifecycle.FAILED);
-                   assertThat(schemaAt(file).getError()).contains(reason);
-               });
+    private void assertFailed(String file, String reason) {
+        Schema schema = schemaAt(file);
+        assertThat(schema.getLifecycle()).isEqualTo(ArtefactLifecycle.FAILED);
+        assertThat(schema.getError()).contains(reason);
     }
 
     private void awaitHealed(String file) {

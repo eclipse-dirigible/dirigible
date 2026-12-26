@@ -78,7 +78,8 @@ public interface Synchronizer<A extends Artefact, ID> {
     /**
      * Brings the stored artefacts of an unchanged definition in line with its file, before they are
      * retrieved in place of a parse. The rows are a copy of the file, and may hold more than it
-     * declares: an earlier release did not remove what left the file.
+     * declares: an earlier release did not remove what left the file. When it fails, nothing is
+     * attempted from the rows until it succeeds: they may hold what the file dropped.
      *
      * @param location the definition location
      * @param content the definition file's own content, which the stored artefacts were parsed from

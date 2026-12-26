@@ -9,6 +9,10 @@
  */
 package org.eclipse.dirigible.components.data.structures.synchronizer.schema;
 
+import java.util.ArrayList;
+import java.util.List;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -45,6 +49,7 @@ class SchemaViewsTest {
     private static final String URL = "jdbc:h2:mem:schema_views;DB_CLOSE_DELAY=-1";
 
     private final DataSource dataSource = mock(DataSource.class);
+    private final List<String> statements = new ArrayList<>();
 
     @BeforeEach
     void setUp() throws SQLException {
@@ -52,6 +57,12 @@ class SchemaViewsTest {
             DirigibleConnection connection = mock(DirigibleConnection.class, delegatesTo(DriverManager.getConnection(URL, "sa", "")));
             doReturn(DatabaseSystem.H2).when(connection)
                                        .getDatabaseSystem();
+            Connection real = DriverManager.getConnection(URL, "sa", "");
+            doAnswer(prepare -> {
+                statements.add(prepare.getArgument(0));
+                return real.prepareStatement(prepare.getArgument(0));
+            }).when(connection)
+              .prepareStatement(anyString());
             return connection;
         });
         execute("CREATE TABLE \"CITY\" (\"ID\" INT, \"SIZE\" INT)");
@@ -100,6 +111,38 @@ class SchemaViewsTest {
         create(schema);
 
         assertEquals(3, sumOfReader());
+    }
+
+    /**
+     * The first pass has to try, but a retry every 30 seconds must not take the working reader away for
+     * a view that cannot be replaced - and has to replace it once it can be.
+     */
+    @Test
+    void aRetryLeavesTheReadersOfAViewThatCannotBeReplacedAlone() throws SQLException {
+        update(schema("SELECT \"ID\" FROM \"CITY\"", "SELECT \"ID\" as \"X\" FROM \"CITIES\""));
+        execute("CREATE VIEW \"HAND_MADE\" AS SELECT \"ID\" FROM \"CITIES\"");
+        Schema changed = schema("SELECT \"SIZE\" FROM \"CITY\"", "SELECT 1 as \"X\" FROM \"CITIES\"");
+        assertThrows(SQLException.class, () -> create(changed));
+        assertEquals(2, sumOfReader());
+        statements.clear();
+
+        assertThrows(SQLException.class, () -> retry(changed));
+
+        assertTrue(statements.stream()
+                             .noneMatch(sql -> sql.contains("READER")),
+                statements.toString());
+
+        execute("DROP VIEW \"HAND_MADE\"");
+        execute("CREATE VIEW \"CITIES_OLD\" AS SELECT 1 as \"X\"");
+        assertDoesNotThrow(() -> retry(changed));
+        execute("SELECT \"SIZE\" FROM \"CITIES\"");
+        assertEquals(2, sumOfReader());
+    }
+
+    private void retry(Schema schema) throws SQLException {
+        try (SchemaPassConnection connection = new SchemaPassConnection(dataSource)) {
+            SchemaCreateProcessor.retry(connection, schema, Set.of("CITIES"));
+        }
     }
 
     private static Schema schema(String cities, String reader) {

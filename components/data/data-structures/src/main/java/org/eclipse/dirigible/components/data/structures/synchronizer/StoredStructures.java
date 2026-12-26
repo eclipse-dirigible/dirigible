@@ -13,6 +13,7 @@ import java.util.Collection;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import org.eclipse.dirigible.components.base.artefact.Artefact;
@@ -25,6 +26,8 @@ import org.eclipse.dirigible.components.data.structures.domain.TableConstraintUn
 import org.eclipse.dirigible.components.data.structures.domain.TableConstraints;
 import org.eclipse.dirigible.components.data.structures.domain.TableIndex;
 import org.eclipse.dirigible.components.data.structures.domain.View;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Compares a stored structure with its file, part by part, by name: the releases before #9860 kept
@@ -33,15 +36,48 @@ import org.eclipse.dirigible.components.data.structures.domain.View;
  */
 final class StoredStructures {
 
+    private static final Logger logger = LoggerFactory.getLogger(StoredStructures.class);
+
     private StoredStructures() {}
+
+    /** How often the rows are read and stored again when another instance changes them meanwhile. */
+    private static final int ATTEMPTS = 3;
+
+    /**
+     * Reads the stored rows and stores what the file declares in their place. Two instances starting on
+     * one database do so at the same time, and the statements of the slower one find rows the other has
+     * removed (#9860): it reads them again, and finds nothing left to do.
+     *
+     * @param location the file
+     * @param work reads the rows it changes itself, so it can be repeated
+     * @return what the work returned
+     * @throws RuntimeException the last failure, when every attempt failed
+     */
+    static <T> T store(String location, Supplier<T> work) {
+        for (int attempt = 1;; attempt++) {
+            try {
+                return work.get();
+            } catch (RuntimeException e) {
+                if (attempt == ATTEMPTS) {
+                    throw e;
+                }
+                logger.warn("What is stored of [{}] changed while it was brought in line with the file, hence it is read again", location,
+                        e);
+            }
+        }
+    }
 
     /**
      * Whether the stored schema has the tables, their parts and the views its file declares, and no
-     * other.
+     * other. A view that waits to be dropped is not a declared one: an earlier release that does not
+     * know the mark stores the view as declared again and leaves the mark.
      */
     static boolean match(Schema stored, Schema declared) {
         return match(stored.getTables(), declared.getTables(), Table::getName) //
                 && match(stored.getViews(), declared.getViews(), View::getName) //
+                && stored.getViews()
+                         .stream()
+                         .allMatch(view -> view.getRetiredFrom() == null) //
                 && stored.getTables()
                          .stream()
                          .allMatch(table -> match(table, declared.findTable(table.getName())));

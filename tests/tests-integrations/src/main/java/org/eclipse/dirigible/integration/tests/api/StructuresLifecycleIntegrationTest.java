@@ -124,6 +124,14 @@ abstract class StructuresLifecycleIntegrationTest extends IntegrationTest {
         return !columns(name).isEmpty();
     }
 
+    protected String comment(String view) throws SQLException {
+        try (Connection connection = connection();
+                ResultSet found = connection.getMetaData()
+                                            .getTables(null, connection.getSchema(), view, null)) {
+            return found.next() ? found.getString("REMARKS") : null;
+        }
+    }
+
     protected int foreignKeys(String table) throws SQLException {
         try (Connection connection = connection()) {
             DatabaseMetaData metadata = connection.getMetaData();

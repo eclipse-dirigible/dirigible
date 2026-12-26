@@ -119,6 +119,12 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
     private final AtomicLong failedRetryDueAt = new AtomicLong(-1);
 
     /**
+     * The unchanged definitions whose stored artefacts could not be brought in line with their files in
+     * the last pass. Nothing is created from those rows (#9860).
+     */
+    private final Set<String> unfollowedDefinitions = ConcurrentHashMap.newKeySet();
+
+    /**
      * The keys of the artefacts that failed because the script engine their handler needs is not
      * deployed (#8176). That is a property of the edition, not a transient failure, so such an artefact
      * is not attempted again until its file changes. JVM-local on purpose: the process that recorded it
@@ -259,6 +265,10 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
         claimForTenantInitialization(tenantIds);
         List<SharedState> sharedStates = List.of();
         try {
+            if (!unfollowedDefinitions.isEmpty()) {
+                throw new IllegalStateException("The tenants " + tenantIds + " cannot be initialized while the stored artefacts of "
+                        + unfollowedDefinitions + " differ from their files");
+            }
             logger.info("Initializing tenants [{}]...", tenantIds);
             tenantArtefactLedger.clear(tenantIds);
             sharedStates = retrieveMultitenantArtefacts();
@@ -561,7 +571,7 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
             }
             logger.debug("Processing synchronizers done. {} artefacts processed in total. {} ({}/{}) successful, {} failed and {} fatal.",
                     artefacts.size(), countCreated + countUpdated, countCreated, countUpdated, countFailed, countFatal);
-            scheduleFailedRetry(countFailed + refusedCleanups.size());
+            scheduleFailedRetry(countFailed + refusedCleanups.size() + unfollowedDefinitions.size());
             // clear maps
             definitions.clear();
             artefacts.clear();
@@ -981,9 +991,30 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
     }
 
     /**
+     * Brings the stored artefacts of an unchanged definition in line with its file. One that cannot be
+     * is not broken, its file is as good as before: it is left out of this pass and followed again by
+     * the next one.
+     *
+     * @return true, if the stored artefacts are what the file declares
+     */
+    private boolean followFile(Synchronizer<?, ?> synchronizer, Definition definition) throws ParseException {
+        try {
+            synchronizer.followFile(definition.getLocation(), definition.getContent());
+            return true;
+        } catch (RuntimeException e) {
+            logger.error("The stored artefacts of [{}] cannot be brought in line with it and are left out of this pass",
+                    definition.getLocation(), e);
+            addError(e.getMessage());
+            unfollowedDefinitions.add(definition.getLocation());
+            return false;
+        }
+    }
+
+    /**
      * Load definitions.
      */
     private void parseDefinitions() {
+        unfollowedDefinitions.clear();
         for (Synchronizer synchronizer : synchronizers) {
             Map<String, Definition> map = checkSynchronizerMap(synchronizer);
             Collection<Definition> immutableDefinitions = Collections.synchronizedCollection(map.values());
@@ -1024,7 +1055,9 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
                             }
                             break;
                         case PARSED: // not new nor modified
-                            synchronizer.followFile(definition.getLocation(), definition.getContent());
+                            if (!followFile(synchronizer, definition)) {
+                                break;
+                            }
                             parsed = synchronizer.retrieve(definition.getLocation());
                             if (parsed.isEmpty()) {
                                 // PARSED, yet no artefact row: lost to a write that failed after the

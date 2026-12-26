@@ -72,7 +72,7 @@ public class SchemaCreateProcessor {
                              .stream()
                              .filter(view -> refusedBefore.contains(view.getName()))
                              .toList();
-        SchemaViews.recreate(connection, schemaModel, views, refused);
+        SchemaViews.retry(connection, schemaModel, views, refused);
         refused.throwIfAny(schemaModel);
     }
 

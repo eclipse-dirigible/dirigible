@@ -9,6 +9,9 @@
  */
 package org.eclipse.dirigible.components.data.structures.synchronizer;
 
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.Mockito.times;
+import java.util.ArrayList;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.any;
@@ -64,6 +67,8 @@ class TablesSynchronizerRefusalTest {
 
     private final AtomicReference<String> tenantId = new AtomicReference<>("one");
     private final TableService service = mock(TableService.class);
+    private final SynchronizerCallback callback = mock(SynchronizerCallback.class);
+    private final List<ArtefactLifecycle> states = new ArrayList<>();
 
     /** What a statement has to contain to be refused. */
     private String refusedSql;
@@ -93,7 +98,6 @@ class TablesSynchronizerRefusalTest {
                 return false; // one database, without the application's tenants
             }
         };
-        SynchronizerCallback callback = mock(SynchronizerCallback.class);
         doAnswer(invocation -> {
             state(invocation.getArgument(1), invocation.getArgument(2), "");
             return null;
@@ -108,7 +112,8 @@ class TablesSynchronizerRefusalTest {
         synchronizer.setCallback(callback);
     }
 
-    private static void state(TopologyWrapper<?> wrapper, ArtefactLifecycle lifecycle, String error) {
+    private void state(TopologyWrapper<?> wrapper, ArtefactLifecycle lifecycle, String error) {
+        states.add(lifecycle);
         wrapper.getArtefact()
                .setLifecycle(lifecycle);
         wrapper.getArtefact()
@@ -146,6 +151,71 @@ class TablesSynchronizerRefusalTest {
         assertThat(synchronizer.completeImpl(wrapper, ArtefactPhase.START)).isTrue();
         assertThat(table.getLifecycle()).isEqualTo(ArtefactLifecycle.CREATED);
         assertThat(exists("T_ORDER")).isTrue();
+    }
+
+    /**
+     * An idle instance retries a failed table every 30 seconds in every tenant: storing the state is
+     * left to the tenants something changed for.
+     */
+    @Test
+    void aRetryStoresNothingWhereNothingChanged() throws SQLException {
+        Table table = table("T_ORDER");
+        table.setLifecycle(ArtefactLifecycle.NEW);
+        TopologyWrapper<Table> wrapper = new TopologyWrapper<>(table, new HashMap<>(), synchronizer);
+        refusedSql = "CREATE TABLE";
+        synchronizer.completeImpl(wrapper, ArtefactPhase.CREATE);
+        tenantId.set("two");
+        refusedSql = null;
+        table.setLifecycle(ArtefactLifecycle.NEW);
+        synchronizer.completeImpl(wrapper, ArtefactPhase.CREATE);
+        states.clear();
+
+        table.setLifecycle(ArtefactLifecycle.FAILED);
+        assertThat(synchronizer.completeImpl(wrapper, ArtefactPhase.START)).isTrue();
+        assertThat(states).as("nothing was attempted for tenant two")
+                          .isEmpty();
+
+        execute("DROP TABLE \"T_ORDER\"");
+        tenantId.set("one");
+        refusedSql = "CREATE TABLE";
+        assertThat(synchronizer.completeImpl(wrapper, ArtefactPhase.START)).isFalse();
+        assertThat(states).as("refused as before")
+                          .isEmpty();
+        assertThat(table.getLifecycle()).isEqualTo(ArtefactLifecycle.FAILED);
+
+        refusedSql = null;
+        assertThat(synchronizer.completeImpl(wrapper, ArtefactPhase.START)).isTrue();
+        assertThat(states).containsExactly(ArtefactLifecycle.CREATED);
+    }
+
+    @Test
+    void aFailedTableWithNothingLeftToAttemptIsCreated() {
+        Table table = table("T_ORDER");
+        table.setLifecycle(ArtefactLifecycle.NEW);
+        TopologyWrapper<Table> wrapper = new TopologyWrapper<>(table, new HashMap<>(), synchronizer);
+        synchronizer.completeImpl(wrapper, ArtefactPhase.CREATE);
+        table.setLifecycle(ArtefactLifecycle.FAILED);
+        states.clear();
+
+        assertThat(synchronizer.complete(wrapper, ArtefactPhase.START)).isTrue();
+
+        assertThat(states).containsExactly(ArtefactLifecycle.CREATED);
+    }
+
+    @Test
+    void aDropRefusedAgainForTheSameReasonIsNoNews() throws SQLException {
+        create("T_ORDER");
+        Table table = table("T_ORDER");
+        refusedSql = "DROP TABLE";
+
+        synchronizer.cleanup(table);
+        synchronizer.cleanup(table);
+        verify(callback, times(1)).addError(contains("no DROP TABLE"));
+
+        tenantId.set("two");
+        synchronizer.cleanup(table);
+        verify(callback, times(2)).addError(contains("no DROP TABLE"));
+        assertThat(synchronizer.isCleanupRefused(table)).isTrue();
     }
 
     @Test
@@ -206,9 +276,7 @@ class TablesSynchronizerRefusalTest {
         verify(service, never()).delete(any());
 
         Table moved = table("T_ORDER");
-        Table there = new Table("/other/order.table", "T_ORDER", "", null, "TABLE", null);
-        there.updateKey();
-        when(service.getAll()).thenReturn(List.of(moved, there));
+        when(service.isDeclaredElsewhere(moved)).thenReturn(true);
         synchronizer.cleanup(moved);
         verify(service).delete(moved);
 

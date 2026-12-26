@@ -15,12 +15,16 @@ import org.eclipse.dirigible.components.data.structures.repository.ViewRepositor
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
+
 /**
  * Processing the Views Service incoming requests.
  */
 @Service
 @Transactional
 public class ViewService extends BaseArtefactService<View, Long> {
+
+    private final ViewRepository repository;
 
     /**
      * Instantiates a new view service.
@@ -29,6 +33,29 @@ public class ViewService extends BaseArtefactService<View, Long> {
      */
     public ViewService(ViewRepository repository) {
         super(repository);
+        this.repository = repository;
+    }
+
+    /**
+     * Whether another file, or the same one under another key, declares a view of that name. The case
+     * does not count: some databases do not tell such views apart.
+     *
+     * @param view the view that is no longer declared
+     * @return true, if the view in the database is another artefact's
+     */
+    public boolean isDeclaredElsewhere(View view) {
+        return repository.existsByNameIgnoreCaseAndKeyNotAndRetiredFromIsNull(view.getName(), view.getKey());
+    }
+
+    /**
+     * The views a schema file no longer declares, still to be dropped.
+     *
+     * @param location the location of the file
+     * @param dataSource the name of the data source they were created in
+     * @return the views
+     */
+    public List<View> findRetired(String location, String dataSource) {
+        return repository.findByLocationAndRetiredFromAndSchemaReferenceIsNull(location, dataSource);
     }
 
 }

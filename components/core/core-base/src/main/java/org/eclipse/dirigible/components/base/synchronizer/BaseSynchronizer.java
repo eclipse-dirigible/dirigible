@@ -148,7 +148,9 @@ public abstract class BaseSynchronizer<A extends Artefact, ID> implements Synchr
      * Records each tenant's outcome in the {@link TenantArtefactLedger}, and keeps the shared row from
      * reading as a success while a tenant failed: every tenant completes the artefact on the same
      * object, so the state the row carries is the one the LAST tenant registered, and a tenant that
-     * succeeded after another one failed would otherwise hide the failure (#7776).
+     * succeeded after another one failed would otherwise hide the failure (#7776). A tenant for which
+     * the phase changed nothing registered nothing: the artefact is left in the state an earlier tenant
+     * gave its row, not in the one it was handed to the last tenant in.
      *
      * @param artefact the artefact
      * @param errorBefore the error of the artefact before the phase
@@ -160,6 +162,7 @@ public abstract class BaseSynchronizer<A extends Artefact, ID> implements Synchr
         List<String> failures = new ArrayList<>();
         boolean fatal = false;
         boolean reasonUnchanged = false;
+        TenantOutcome registered = null;
         for (TenantResult<TenantOutcome> result : results) {
             TenantOutcome outcome = result.getResult();
             if (outcome.lifecycle() == null) {
@@ -167,6 +170,9 @@ public abstract class BaseSynchronizer<A extends Artefact, ID> implements Synchr
             }
             String tenantId = result.getTenant()
                                     .getId();
+            if (outcome.registered()) {
+                registered = outcome;
+            }
             if (!outcome.repeated()) {
                 ledger.ifPresent(l -> record(l, artefact, tenantId, outcome));
             }
@@ -176,6 +182,10 @@ public abstract class BaseSynchronizer<A extends Artefact, ID> implements Synchr
                         && errorBefore.equals(outcome.error());
                 fatal |= ArtefactLifecycle.FATAL == outcome.lifecycle();
             }
+        }
+        if (registered != null && registered.lifecycle() != artefact.getLifecycle()) {
+            artefact.setLifecycle(registered.lifecycle());
+            artefact.setError(registered.error() == null ? "" : registered.error());
         }
         if (!failures.isEmpty() && !isFailure(artefact.getLifecycle())) {
             // a retry that registered no reason left the one of the row, which names the tenants already
@@ -213,23 +223,25 @@ public abstract class BaseSynchronizer<A extends Artefact, ID> implements Synchr
      * @param repeated whether the retry of a failure is still failed: the tenant's record stays the one
      *        of the phase that did the work, while the shared row must go on reading as a failure, or
      *        nothing would retry it (#9860)
+     * @param registered whether the phase gave the artefact another state for the tenant, which its row
+     *        carries since
      */
-    private record TenantOutcome(boolean completed, ArtefactLifecycle lifecycle, String error, boolean repeated) {
+    private record TenantOutcome(boolean completed, ArtefactLifecycle lifecycle, String error, boolean repeated, boolean registered) {
 
         static TenantOutcome of(boolean completed, ArtefactLifecycle before, Artefact artefact, ArtefactPhase flow) {
             ArtefactLifecycle after = artefact.getLifecycle();
             if (after != before) {
-                return new TenantOutcome(completed, after, isFailure(after) ? artefact.getError() : null, false);
+                return new TenantOutcome(completed, after, isFailure(after) ? artefact.getError() : null, false, true);
             }
             if (!completed && isFailure(before)) {
-                return new TenantOutcome(false, before, artefact.getError(), true);
+                return new TenantOutcome(false, before, artefact.getError(), true, false);
             }
             if (!completed) {
                 String error = artefact.getError();
                 return new TenantOutcome(false, ArtefactLifecycle.FAILED,
-                        error == null || error.isBlank() ? "Not completed in phase [" + flow + "]" : error, false);
+                        error == null || error.isBlank() ? "Not completed in phase [" + flow + "]" : error, false, false);
             }
-            return new TenantOutcome(true, null, null, false);
+            return new TenantOutcome(true, null, null, false, false);
         }
     }
 
