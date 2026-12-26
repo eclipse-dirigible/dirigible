@@ -52,8 +52,11 @@ public class Schema extends Artefact {
     @Expose
     private List<Table> tables = new ArrayList<Table>();
 
-    /** The views. */
-    @OneToMany(mappedBy = "schemaReference", fetch = FetchType.EAGER, cascade = CascadeType.ALL)
+    /**
+     * The views; one the file no longer declares leaves its row, or it would be created again for a new
+     * tenant.
+     */
+    @OneToMany(mappedBy = "schemaReference", fetch = FetchType.EAGER, cascade = CascadeType.ALL, orphanRemoval = true)
     @Expose
     private List<View> views = new ArrayList<View>();
 

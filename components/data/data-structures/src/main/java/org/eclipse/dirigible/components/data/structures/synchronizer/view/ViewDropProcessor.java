@@ -15,7 +15,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 
 /**
@@ -26,43 +28,54 @@ public class ViewDropProcessor {
     /** The Constant logger. */
     private static final Logger logger = LoggerFactory.getLogger(ViewDropProcessor.class);
 
+    /** The metadata type of a view, which no table is reported under. */
+    private static final String[] VIEW_TYPE = {"VIEW"};
+
     /**
-     * Execute the corresponding statement.
+     * Drops the view. Nothing is done where the database holds no view of that name - a table of the
+     * same name is never touched. The drop is never a cascade: a view another object reads is refused
+     * by the database.
      *
      * @param connection the connection
      * @param viewModel the view model
-     * @throws SQLException the SQL exception
+     * @throws SQLException the refusal, naming the view and carrying the database's reason
      */
     public static void execute(Connection connection, View viewModel) throws SQLException {
-        String viewName = "\"" + viewModel.getName() + "\"";
-
-        if (logger.isInfoEnabled()) {
-            logger.info("Processing Drop View: " + viewName);
+        logger.info("Processing Drop View: [{}]", viewModel.getName());
+        if (!exists(connection, viewModel.getName())) {
+            return;
         }
-        if (SqlFactory.getNative(connection)
-                      .existsTable(connection, viewName)) {
-            String sql = SqlFactory.getNative(connection)
-                                   .drop()
-                                   .view(viewName)
-                                   .build();
-            if (logger.isInfoEnabled()) {
-                logger.info(sql);
+        String sql = SqlFactory.getNative(connection)
+                               .drop()
+                               .view("\"" + viewModel.getName() + "\"")
+                               .build();
+        logger.info(sql);
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.executeUpdate();
+        } catch (SQLException e) {
+            if (!exists(connection, viewModel.getName())) {
+                logger.debug("View [{}] was dropped by another instance meanwhile", viewModel.getName(), e);
+                return;
             }
-            PreparedStatement statement = connection.prepareStatement(sql);
-            try {
-                statement.executeUpdate();
-            } catch (SQLException e) {
-                if (logger.isErrorEnabled()) {
-                    logger.error(sql);
-                }
-                if (logger.isErrorEnabled()) {
-                    logger.error(e.getMessage(), e);
-                }
-            } finally {
-                if (statement != null) {
-                    statement.close();
+            throw new SQLException("Failed to drop view [" + viewModel.getName() + "]: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Whether the connection's schema holds a view of exactly this name. The metadata lookup takes the
+     * name as a pattern, in which an underscore matches any character, so what it finds is compared.
+     */
+    private static boolean exists(Connection connection, String name) throws SQLException {
+        DatabaseMetaData metadata = connection.getMetaData();
+        boolean caseSensitive = metadata.supportsMixedCaseQuotedIdentifiers();
+        try (ResultSet views = metadata.getTables(null, connection.getSchema(), name, VIEW_TYPE)) {
+            while (views.next()) {
+                String found = views.getString("TABLE_NAME");
+                if (caseSensitive ? name.equals(found) : name.equalsIgnoreCase(found)) {
+                    return true;
                 }
             }
+            return false;
         }
     }
 

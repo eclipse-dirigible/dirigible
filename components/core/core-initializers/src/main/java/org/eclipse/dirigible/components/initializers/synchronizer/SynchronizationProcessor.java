@@ -404,6 +404,8 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
         // Sampled before the walk, compared at cleanup: a publish that came and went while this pass
         // ran is as dangerous as one still in flight.
         long mutationsBeforePass = registryMutationTracker.completedMutations();
+        // The artefacts whose source is gone and whose cleanup a collaborator refused (#9845).
+        List<RefusedCleanup> refusedCleanups = new ArrayList<>();
 
         try {
 
@@ -493,10 +495,9 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
                                         artefact.getLocation());
                                 remaining.put(artefact.getKey(), artefact);
                             } else {
-                                synchronizer.cleanup(artefact);
-                                missingEngineFailures.remove(artefact.getKey());
-                                if (synchronizer.multitenantExecution()) {
-                                    forgetTenantOutcomes(artefact);
+                                cleanup(synchronizer, artefact);
+                                if (synchronizer.isCleanupRefused(artefact)) {
+                                    refusedCleanups.add(new RefusedCleanup(synchronizer, artefact));
                                 }
                             }
                         } else {
@@ -507,6 +508,14 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
                         }
                     }
                 }
+            }
+            retryRefusedCleanups(refusedCleanups);
+            // What is still refused stays registered, reported and retried like any other failure.
+            for (RefusedCleanup refused : refusedCleanups) {
+                remaining.put(refused.artefact()
+                                     .getKey(),
+                        refused.artefact());
+                failedArtefacts.add(refused.artefact());
             }
             // Reflect the outcome in the Problems view: a failure (a deploy or parse that could not
             // reconcile) becomes a problem the developer sees, and a healed or removed artefact's
@@ -552,7 +561,7 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
             }
             logger.debug("Processing synchronizers done. {} artefacts processed in total. {} ({}/{}) successful, {} failed and {} fatal.",
                     artefacts.size(), countCreated + countUpdated, countCreated, countUpdated, countFailed, countFatal);
-            scheduleFailedRetry(countFailed);
+            scheduleFailedRetry(countFailed + refusedCleanups.size());
             // clear maps
             definitions.clear();
             artefacts.clear();
@@ -565,6 +574,38 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
             // INITIALIZING forever - one broken pass blocks traffic no more than one broken artefact.
             org.eclipse.dirigible.components.base.readiness.PlatformReadiness.getInstance()
                                                                              .passCompleted(getErrors().size());
+        }
+    }
+
+    /** An artefact whose source is gone and whose cleanup a collaborator refused. */
+    private record RefusedCleanup(Synchronizer<Artefact, ?> synchronizer, Artefact artefact) {
+    }
+
+    private void cleanup(Synchronizer<Artefact, ?> synchronizer, Artefact artefact) {
+        synchronizer.cleanup(artefact);
+        missingEngineFailures.remove(artefact.getKey());
+        // one that stays registered, refused or left to another instance, keeps its outcomes
+        if (synchronizer.multitenantExecution() && synchronizer.getService()
+                                                               .findByKey(artefact.getKey()) == null) {
+            forgetTenantOutcomes(artefact);
+        }
+    }
+
+    /**
+     * Attempts the refused cleanups again as long as one of them succeeds: the artefacts of a removed
+     * project are cleaned up in no particular order, so a view may be refused only because the view
+     * reading it was still to be dropped.
+     *
+     * @param refusedCleanups the refused cleanups, left with those refused to the end
+     */
+    private void retryRefusedCleanups(List<RefusedCleanup> refusedCleanups) {
+        boolean progress = !refusedCleanups.isEmpty();
+        while (progress) {
+            progress = refusedCleanups.removeIf(refused -> {
+                cleanup(refused.synchronizer(), refused.artefact());
+                return !refused.synchronizer()
+                               .isCleanupRefused(refused.artefact());
+            });
         }
     }
 
@@ -797,7 +838,7 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
     /**
      * Arms the next FAILED retry after a pass, or disarms it when the pass left nothing FAILED.
      *
-     * @param countFailed the artefacts the pass left FAILED
+     * @param countFailed the artefacts the pass left FAILED, those whose cleanup was refused included
      */
     private void scheduleFailedRetry(int countFailed) {
         if (countFailed == 0) {
