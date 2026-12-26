@@ -29,9 +29,9 @@ import org.flowable.common.engine.impl.interceptor.CommandContext;
  * a user task that of the task ({@link TaskCompletionLock}), both until they end.
  *
  * <p>
- * {@link #lock} never waits for a row, on any database: it takes all of them or fails. So it adds
- * no deadlock, whatever the order in which the engine writes the same rows, and no lock or
- * statement timeout of the database plays a part.
+ * {@link #lock} does not wait for a row: it takes all of them or fails. So it adds no deadlock,
+ * whatever the order in which the engine writes the same rows, and no lock or statement timeout of
+ * the database plays a part. That is tested on H2 and PostgreSQL only.
  */
 final class ProcessInstanceRows {
 
@@ -43,15 +43,15 @@ final class ProcessInstanceRows {
     private static final Set<String> LOCKED_SQL_STATES = Set.of("HYT00", "55P03");
     /** The same as error codes, where the SQL state says less: MySQL's, MariaDB's and SQL Server's. */
     private static final Set<Integer> LOCKED_ERROR_CODES = Set.of(3572, 1205, 1222);
-    /** The class of the SQL states of a statement the database does not understand. */
-    private static final String SYNTAX_ERROR_CLASS = "42";
+    /** The error code of MySQL and MariaDB for a statement they do not understand. */
+    private static final int MYSQL_SYNTAX_ERROR = 1064;
 
     /** Another transaction holds one of the rows. */
     static final class HeldException extends FlowableException {
 
         private static final long serialVersionUID = 1L;
 
-        private HeldException(String table, SQLException cause) {
+        HeldException(String table, SQLException cause) {
             super("A row of [" + table + "] is held by another transaction", cause);
             setLogged(false);
         }
@@ -114,8 +114,7 @@ final class ProcessInstanceRows {
             if (LOCKED_SQL_STATES.contains(ex.getSQLState()) || LOCKED_ERROR_CODES.contains(ex.getErrorCode())) {
                 throw new HeldException(table, ex);
             }
-            if (ex.getSQLState() != null && ex.getSQLState()
-                                              .startsWith(SYNTAX_ERROR_CLASS)) {
+            if (ex.getErrorCode() == MYSQL_SYNTAX_ERROR) {
                 throw new FlowableException(
                         "The database of the process engine cannot lock a row without waiting for it (NOWAIT), which the suspension of a running process instance needs. MySQL can from version 8.0.1 on, MariaDB from 10.3 on.",
                         ex);

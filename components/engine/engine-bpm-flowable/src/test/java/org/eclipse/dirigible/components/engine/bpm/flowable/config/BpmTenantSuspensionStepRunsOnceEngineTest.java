@@ -27,6 +27,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -520,6 +521,86 @@ class BpmTenantSuspensionStepRunsOnceEngineTest {
         assertFalse(suspending.isDone());
         only.letGo();
         suspending.join();
+    }
+
+    /**
+     * As a complete export does: an instance that goes on calls another one just when the suspension
+     * asks who goes on, so the answer does not name it. It must not be suspended.
+     */
+    @Test
+    void aProcessCalledWhileTheSuspensionAsksWhoGoesOnGoesOn() {
+        startEngine(true, true, process("copy", step("before"), call("part"), step("after")),
+                process("part", "<userTask id='approve'/>", step("copied")));
+        HeldStep before = new HeldStep("before");
+        ProcessInstance copy = start("copy");
+        before.awaitRunning();
+        suspension = suspensionThatMeetsACall(copy, before, 1);
+
+        suspension.suspend(ACME);
+
+        assertFalse(isSuspended(copy));
+        engine.getTaskService()
+              .complete(engine.getTaskService()
+                              .createTaskQuery()
+                              .processInstanceId(called(copy).getFirst())
+                              .singleResult()
+                              .getId());
+        awaitFinished(copy);
+        assertEquals(List.of("before", "copied", "after"), StepDelegate.RAN);
+    }
+
+    /**
+     * As above in a later pass, while the steps of the tenant are held back already: the first one of
+     * the called process is refused until the suspension has asked again.
+     */
+    @Test
+    void aProcessCalledInALaterPassGoesOnWhileTheSuspensionWaits() {
+        startEngine(true, true, process("plain", step("only")), process("copy", step("before"), call("part"), step("after")),
+                process("part", step("first"), step("second")));
+        HeldStep only = new HeldStep("only");
+        ProcessInstance plain = start("plain");
+        only.awaitRunning();
+        HeldStep before = new HeldStep("before");
+        ProcessInstance copy = start("copy");
+        before.awaitRunning();
+        suspension = suspensionThatMeetsACall(copy, before, 3);
+
+        CompletableFuture<Void> suspending = suspendMeanwhile();
+
+        awaitFinished(copy);
+        assertFalse(suspending.isDone());
+        only.letGo();
+        suspending.join();
+        suspension.resume(ACME);
+        awaitFinished(plain);
+        assertEquals(List.of("only", "before", "first", "second", "after"), StepDelegate.RAN);
+    }
+
+    /**
+     * The instance goes on, and calls the other process while the suspension asks for the n-th time.
+     */
+    private BpmTenantSuspension suspensionThatMeetsACall(ProcessInstance caller, HeldStep before, int call) {
+        AtomicInteger asked = new AtomicInteger();
+        return new BpmTenantSuspension(engine, tenants, List.of(tenantId -> {
+            Set<String> goOn = new HashSet<>(called(caller));
+            goOn.add(caller.getId());
+            if (asked.incrementAndGet() == call) {
+                before.letGo();
+                await().atMost(LONG_ENOUGH)
+                       .until(() -> !called(caller).isEmpty());
+            }
+            return goOn;
+        }));
+    }
+
+    private List<String> called(ProcessInstance caller) {
+        return engine.getRuntimeService()
+                     .createProcessInstanceQuery()
+                     .superProcessInstanceId(caller.getId())
+                     .list()
+                     .stream()
+                     .map(ProcessInstance::getId)
+                     .toList();
     }
 
     /** Steps that run beside each other: they hold nothing in the database. */

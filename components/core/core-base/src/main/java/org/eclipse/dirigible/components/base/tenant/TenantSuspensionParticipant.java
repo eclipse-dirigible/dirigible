@@ -16,10 +16,11 @@ package org.eclipse.dirigible.components.base.tenant;
  * <p>
  * Suspending (the tenant provisioning API's {@code PUT tenants/{id}/status} with {@code SUSPENDED})
  * saves the tenant {@code SUSPENDED} first and then runs every participant's {@link #suspend} in
- * {@link #order() order}. Resuming runs every {@link #resume} in reverse order while the tenant is
- * still {@code SUSPENDED}, saves it {@code PROVISIONED}, and then calls every {@link #resumed}.
- * Each module that runs something per tenant contributes its own participant, so the module that
- * owns the suspension depends on none of them.
+ * {@link #order() order}. Resuming runs every {@link #resume} in {@link #resumeOrder() its order},
+ * the reverse one by default, while the tenant is still {@code SUSPENDED}, saves it
+ * {@code PROVISIONED}, and then calls every {@link #resumed}. Each module that runs something per
+ * tenant contributes its own participant, so the module that owns the suspension depends on none of
+ * them.
  *
  * <p>
  * A participant <b>stops the runtime and deletes no definition</b>: a paused job, a stopped
@@ -35,11 +36,21 @@ package org.eclipse.dirigible.components.base.tenant;
 public interface TenantSuspensionParticipant {
 
     /**
-     * Where this participant runs: lower first on suspend, higher first on resume.
+     * Where this participant runs on suspend: lower first.
      *
      * @return the order
      */
     int order();
+
+    /**
+     * Where this participant runs on resume: lower first. The reverse of the suspend by default; one
+     * whose work needs that of the others comes last in both directions.
+     *
+     * @return the order
+     */
+    default int resumeOrder() {
+        return -order();
+    }
 
     /**
      * Stops this participant's work of the tenant; idempotent. The tenant is already saved

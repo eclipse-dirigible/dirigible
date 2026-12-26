@@ -63,18 +63,22 @@ class TenantSuspensionServiceTest {
     void wire() {
         jobs = new RecordingParticipant("jobs", 100);
         listeners = new RecordingParticipant("listeners", 200);
-        TenantRegistrationService registrationService = new TenantRegistrationService(tenantService,
-                mock(TenantInitializationStatusCalculator.class), new DefaultTenantGuard("default-tenant"));
         // registered out of order on purpose: the service sorts them
-        TenantResumeGuard guard = tenantId -> resumeRefusals.stream()
-                                                            .findFirst();
-        service = new TenantSuspensionService(tenantService, registrationService, List.of(listeners, jobs),
-                new DefaultTenantGuard("default-tenant"), List.of(guard));
+        service = service(List.of(listeners, jobs));
         when(tenantService.save(any())).thenAnswer(invocation -> {
             Tenant saved = invocation.getArgument(0);
             calls.add("save " + saved.getStatus());
             return saved;
         });
+    }
+
+    private TenantSuspensionService service(List<TenantSuspensionParticipant> participants) {
+        TenantRegistrationService registrationService = new TenantRegistrationService(tenantService,
+                mock(TenantInitializationStatusCalculator.class), new DefaultTenantGuard("default-tenant"));
+        TenantResumeGuard guard = tenantId -> resumeRefusals.stream()
+                                                            .findFirst();
+        return new TenantSuspensionService(tenantService, registrationService, participants, new DefaultTenantGuard("default-tenant"),
+                List.of(guard));
     }
 
     @Test
@@ -196,6 +200,45 @@ class TenantSuspensionServiceTest {
         service.changeStatus("acme", TenantStatus.PROVISIONED);
         assertEquals(TenantStatus.PROVISIONED, tenant.getStatus());
         assertEquals(List.of("resume listeners", "resume jobs", "save PROVISIONED", "resumed jobs", "resumed listeners"), calls);
+    }
+
+    /**
+     * The processes come last in both directions: what a resumed step publishes needs the listeners.
+     * When they fail to resume, the others run for a tenant that is still suspended, until either
+     * request is repeated.
+     */
+    @Test
+    void aParticipantThatResumesLastRunsAfterTheOthersInBothDirections() {
+        RecordingParticipant processes = new RecordingParticipant("processes", 300) {
+            @Override
+            public int resumeOrder() {
+                return order();
+            }
+        };
+        service = service(List.of(processes, listeners, jobs));
+        Tenant tenant = known("acme", TenantStatus.PROVISIONED);
+        List<String> suspends = List.of("suspend jobs", "suspend listeners", "suspend processes");
+        List<String> resumes = List.of("resume listeners", "resume jobs", "resume processes");
+
+        service.changeStatus("acme", TenantStatus.SUSPENDED);
+        assertEquals(suspends, calls.subList(1, calls.size()));
+
+        calls.clear();
+        processes.failNext = true;
+        ResponseStatusException stopped =
+                assertThrows(ResponseStatusException.class, () -> service.changeStatus("acme", TenantStatus.PROVISIONED));
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, stopped.getStatusCode());
+        assertEquals(resumes, calls);
+        assertEquals(TenantStatus.SUSPENDED, tenant.getStatus());
+
+        calls.clear();
+        service.changeStatus("acme", TenantStatus.SUSPENDED);
+        assertEquals(suspends, calls, "a repeated suspend stops what the failed resume had started");
+
+        calls.clear();
+        service.changeStatus("acme", TenantStatus.PROVISIONED);
+        assertEquals(resumes, calls.subList(0, 3));
+        assertEquals("save PROVISIONED", calls.get(3));
     }
 
     /** The tenant is running once saved; a hook that fails then is left to its own next pass. */
@@ -329,7 +372,7 @@ class TenantSuspensionServiceTest {
     }
 
     /** A participant that records its runs, and can fail once. */
-    private final class RecordingParticipant implements TenantSuspensionParticipant {
+    private class RecordingParticipant implements TenantSuspensionParticipant {
 
         private final String name;
         private final int order;

@@ -69,8 +69,10 @@ class BpmTenantSuspension implements TenantSuspensionParticipant {
     private static final Logger LOGGER = LoggerFactory.getLogger(BpmTenantSuspension.class);
 
     /**
-     * The order of this participant: after the others, as jobs and listeners start processes, and as it
-     * may stop at a step that does not end, which must not keep the others from stopping.
+     * The order of this participant, in both directions: after the others. Jobs and listeners start
+     * processes, and a suspension may stop at a step that does not end, which must not keep the others
+     * from stopping. The steps that go on after a resume send messages, which a topic keeps only for a
+     * listener that is there.
      */
     static final int ORDER = 200;
 
@@ -150,6 +152,11 @@ class BpmTenantSuspension implements TenantSuspensionParticipant {
         return ORDER;
     }
 
+    @Override
+    public int resumeOrder() {
+        return ORDER;
+    }
+
     /**
      * Suspends the tenant's active instances, pass by pass until none is left: one that is at work is
      * passed over, and one that was being started by a step is in the next listing. Not covered is what
@@ -179,9 +186,14 @@ class BpmTenantSuspension implements TenantSuspensionParticipant {
         int suspended = 0;
         while (true) {
             requireCurrent(tenantId, suspension);
+            // listed before the exemptions are asked for: an instance that goes on may call another one at
+            // any moment, and one that is listed here is known to them
+            List<ProcessInstance> listed = active(tenantId);
             Set<String> exempt = exemptOf(tenantId);
             runningSteps.pause(tenantId, exempt);
-            List<ProcessInstance> active = active(tenantId, exempt);
+            List<ProcessInstance> active = listed.stream()
+                                                 .filter(instance -> !exempt.contains(instance.getId()))
+                                                 .toList();
             if (active.isEmpty()) {
                 LOGGER.info("Suspended [{}] process instance(s) of tenant [{}]; [{}] are named to go on while it is suspended.", suspended,
                         LogSanitizer.sanitize(tenantId), exempt.size());
@@ -240,15 +252,14 @@ class BpmTenantSuspension implements TenantSuspensionParticipant {
         return exempt;
     }
 
-    /** The active instances to suspend, the called ones first. */
-    private List<ProcessInstance> active(String tenantId, Set<String> exempt) {
+    /** The active instances, the called ones first. */
+    private List<ProcessInstance> active(String tenantId) {
         return processEngine.getRuntimeService()
                             .createProcessInstanceQuery()
                             .processInstanceTenantId(tenantId)
                             .active()
                             .list()
                             .stream()
-                            .filter(instance -> !exempt.contains(instance.getId()))
                             .sorted(Comparator.comparing(instance -> instance.getSuperExecutionId() == null))
                             .toList();
     }
@@ -415,7 +426,8 @@ class BpmTenantSuspension implements TenantSuspensionParticipant {
             try {
                 return change.get();
             } catch (RuntimeException ex) {
-                if (!isLostToConcurrentTransaction(ex) || attempt == BpmProviderFlowable.CONCURRENT_TRANSACTION_ATTEMPTS
+                if (ex instanceof HeldException || !isLostToConcurrentTransaction(ex)
+                        || attempt == BpmProviderFlowable.CONCURRENT_TRANSACTION_ATTEMPTS
                         || !BpmProviderFlowable.pauseBeforeRetry(attempt)) {
                     throw ex;
                 }

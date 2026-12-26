@@ -46,10 +46,11 @@ import org.springframework.web.server.ResponseStatusException;
  * {@link TenantSuspensionParticipant} stops its work of the tenant, lower order first.
  *
  * <p>
- * <b>Resume: the participants first, then the status.</b> Every participant restarts its work in
- * reverse order while the tenant is still suspended, then the tenant is saved
- * {@link TenantStatus#PROVISIONED} and every participant is told it is running again, which is how
- * the work that reaches tenants through the provisioned fan-out only is picked up at once.
+ * <b>Resume: the participants first, then the status.</b> Every participant restarts its work, in
+ * reverse order unless it asks for another one, while the tenant is still suspended, then the
+ * tenant is saved {@link TenantStatus#PROVISIONED} and every participant is told it is running
+ * again, which is how the work that reaches tenants through the provisioned fan-out only is picked
+ * up at once.
  *
  * <p>
  * A participant that throws stops the run with a 500 naming it. The tenant is left as it was:
@@ -84,6 +85,9 @@ class TenantSuspensionService {
 
     /** Every participant, in the order they suspend. */
     private final List<TenantSuspensionParticipant> participants;
+
+    /** Every participant, in the order they resume. */
+    private final List<TenantSuspensionParticipant> resumingParticipants;
 
     /** Keeps the default tenant out of this API: it can never be suspended. */
     private final DefaultTenantGuard defaultTenantGuard;
@@ -132,6 +136,10 @@ class TenantSuspensionService {
         this.participants = participants.stream()
                                         .sorted(Comparator.comparingInt(TenantSuspensionParticipant::order))
                                         .toList();
+        this.resumingParticipants = this.participants.reversed()
+                                                     .stream()
+                                                     .sorted(Comparator.comparingInt(TenantSuspensionParticipant::resumeOrder))
+                                                     .toList();
         this.defaultTenantGuard = defaultTenantGuard;
     }
 
@@ -246,7 +254,7 @@ class TenantSuspensionService {
             // asked before anything is started: a refused tenant stays suspended as a whole
             requireNoRefusal(tenant);
         }
-        for (TenantSuspensionParticipant participant : participants.reversed()) {
+        for (TenantSuspensionParticipant participant : resumingParticipants) {
             run(participant, tenantId, "Resuming", before, () -> participant.resume(tenantId));
         }
         Tenant resumed = tenant;
