@@ -47,7 +47,8 @@ import io.restassured.config.RestAssuredConfig;
  * generated, published and read over HTTP on the database the suite runs on: the trial balance, the
  * balances of a counterparty, a cash movement whose filter is an {@code OR}, and the general
  * ledger. Entries booked after the window change neither rows nor totals nor the count, and an
- * account used only after it is not listed.
+ * account used only after it is not listed. An entry whose counter side totals zero is counted once
+ * in the general ledger, and its cash is in the cash-flow statement.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IntentBalanceWindowIT extends IntegrationTest {
@@ -60,6 +61,7 @@ class IntentBalanceWindowIT extends IntegrationTest {
     private static final String CUSTOMER_BALANCES = REPORTS + "customerbalances/api/reports/CustomerBalancesController";
     private static final String CASH_MOVEMENT = REPORTS + "cashmovement/api/reports/CashMovementController";
     private static final String GENERAL_LEDGER = REPORTS + "generalledger/api/reports/GeneralLedgerController";
+    private static final String CASH_FLOW = REPORTS + "cashflow/api/reports/CashFlowController";
     private static final List<String> BALANCES = List.of(TRIAL_BALANCE, CUSTOMER_BALANCES, CASH_MOVEMENT, GENERAL_LEDGER);
     private static final long TIMEOUT_SECONDS = 90;
     private static final RestAssuredConfig EXACT = RestAssuredConfig.config()
@@ -127,6 +129,19 @@ class IntentBalanceWindowIT extends IntegrationTest {
                 credit: credit
                 dimensions: [Account.code]
                 correspondence: Account.code
+              - name: CashFlow
+                kind: statement
+                source: JournalEntryItem
+                date: JournalEntry.entryDate
+                debit: debit
+                credit: credit
+                account: Account.code
+                cashAccounts: "50*"
+                lines:
+                  - { code: IN,    label: Receipts from customers, accounts: "41*", measure: periodCredit }
+                  - { code: OUT,   label: Payments to customers,   accounts: "41*", measure: periodDebit }
+                  - { code: SALES, label: Cash sales,              accounts: "70*", measure: periodCredit }
+                  - { code: NET,   label: Net cash flow,           sum: [IN, SALES], less: [OUT] }
             """;
 
     @Autowired
@@ -218,6 +233,24 @@ class IntentBalanceWindowIT extends IntegrationTest {
         Map<String, Object> faced = row(august, "Account Code", "601");
         assertNull(faced.get("Correspondent Account Code"));
         assertAmount("5", faced, "Debit");
+
+        // The cash of an entry whose sides both total zero is attributed to the postings beside it, so
+        // the statement adds up to the change in the cash accounts (#9856).
+        int refund = createRecord(API + "/journalentry/JournalEntryController", "{\"EntryDate\":\"2026-09-10\"}");
+        line = "{\"JournalEntry\":" + refund + ",\"Customer\":" + acme + ",\"Account\":";
+        createRecord(items, line + cash + ",\"Debit\":5}");
+        createRecord(items, line + customers + ",\"Debit\":-5}");
+        createRecord(items, line + sales + ",\"Credit\":2}");
+        createRecord(items, line + sales + ",\"Credit\":-2}");
+        Map<String, Object> september = Map.of("fromDate", "2026-09-01", "toDate", "2026-09-30");
+        List<Map<String, Object>> flows = search(CASH_FLOW, september);
+        assertAmount("5", row(flows, "Code", "IN"), "Amount");
+        assertAmount("0", row(flows, "Code", "OUT"), "Amount");
+        assertAmount("0", row(flows, "Code", "SALES"), "Amount");
+        assertAmount("5", row(flows, "Code", "NET"), "Amount");
+        assertAmount("5", row(search(CASH_MOVEMENT, september), "Account Code", "501"), "Debit");
+        // 60 in January and 9 in June, with this one's 5.
+        assertAmount("74", row(search(CASH_FLOW, Map.of("fromDate", "2026-01-01", "toDate", "2026-12-31")), "Code", "NET"), "Amount");
     }
 
     private int account(String code) {

@@ -3165,11 +3165,11 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * entry's credit side by amount; cash paid is the cash credited, spread over its debit side. Over a
      * balanced entry (total debit {@code T} = total credit) the shares of the NON-cash postings add up
      * to exactly the entry's net cash movement: {@code (Dc * Cn - Cc * Dn) / T = Dc - Cc}, since
-     * {@code Cn = T - Cc} and {@code Dn = T - Dc}. That identity is what makes a complete cash-flow
-     * statement reconcile with the change in the cash accounts' balance, and it is why the share is
-     * taken over the WHOLE counter side, cash postings included: the cash postings' own shares are the
-     * transfers between cash accounts, which are no cash flow and are dropped by excluding the cash
-     * accounts from the ledger the lines read.
+     * {@code Cn = T - Cc} and {@code Dn = T - Dc} ({@link #cashShare} says what holds when {@code T} is
+     * zero). That identity is what makes a complete cash-flow statement reconcile with the change in
+     * the cash accounts' balance, and it is why the share is taken over the WHOLE counter side, cash
+     * postings included: the cash postings' own shares are the transfers between cash accounts, which
+     * are no cash flow and are dropped by excluding the cash accounts from the ledger the lines read.
      *
      * <p>
      * The per-entry totals are parameter-free, so they are the second structural view of the statement
@@ -3229,8 +3229,11 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         String viewName = IntentNaming.tableName(context, report.getName()) + "_CASH_TOTALS";
         Join join = new Join(viewName, CASH_TOTALS_ALIAS,
                 CASH_TOTALS_ALIAS + "." + quote(CASH_TOTALS_ENTRY) + " = " + entryColumn + " AND NOT " + isCash, "INNER");
-        String cashPaid = cashShare(debitAmount, CASH_TOTALS_CASH_CREDIT, CASH_TOTALS_TOTAL_DEBIT);
-        String cashReceived = cashShare(creditAmount, CASH_TOTALS_CASH_DEBIT, CASH_TOTALS_TOTAL_CREDIT);
+        boolean exact = isExact(source, report.getDebit()) && isExact(source, report.getCredit());
+        String cashPaid =
+                cashShare(debitAmount, creditAmount, CASH_TOTALS_CASH_CREDIT, CASH_TOTALS_TOTAL_DEBIT, CASH_TOTALS_TOTAL_CREDIT, exact);
+        String cashReceived =
+                cashShare(creditAmount, debitAmount, CASH_TOTALS_CASH_DEBIT, CASH_TOTALS_TOTAL_CREDIT, CASH_TOTALS_TOTAL_DEBIT, exact);
         return new CashBasis(new ViewArtifact(report.getName() + "CashTotals.view", viewName, view.toString()), join, cashPaid,
                 cashReceived);
     }
@@ -3238,11 +3241,38 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     /**
      * A posting's share of its entry's cash movement: its amount times the entry's cash on the opposite
      * side over the entry's total on its own side - multiplied before the division so the result
-     * carries no avoidable rounding. An entry whose side totals 0 attributes nothing.
+     * carries no avoidable rounding.
+     *
+     * <p>
+     * A side that totals zero has nothing to share the cash over (dirigible #9856). The cash is then on
+     * a side that totals zero too, since the entry balances, so the other postings of the cash's own
+     * side cancel it to the cent: each of them is attributed its own amount with the sign turned.
+     * Neither way leaves cash over, so the shares of a balanced entry add up to its net cash movement.
+     *
+     * @param amount the posting's amount on the side facing the cash
+     * @param cashSideAmount the posting's amount on the side the cash is on
+     * @param cashColumn the entry's cash
+     * @param totalColumn the entry's total on the side facing the cash
+     * @param cashSideTotalColumn the entry's total on the side the cash is on
+     * @param exact whether the amounts are stored exactly
      */
-    private static String cashShare(String amount, String cashColumn, String totalColumn) {
-        return "COALESCE(CAST(" + amount + " AS " + ALLOCATION_TYPE + ") * " + CASH_TOTALS_ALIAS + "." + quote(cashColumn) + " / NULLIF("
-                + CASH_TOTALS_ALIAS + "." + quote(totalColumn) + ", 0), 0)";
+    private static String cashShare(String amount, String cashSideAmount, String cashColumn, String totalColumn, String cashSideTotalColumn,
+            boolean exact) {
+        String cash = CASH_TOTALS_ALIAS + "." + quote(cashColumn);
+        String total = CASH_TOTALS_ALIAS + "." + quote(totalColumn);
+        String cashSideTotal = CASH_TOTALS_ALIAS + "." + quote(cashSideTotalColumn);
+        String divisor = exact ? "NULLIF(" + total + ", 0)" : "CASE WHEN " + entryTotal(total, false) + " <> 0 THEN " + total + " END";
+        return "COALESCE(CAST(" + amount + " AS " + ALLOCATION_TYPE + ") * " + cash + " / " + divisor + ", CASE WHEN "
+                + entryTotal(cashSideTotal, exact) + " = 0 AND " + entryTotal(cash, exact) + " <> 0 THEN -" + cashSideAmount
+                + " ELSE 0 END)";
+    }
+
+    /**
+     * An entry's total, to compare with zero: one of {@code double} amounts is rounded, as
+     * {@link #sideTotal} does, because it carries a remainder of its own.
+     */
+    private static String entryTotal(String total, boolean exact) {
+        return exact ? total : "ROUND(CAST(" + total + " AS " + ALLOCATION_TYPE + "), " + REMAINDER_DECIMALS + ")";
     }
 
     /**

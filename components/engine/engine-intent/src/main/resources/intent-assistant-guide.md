@@ -4402,7 +4402,11 @@ On the cash basis a line's accounts are the **counter-accounts**: `periodCredit`
 from them, `periodDebit` the cash paid to them. An entry whose cash covers only part of its counter
 side is spread over it by amount (100 cash against 75 receivable and 25 sales gives the customer 75
 and sales 25), so a complete statement's sections add up exactly to the change in the cash accounts'
-balance over the window. A transfer between two cash accounts is no cash flow, and an entry that
+balance over the window. An entry whose debits and credits each total zero has nothing to spread the
+cash over: the postings beside the cash on its own side are its counter-accounts (501 debit 5 against
+411 debit -5 is 5 received from the customer). A statement is complete when its lines select every
+counter-account in both directions - cash paid *to* customers needs a `periodDebit` line over `41*`.
+A transfer between two cash accounts is no cash flow, and an entry that
 touches no cash account is not read at all. **Rules:** only the four `period*` measures apply (a cash
 flow is a movement within the window); `date` must be a `<relation>.<field>` path over the source's
 relation to its journal entry, because the cash an entry moved is a fact about the entry; and the
