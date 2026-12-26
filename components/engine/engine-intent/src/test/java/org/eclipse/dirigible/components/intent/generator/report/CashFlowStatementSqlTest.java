@@ -17,6 +17,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -410,20 +411,8 @@ class CashFlowStatementSqlTest {
             statement.execute(SCHEMA[0]);
             statement.execute(SCHEMA[1]);
             statement.execute("double".equals(type) ? SCHEMA[2].replace("DECIMAL(19,2)", "DOUBLE PRECISION") : SCHEMA[2]);
-            for (String account : ("501 503 505 " + String.join(" ", COUNTER_ACCOUNTS)).split(" ")) {
-                statement.execute("INSERT INTO \"LEDGER_ACCOUNT\" VALUES (" + account + ", '" + account + "', NULL)");
-            }
-            int line = 0;
-            for (int entry = 0; entry < entries.size(); entry++) {
-                statement.execute("INSERT INTO \"LEDGER_JOURNAL_ENTRY\" VALUES (" + entry + ", DATE '2026-03-01')");
-                for (String posting : entries.get(entry)
-                                             .split(", ")) {
-                    String[] parts = posting.split(" ");
-                    String sides = "D".equals(parts[1]) ? parts[2] + ", NULL, " : "NULL, " + parts[2] + ", ";
-                    statement.execute(
-                            "INSERT INTO \"LEDGER_JOURNAL_ENTRY_ITEM\" VALUES (" + ++line + ", " + sides + entry + ", " + parts[0] + ")");
-                }
-            }
+            insertAccounts(connection);
+            insertEntries(connection, entries);
             for (Map.Entry<String, String> view : ReportIntentGenerator.buildViewsForTest(TestContexts.context(model), report)
                                                                        .entrySet()) {
                 statement.execute("CREATE VIEW \"" + view.getKey() + "\" AS " + view.getValue());
@@ -437,6 +426,39 @@ class CashFlowStatementSqlTest {
             }
         }
         return amounts;
+    }
+
+    private static void insertAccounts(Connection connection) throws SQLException {
+        try (PreparedStatement insert = connection.prepareStatement("INSERT INTO \"LEDGER_ACCOUNT\" VALUES (?, ?, NULL)")) {
+            for (String account : ("501 503 505 " + String.join(" ", COUNTER_ACCOUNTS)).split(" ")) {
+                insert.setInt(1, Integer.parseInt(account));
+                insert.setString(2, account);
+                insert.executeUpdate();
+            }
+        }
+    }
+
+    private static void insertEntries(Connection connection, List<String> entries) throws SQLException {
+        try (PreparedStatement header = connection.prepareStatement("INSERT INTO \"LEDGER_JOURNAL_ENTRY\" VALUES (?, DATE '2026-03-01')");
+                PreparedStatement item = connection.prepareStatement("INSERT INTO \"LEDGER_JOURNAL_ENTRY_ITEM\" VALUES (?, ?, ?, ?, ?)")) {
+            int line = 0;
+            for (int entry = 0; entry < entries.size(); entry++) {
+                header.setInt(1, entry);
+                header.executeUpdate();
+                for (String posting : entries.get(entry)
+                                             .split(", ")) {
+                    String[] parts = posting.split(" ");
+                    BigDecimal amount = new BigDecimal(parts[2]);
+                    boolean debit = "D".equals(parts[1]);
+                    item.setInt(1, ++line);
+                    item.setBigDecimal(2, debit ? amount : null);
+                    item.setBigDecimal(3, debit ? null : amount);
+                    item.setInt(4, entry);
+                    item.setInt(5, Integer.parseInt(parts[0]));
+                    item.executeUpdate();
+                }
+            }
+        }
     }
 
     private static void assertAmount(String expected, Map<String, BigDecimal> amounts, String code, String message) {
