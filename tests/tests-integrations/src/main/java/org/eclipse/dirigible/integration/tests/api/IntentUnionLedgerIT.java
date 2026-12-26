@@ -220,6 +220,26 @@ class IntentUnionLedgerIT extends IntegrationTest {
 
         assertGeneralLedger();
 
+        // A credit and its reversal in one entry (#9839): the debit counts once, facing no account, as in
+        // the plain balance. The account card still names the accounts of the other side.
+        int supplies = create(api + "/account/AccountController", "{\"Code\":\"6010\"}");
+        int vat = create(api + "/account/AccountController", "{\"Code\":\"4531\"}");
+        int costs = create(api + "/account/AccountController", "{\"Code\":\"6030\"}");
+        int reversed = create(entries, "{\"EntryDate\":\"2026-04-10\",\"Number\":4,\"DocumentNumber\":\"JV-4\"}");
+        create(items, item(reversed, supplies, "\"Debit\":5"));
+        create(items, item(reversed, vat, "\"Credit\":2"));
+        create(items, item(reversed, costs, "\"Credit\":-2"));
+        Map<String, String> ledger = generalLedger("2026-04-01", "2026-04-30");
+        ledger.keySet()
+              .removeIf(row -> !row.matches("(6010|4531|6030) / .*"));
+        assertEquals(Map.of("6010 / -", "0.00 0.00 5.00 0.00 5.00 0.00", //
+                "4531 / 6010", "0.00 0.00 0.00 2.00 0.00 2.00", //
+                "6030 / 6010", "0.00 0.00 0.00 -2.00 0.00 -2.00"), ledger);
+        assertEquals(totalsByAccount(TRIAL_BALANCE, "2026-04-01", "2026-04-30"),
+                totalsByAccount(GENERAL_LEDGER, "2026-04-01", "2026-04-30"), "the buckets of each account add up to its balance");
+        assertCells(Arrays.asList(null, "JournalEntryItem", 4, "JV-4", null, "4531, 6030"),
+                report(ANALYSIS, "2026-04-01", "2026-04-30", supplies).get(1));
+
         // An unreadable parameter is named in the reader's language, as the page labels its input (#9617).
         assertRefusedInBulgarian("fromDate", "„abc“ не е валидна стойност за „От дата“");
         assertRefusedInBulgarian("account", "„abc“ не е валидна стойност за „Сметка“");

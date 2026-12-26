@@ -33,10 +33,11 @@ import org.junit.jupiter.api.Test;
  * string assertion cannot vouch for.
  *
  * <p>
- * The ledger below is the four cases that matter: a simple entry (one line on each side), a
+ * The first ledger below is the four cases that matter: a simple entry (one line on each side), a
  * compound one (one debit line against two credit lines - the proportional split), a fully compound
  * one (two debit lines against two credit lines, where both sides are allocated at once), and a
- * one-sided entry with no counter side at all (the empty bucket the LEFT join keeps).
+ * one-sided entry with no counter side at all (the empty bucket the LEFT join keeps). The second is
+ * the entries whose counter side cancels out.
  */
 class CorrespondenceReconciliationTest {
 
@@ -92,6 +93,101 @@ class CorrespondenceReconciliationTest {
                 (9, NULL, 70, 4, 2), (10, NULL, 30, 4, 3);
             """;
 
+    /**
+     * Entries whose counter side cancels out, wholly or in part (dirigible #9839), with the amounts
+     * stored in the given type.
+     */
+    private static final String REVERSALS = DDL.substring(0, DDL.indexOf("INSERT INTO \"LEDGER_ACCOUNT\"")) + """
+            INSERT INTO "LEDGER_ACCOUNT" VALUES (1, '401'), (2, '4531'), (3, '603');
+            INSERT INTO "LEDGER_JOURNAL_ENTRY" VALUES (1, DATE '2026-03-01'), (2, DATE '2026-03-02'), (3, DATE '2026-03-03'),
+                (4, DATE '2026-03-04'), (5, DATE '2026-03-05');
+            -- entry 1: 401 debit 5 against a credit and its reversal
+            INSERT INTO "LEDGER_JOURNAL_ENTRY_ITEM" VALUES (1, 5, NULL, 1, 1), (2, NULL, 2, 1, 2), (3, NULL, -2, 1, 3);
+            -- entry 2, the mirror: 401 credit 7 against a debit and its reversal
+            INSERT INTO "LEDGER_JOURNAL_ENTRY_ITEM" VALUES (4, NULL, 7, 2, 1), (5, 3, NULL, 2, 2), (6, -3, NULL, 2, 3);
+            -- entry 3, a line carrying both amounts: the credits it faces cancel out, the debits are 30 and 10
+            INSERT INTO "LEDGER_JOURNAL_ENTRY_ITEM" VALUES (7, 90, 40, 3, 1), (8, 30, 20, 3, 2), (9, 10, -20, 3, 3);
+            -- entry 4, both signs without cancelling out: 401 debit 100 against 150 less 50
+            INSERT INTO "LEDGER_JOURNAL_ENTRY_ITEM" VALUES (10, 100, NULL, 4, 1), (11, NULL, 150, 4, 2), (12, NULL, -50, 4, 3);
+            -- entry 5: credits cancelling out that a floating sum leaves at 5.6E-17
+            INSERT INTO "LEDGER_JOURNAL_ENTRY_ITEM" VALUES (13, 1000, NULL, 5, 1), (14, NULL, 0.1, 5, 2), (15, NULL, 0.2, 5, 2),
+                (16, NULL, -0.3, 5, 3);
+            """;
+
+    /**
+     * Entry 6: three thirds of 10 and their reversal, which cancel out as floating numbers but leave a
+     * remainder once rounded.
+     */
+    private static final String THIRDS = """
+            INSERT INTO "LEDGER_JOURNAL_ENTRY" VALUES (6, DATE '2026-03-06');
+            INSERT INTO "LEDGER_JOURNAL_ENTRY_ITEM" VALUES (17, 100, NULL, 6, 1), (18, NULL, 1E1 / 3, 6, 2), (19, NULL, 1E1 / 3, 6, 2),
+                (20, NULL, 1E1 / 3, 6, 2), (21, NULL, -10, 6, 3);
+            """;
+
+    @Test
+    void anAmountWhoseCounterSideCancelsOutIsCountedOnce() throws Exception {
+        assertCountedOnce("DECIMAL(18,2)", "correspondence: account.code");
+    }
+
+    @Test
+    void floatingAmountsThatCancelOutAreNoCounterSideEither() throws Exception {
+        assertCountedOnce("DOUBLE PRECISION", "correspondence: account.code");
+    }
+
+    private static void assertCountedOnce(String amountType, String correspondence) throws Exception {
+        boolean floating = amountType.startsWith("DOUBLE");
+        try (Connection connection = DriverManager.getConnection("jdbc:h2:mem:", "sa", "");
+                Statement statement = connection.createStatement()) {
+            statement.execute(REVERSALS.replace("DECIMAL(18,2)", amountType));
+            if (floating) {
+                statement.execute(THIRDS);
+            }
+            for (Map.Entry<String, String> view : views(correspondence, floating).entrySet()) {
+                statement.execute("CREATE VIEW \"" + view.getKey() + "\" AS " + view.getValue());
+            }
+            String ledger = query(correspondence, floating);
+            for (boolean credit : new boolean[] {false, true}) {
+                assertEquals(totalsByAccount(statement, query("", floating), credit), totalsByAccount(statement, ledger, credit),
+                        "the buckets add up to the plain balance, credit: " + credit);
+            }
+
+            Map<String, BigDecimal> debits = bucketsOf(statement, ledger, "401", "Debit");
+            assertEquals(new BigDecimal(floating ? "1195.00" : "1095.00"), debits.get(null),
+                    "5, 90 and 1000 face nothing that adds up to an amount, nor does the 100 facing the thirds");
+            assertEquals(new BigDecimal("150.00"), debits.get("4531"), "100 splits over 150 less 50");
+            assertEquals(new BigDecimal("-50.00"), debits.get("603"));
+            Map<String, BigDecimal> credits = bucketsOf(statement, ledger, "401", "Credit");
+            assertEquals(new BigDecimal("7.00"), credits.get(null));
+            assertEquals(new BigDecimal("30.00"), credits.get("4531"), "the 40 of the line whose 90 faces nothing splits 30:10");
+            assertEquals(new BigDecimal("10.00"), credits.get("603"));
+        }
+    }
+
+    /** The row of an amount facing nothing names no counter-line - not the line's own values. */
+    @Test
+    void theBucketWithoutACounterAccountIsEmptyForEveryShapeOfTheAxis() throws Exception {
+        for (String axis : new String[] {"id", "account"}) {
+            String correspondence = "correspondence: " + axis;
+            try (Connection connection = DriverManager.getConnection("jdbc:h2:mem:", "sa", "");
+                    Statement statement = connection.createStatement()) {
+                statement.execute(REVERSALS);
+                for (Map.Entry<String, String> view : views(correspondence, false).entrySet()) {
+                    statement.execute("CREATE VIEW \"" + view.getKey() + "\" AS " + view.getValue());
+                }
+                int empty = 0;
+                try (ResultSet rows = statement.executeQuery(query(correspondence, false))) {
+                    while (rows.next()) {
+                        if ("401".equals(rows.getString("Account Code")) && rows.getString(2) == null) {
+                            empty++;
+                            assertEquals(0, new BigDecimal("1095").compareTo(rows.getBigDecimal("Debit")), axis);
+                        }
+                    }
+                }
+                assertEquals(1, empty, "one row without a counter-line under correspondence: " + axis);
+            }
+        }
+    }
+
     @Test
     void everyAccountsBucketsAddUpToItsPlainBalance() throws Exception {
         try (Connection connection = DriverManager.getConnection("jdbc:h2:mem:correspondence;DB_CLOSE_DELAY=-1", "sa", "");
@@ -115,7 +211,7 @@ class CorrespondenceReconciliationTest {
             // The compound entry splits 411's 300 by the counter-side amounts, the simple one attributes
             // its 100 whole, the one-sided entry's 50 lands in the empty bucket rather than vanishing, and
             // entry 4 splits 411's 60 as 42 / 18 - the counter side's own 70:30 proportion.
-            Map<String, BigDecimal> buckets = debitBucketsOf(statement, query("correspondence: account.code"), "411");
+            Map<String, BigDecimal> buckets = bucketsOf(statement, query("correspondence: account.code"), "411", "Debit");
             assertEquals(new BigDecimal("342.00"), buckets.get("702"));
             assertEquals(new BigDecimal("118.00"), buckets.get("4532"));
             assertEquals(new BigDecimal("50.00"), buckets.get(null));
@@ -123,7 +219,16 @@ class CorrespondenceReconciliationTest {
     }
 
     private static String query(String extra) {
-        IntentModel model = IntentParser.parse(LEDGER.replace("#EXTRA#", extra));
+        return query(extra, false);
+    }
+
+    private static IntentModel model(String extra, boolean floating) {
+        String ledger = LEDGER.replace("#EXTRA#", extra);
+        return IntentParser.parse(floating ? ledger.replace("type: decimal", "type: double") : ledger);
+    }
+
+    private static String query(String extra, boolean floating) {
+        IntentModel model = model(extra, floating);
         String query = (String) ReportIntentGenerator.buildForTest(TestContexts.context(model), model.getReports()
                                                                                                      .get(0))
                                                      .get("query");
@@ -134,7 +239,11 @@ class CorrespondenceReconciliationTest {
 
     /** The structural views the report emits next to its query - parameter-free, installed verbatim. */
     private static Map<String, String> views(String extra) {
-        IntentModel model = IntentParser.parse(LEDGER.replace("#EXTRA#", extra));
+        return views(extra, false);
+    }
+
+    private static Map<String, String> views(String extra, boolean floating) {
+        IntentModel model = model(extra, floating);
         return ReportIntentGenerator.buildViewsForTest(TestContexts.context(model), model.getReports()
                                                                                          .get(0));
     }
@@ -155,13 +264,13 @@ class CorrespondenceReconciliationTest {
         return totals;
     }
 
-    /** One account's period debit per correspondence bucket - null keyed for the empty bucket. */
-    private static Map<String, BigDecimal> debitBucketsOf(Statement statement, String query, String account) throws Exception {
+    /** One account's total per correspondence bucket - null keyed for the empty bucket. */
+    private static Map<String, BigDecimal> bucketsOf(Statement statement, String query, String account, String total) throws Exception {
         Map<String, BigDecimal> buckets = new LinkedHashMap<>();
         try (ResultSet rows = statement.executeQuery(query)) {
             while (rows.next()) {
                 if (account.equals(rows.getString("Account Code"))) {
-                    buckets.merge(rows.getString("Correspondent Account Code"), rows.getBigDecimal("Debit")
+                    buckets.merge(rows.getString("Correspondent Account Code"), rows.getBigDecimal(total)
                                                                                     .setScale(2, RoundingMode.HALF_UP),
                             BigDecimal::add);
                 }

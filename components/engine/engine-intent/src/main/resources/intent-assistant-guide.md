@@ -4288,8 +4288,8 @@ Amounts are allocated **proportionally**: a debit line's share of a bucket is th
 over the document's total credit, and the mirror image for a credit line. A simple entry (one line on
 at least one side) therefore attributes its full amount to the single counter-account, a compound
 entry (M debit lines against N credit lines) splits it by the counter-side amounts, and a line whose
-document has nothing on the counter side keeps its full amount in one **empty bucket** rather than
-disappearing. So each account's totals across its correspondence buckets add up to exactly the
+document has nothing on the counter side, or only amounts that cancel out (a credit and its reversal),
+keeps its full amount in one **empty bucket** rather than disappearing. So each account's totals across its correspondence buckets add up to exactly the
 figures the plain balance report shows for the same window — that reconciliation is the property to
 check when in doubt.
 
