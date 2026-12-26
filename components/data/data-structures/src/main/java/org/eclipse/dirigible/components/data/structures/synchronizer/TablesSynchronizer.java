@@ -18,6 +18,7 @@ import org.eclipse.dirigible.components.base.helpers.JsonHelper;
 import org.eclipse.dirigible.components.base.synchronizer.MultitenantBaseSynchronizer;
 import org.eclipse.dirigible.components.base.synchronizer.SynchronizerCallback;
 import org.eclipse.dirigible.components.base.synchronizer.SynchronizersOrder;
+import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.data.structures.domain.*;
 import org.eclipse.dirigible.components.data.structures.service.TableService;
@@ -34,6 +35,9 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.text.ParseException;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * The Class TablesSynchronizer.
@@ -54,6 +58,21 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
     /** The datasources manager. */
     private final DataSourcesManager datasourcesManager;
 
+    /** The tenant context. */
+    private final TenantContext tenantContext;
+
+    /** What each tenant's database refuses of the failed tables. */
+    private final TenantRefusals refusals;
+
+    /** The tables whose files this instance parsed. */
+    private final InstanceArtefacts instanceArtefacts = new InstanceArtefacts();
+
+    /** The refusals of the drops of the cleanup that is running, or that ran last, by artefact key. */
+    private final Map<String, Exception> refusedDrops = new ConcurrentHashMap<>();
+
+    /** The keys of the removed files' tables that stay, because they hold rows in some tenant. */
+    private final Set<String> holdingRows = ConcurrentHashMap.newKeySet();
+
     /** The synchronization callback. */
     private SynchronizerCallback callback;
 
@@ -62,11 +81,14 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
      *
      * @param tableService the table service
      * @param datasourcesManager the datasources manager
+     * @param tenantContext the tenant context
      */
     @Autowired
-    public TablesSynchronizer(TableService tableService, DataSourcesManager datasourcesManager) {
+    public TablesSynchronizer(TableService tableService, DataSourcesManager datasourcesManager, TenantContext tenantContext) {
         this.tableService = tableService;
         this.datasourcesManager = datasourcesManager;
+        this.tenantContext = tenantContext;
+        this.refusals = new TenantRefusals(tenantContext);
     }
 
     /**
@@ -91,10 +113,13 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
     @Override
     protected List<Table> parseImpl(String location, byte[] content) throws ParseException {
         Table table = read(location, content);
+        refusals.forget(table.getKey());
+        instanceArtefacts.parsed(table);
         try {
             Table maybe = getService().findByKey(table.getKey());
             if (maybe != null) {
                 table.setId(maybe.getId());
+                table.setCreatedAt(maybe.getCreatedAt());
                 reassignIds(table, maybe);
             }
             Table result = getService().save(table);
@@ -285,6 +310,7 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
             reassignIds(declared, stored);
             StoredStructures.carryState(stored, declared);
             getService().save(declared);
+            refusals.forget(declared.getKey());
         }
         removeFormerNames(declared);
     }
@@ -345,45 +371,26 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
                                                        .getConnection()) {
             switch (flow) {
                 case CREATE:
-                    if (ArtefactLifecycle.NEW.equals(table.getLifecycle())) {
-                        if (!SqlFactory.getNative(connection)
-                                       .existsTable(connection, table.getName())) {
-                            try {
-                                executeTableCreate(connection, table);
-                            } catch (Exception e) {
-                                if (logger.isErrorEnabled()) {
-                                    logger.error(e.getMessage(), e);
-                                }
-                                callback.registerState(this, wrapper, ArtefactLifecycle.CREATED, e);
-                            }
-                        } else {
-                            if (logger.isWarnEnabled()) {
-                                logger.warn(String.format("Table [%s] already exists during the update process", table.getName()));
-                            }
-                            executeTableAlter(connection, table);
-                            callback.registerState(this, wrapper, ArtefactLifecycle.UPDATED);
-                        }
+                    // A FAILED table is attempted again, as a FAILED view is: registered CREATED with an
+                    // error, nothing ever attempted it (#9858).
+                    if (ArtefactLifecycle.NEW.equals(table.getLifecycle()) || ArtefactLifecycle.FAILED.equals(table.getLifecycle())) {
+                        attempt(connection, table);
                         callback.registerState(this, wrapper, ArtefactLifecycle.CREATED);
                     }
                     break;
                 case UPDATE:
                     if (ArtefactLifecycle.CREATED.equals(table.getLifecycle())) {
-                        if (SqlFactory.getNative(connection)
-                                      .existsTable(connection, table.getName())) {
-                            try {
-                                executeTableForeignKeysCreate(connection, table);
-                            } catch (SQLException e) {
-                                if (logger.isWarnEnabled()) {
-                                    logger.warn(e.getMessage());
-                                }
-                            }
-                        }
+                        createForeignKeys(connection, table);
                     }
                     if (ArtefactLifecycle.MODIFIED.equals(table.getLifecycle())) {
-                        executeTableUpdate(connection, table);
+                        place(connection, table);
                         callback.registerState(this, wrapper, ArtefactLifecycle.UPDATED);
                     }
                     if (ArtefactLifecycle.FAILED.equals(table.getLifecycle())) {
+                        // it failed in some tenant, the others go on
+                        if (isPlaced(table)) {
+                            createForeignKeys(connection, table);
+                        }
                         return false;
                     }
                     break;
@@ -415,6 +422,14 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
                 // }
                 // }
                 case START:
+                    // the only phase of an idle instance's retry
+                    if (ArtefactLifecycle.FAILED.equals(table.getLifecycle())) {
+                        if (attempt(connection, table)) {
+                            createForeignKeys(connection, table);
+                        }
+                        callback.registerState(this, wrapper, ArtefactLifecycle.CREATED);
+                        break;
+                    }
                     // a declared unique key or check the alter could not add is attempted again (#8317, #8794)
                     if (ArtefactLifecycle.CREATED.equals(table.getLifecycle()) || ArtefactLifecycle.UPDATED.equals(table.getLifecycle())) {
                         TableAlterProcessor.retryConstraints(connection, table);
@@ -424,10 +439,54 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
             }
 
             return true;
-        } catch (SQLException e) {
+        } catch (SQLException | RuntimeException e) {
             callback.addError(e.getMessage());
             callback.registerState(this, wrapper, ArtefactLifecycle.FAILED, e);
             return false;
+        }
+    }
+
+    /**
+     * Creates or alters the table, unless it failed in other tenants only.
+     *
+     * @return true, if it was attempted
+     */
+    private boolean attempt(Connection connection, Table table) throws SQLException {
+        if (ArtefactLifecycle.FAILED.equals(table.getLifecycle()) && isPlaced(table)) {
+            return false;
+        }
+        place(connection, table);
+        return true;
+    }
+
+    private void place(Connection connection, Table table) throws SQLException {
+        try {
+            executeTableUpdate(connection, table);
+            refusals.record(table.getKey(), Set.of());
+        } catch (SQLException | RuntimeException e) {
+            refusals.record(table.getKey(), Set.of(table.getName()));
+            throw e;
+        }
+    }
+
+    /** Whether the current tenant's database accepted the table in the last attempt. */
+    private boolean isPlaced(Table table) {
+        return refusals.of(table.getKey())
+                       .filter(Set::isEmpty)
+                       .isPresent();
+    }
+
+    /**
+     * A foreign key may refer to a table that is still to be created, so a refused one fails nothing.
+     */
+    private void createForeignKeys(Connection connection, Table table) throws SQLException {
+        if (SqlFactory.getNative(connection)
+                      .existsTable(connection, table.getName())) {
+            try {
+                executeTableForeignKeysCreate(connection, table);
+            } catch (SQLException e) {
+                logger.warn("The foreign keys of table [{}] cannot be created", table.getName(), e);
+            }
         }
     }
 
@@ -500,45 +559,91 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
     }
 
     /**
-     * Drops the empty table of a removed file. A table declared by a {@code .schema} is not dropped
-     * with its file, and leaves with the schema's artefact.
+     * Drops the table of a removed file in every tenant where it is empty, and then forgets it. Where
+     * it holds rows it is never dropped, and the artefact stays registered. While some database refuses
+     * the drop, the artefact stays registered too, {@code FAILED} with the reason, and
+     * {@link #isCleanupRefused(Table)} asks for another attempt (#9858). A table another file declares
+     * under the same name - the file was renamed or moved - is that file's now and stays. A table
+     * declared by a {@code .schema} is never dropped with its file, and leaves with the schema's
+     * artefact. During a rolling deployment the table of a file only the newer instance has is left to
+     * that instance.
      *
      * @param table the table
      */
     @Override
     public void cleanup(Table table) {
-        if (table.getSchemaReference() == null) {
+        refusedDrops.remove(table.getKey());
+        holdingRows.remove(table.getKey());
+        if (table.getSchemaReference() != null) {
+            return;
+        }
+        if (instanceArtefacts.isAnothers(table)) {
+            logger.info("Table [{}] of [{}] was created by another instance after this one started, hence it is left to it",
+                    table.getName(), table.getLocation());
+            return;
+        }
+        if (isDeclaredElsewhere(table)) {
+            logger.info("Table [{}] of [{}] belongs to another file, hence it stays in the database", table.getName(), table.getLocation());
+        } else {
             super.cleanup(table);
+        }
+        Exception refusal = refusedDrops.get(table.getKey());
+        if (refusal != null) {
+            registerRefusal(table, refusal);
+        } else if (!holdingRows.contains(table.getKey())) {
+            getService().delete(table);
+            refusals.forget(table.getKey());
+        } else if (ArtefactLifecycle.FAILED.equals(table.getLifecycle())) {
+            // rows arrived after a refused drop: nothing is left to attempt
+            callback.registerState(this, table, ArtefactLifecycle.CREATED);
         }
     }
 
     /**
-     * Cleanup.
+     * Records the refused drop. The row is shared by the instances of a deployment, and another one may
+     * have dropped the table and deleted it meanwhile: that must not end the pass.
+     */
+    private void registerRefusal(Table table, Exception refusal) {
+        try {
+            callback.registerState(this, table, ArtefactLifecycle.FAILED, refusal);
+        } catch (RuntimeException e) {
+            logger.warn("The refused drop of table [{}] of [{}] cannot be recorded", table.getName(), table.getLocation(), e);
+        }
+    }
+
+    private boolean isDeclaredElsewhere(Table table) {
+        return getService().getAll()
+                           .stream()
+                           .anyMatch(other -> other.getName()
+                                                   .equals(table.getName())
+                                   && !other.getKey()
+                                            .equals(table.getKey()));
+    }
+
+    /**
+     * Drops the table in the current tenant's schema when it is empty there.
      *
      * @param table the table
      */
     @Override
-    public void cleanupImpl(Table table) {
+    protected void cleanupImpl(Table table) {
         try (Connection connection = datasourcesManager.getDefaultDataSource()
                                                        .getConnection()) {
-            if (SqlFactory.getNative(connection)
-                          .existsTable(connection, table.getName())) {
-                if (SqlFactory.deriveDialect(connection)
-                              .count(connection, table.getName()) == 0) {
-                    executeTableDrop(connection, table);
-                    getService().delete(table);
-                } else {
-                    String message = String.format("Table [%s] cannot be deleted during the update process, because it is not empty",
-                            table.getName());
-                    if (logger.isWarnEnabled()) {
-                        logger.warn(message);
-                    }
-                }
+            if (!TableDropProcessor.execute(connection, table)) {
+                holdingRows.add(table.getKey());
             }
-        } catch (Exception e) {
+        } catch (SQLException | RuntimeException e) {
             callback.addError(e.getMessage());
-            callback.registerState(this, table, ArtefactLifecycle.DELETED, e);
+            String tenantId = tenantContext.getCurrentTenant()
+                                           .getId();
+            logger.warn("Table [{}] of [{}] cannot be dropped for tenant [{}]", table.getName(), table.getLocation(), tenantId, e);
+            refusedDrops.put(table.getKey(), new SQLException("Tenant [" + tenantId + "]: " + e.getMessage(), e));
         }
+    }
+
+    @Override
+    public boolean isCleanupRefused(Table table) {
+        return refusedDrops.containsKey(table.getKey());
     }
 
     /**
