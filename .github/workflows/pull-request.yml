@@ -197,9 +197,11 @@ jobs:
   # context each class boots - and running them in one job took 96-134 min. No class is a long
   # pole (the slowest is ~3 min), so the set is split by the same hash partition as the master and
   # nightly "api" shard (-Dit.partition=k/n, ClassPartitionFilter - see the note in build.yml):
-  # disjoint and complete by construction, nothing to tag. Simulated on that run's class times,
-  # the four partitions carry 16.5 / 26.2 / 28.5 / 19.4 min. When one nears the cap, go to /5
-  # rather than shrinking the smoke set.
+  # disjoint and complete by construction, nothing to tag. By run 51965297839 the set had grown to
+  # 437 classes and 171 min, and four partitions took 31-51 min of test time, up to the 60-minute
+  # cap on a slow runner. By that run's class times the five carry 37.8 / 37.0 / 29.1 / 31.7 /
+  # 35.7 min. When one nears the cap again, simulate the next count on current class times before
+  # choosing it (six would have carried up to 39.5) rather than shrinking the smoke set.
   smoke-tests-shard:
     name: smoke-tests (${{ matrix.shard.partition }})
     runs-on: ubuntu-latest
@@ -207,14 +209,16 @@ jobs:
       fail-fast: false
       matrix:
         shard:
-          - name: 1-of-4
-            partition: "1/4"
-          - name: 2-of-4
-            partition: "2/4"
-          - name: 3-of-4
-            partition: "3/4"
-          - name: 4-of-4
-            partition: "4/4"
+          - name: 1-of-5
+            partition: "1/5"
+          - name: 2-of-5
+            partition: "2/5"
+          - name: 3-of-5
+            partition: "3/5"
+          - name: 4-of-5
+            partition: "4/5"
+          - name: 5-of-5
+            partition: "5/5"
     # The cap only has to be out of a healthy run's way - it exists so a hang costs one job
     # instead of the 6h GitHub default (#7283).
     timeout-minutes: 60
