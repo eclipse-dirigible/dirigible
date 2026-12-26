@@ -16,8 +16,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.AdditionalAnswers.delegatesTo;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -34,6 +34,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -65,6 +66,7 @@ class BpmTenantSuspensionConcurrencyTest {
 
     private static ProcessEngine engine;
 
+    private ProcessEngine spied;
     private RuntimeService runtime;
     private BpmTenantSuspension suspension;
 
@@ -92,7 +94,7 @@ class BpmTenantSuspensionConcurrencyTest {
     @BeforeEach
     void setUp() {
         runtime = spy(engine.getRuntimeService());
-        ProcessEngine spied = mock(ProcessEngine.class);
+        spied = mock(ProcessEngine.class, delegatesTo(engine));
         when(spied.getRuntimeService()).thenReturn(runtime);
         suspension = new BpmTenantSuspension(spied, List.of());
     }
@@ -169,12 +171,8 @@ class BpmTenantSuspensionConcurrencyTest {
     void anInstanceThatEndedMeanwhileIsNothingToSuspend() {
         ProcessInstance ending = start();
         ProcessInstance other = start();
-        doAnswer(invocation -> {
-            engine.getRuntimeService()
-                  .deleteProcessInstance(ending.getId(), "it ended");
-            return invocation.callRealMethod();
-        }).when(runtime)
-          .suspendProcessInstanceById(ending.getId());
+        afterTheListing(() -> engine.getRuntimeService()
+                                    .deleteProcessInstance(ending.getId(), "it ended"));
 
         assertDoesNotThrow(() -> suspension.suspend(ACME));
 
@@ -186,16 +184,12 @@ class BpmTenantSuspensionConcurrencyTest {
     @Test
     void anInstanceAnotherCallSuspendedMeanwhileIsDone() {
         ProcessInstance instance = start();
-        doAnswer(invocation -> {
-            engine.getRuntimeService()
-                  .suspendProcessInstanceById(instance.getId());
-            throw lostLock();
-        }).when(runtime)
-          .suspendProcessInstanceById(instance.getId());
+        afterTheListing(() -> engine.getRuntimeService()
+                                    .suspendProcessInstanceById(instance.getId()));
 
         suspension.suspend(ACME);
 
-        verify(runtime, times(1)).suspendProcessInstanceById(instance.getId());
+        verify(runtime, never()).suspendProcessInstanceById(instance.getId());
         assertSuspendedWithItsTimer(instance);
     }
 
@@ -237,6 +231,18 @@ class BpmTenantSuspensionConcurrencyTest {
         assertFalse(read(instance).isSuspended());
         verify(runtime, times(2)).activateProcessInstanceById(instance.getId());
         verify(runtime, never()).deleteProcessInstance(anyString(), anyString());
+    }
+
+    /** The exemptions are asked for once the active instances have been listed. */
+    private void afterTheListing(Runnable meanwhile) {
+        AtomicReference<Runnable> once = new AtomicReference<>(meanwhile);
+        suspension = new BpmTenantSuspension(spied, List.of(tenantId -> {
+            Runnable action = once.getAndSet(null);
+            if (action != null) {
+                action.run();
+            }
+            return Set.of();
+        }));
     }
 
     private static ProcessInstance start() {

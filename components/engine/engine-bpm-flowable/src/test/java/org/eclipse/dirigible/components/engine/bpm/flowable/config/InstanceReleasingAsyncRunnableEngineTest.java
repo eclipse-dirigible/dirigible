@@ -273,7 +273,7 @@ class InstanceReleasingAsyncRunnableEngineTest {
     void anInterruptedJobWhoseRunFailsLeavesTheLockOfAnotherJobAlone() throws SQLException {
         startEngine(LOCK_TIME, false);
         assertInterruptedJobsLeaveTheLockTo(configuration,
-                job -> new InstanceReleasingAsyncRunnable(job, configuration.getJobServiceConfiguration()) {
+                job -> new InstanceReleasingAsyncRunnable(job, configuration.getJobServiceConfiguration(), new NonExclusiveSteps()) {
                     @Override
                     protected void handleTransactionalJob(boolean unlock) {
                         fail();
