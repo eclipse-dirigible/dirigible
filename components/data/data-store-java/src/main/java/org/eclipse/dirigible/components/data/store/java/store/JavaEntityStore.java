@@ -19,6 +19,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -256,6 +257,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
             unit.events.truncate(collected);
             // PostgreSQL gives back the locks taken since the savepoint, so they no longer count as held.
             unit.revertLocks(lockChanges);
+            unit.lockedRows.clear();
             if (!markedBefore) {
                 clearRollbackOnly(unit.session);
             }
@@ -309,7 +311,11 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
     @Override
     public <R> Optional<R> join(WriteTransaction.Work<R> work) {
         UnitOfWork unit = UNIT_OF_WORK.get();
-        return unit == null ? Optional.empty() : Optional.of(unit.session.doReturningWork(work::run));
+        if (unit == null) {
+            return Optional.empty();
+        }
+        unit.lockedRows.clear();
+        return Optional.of(unit.session.doReturningWork(work::run));
     }
 
     /**
@@ -635,6 +641,59 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         return found;
     }
 
+    /**
+     * Locks one row as {@link #lockForUpdate(Class, Object)} does and answers what it holds. A unit
+     * that asks again for the same row - a guard that holds every child it writes to one parent - is
+     * answered from its first read, without a statement (dirigible #9525).
+     *
+     * <p>
+     * Why that read is still true: the row is read while this transaction holds its write lock, so no
+     * other transaction has changed it since, and the unit itself forgets every row it read this way
+     * <ul>
+     * <li>before any write that can change a stored row - an update, a targeted write, a delete, work
+     * on its connection ({@link #join}), of whatever entity: two entities may be mapped to one table.
+     * Only an insert, which changes no stored row, keeps them;</li>
+     * <li>when a nested unit is rolled back to its savepoint, which may take back a change and may give
+     * the lock back.</li>
+     * </ul>
+     * Nothing else is answered this way: every other read asks the database. Each call answers an
+     * instance of its own.
+     *
+     * @param <T> the entity type
+     * @param type the entity class
+     * @param id the primary-key value
+     * @return the row as stored, in its base values, or {@code null} when there is no such row
+     * @throws IllegalStateException when no unit of work is open on this thread
+     */
+    public <T> T lockAndFind(Class<T> type, Object id) {
+        UnitOfWork unit = requireUnitForLock(type.getName());
+        RegisteredEntity meta = resolve(type);
+        if (!lock(unit, meta, id, LockModeType.PESSIMISTIC_WRITE)) {
+            return null;
+        }
+        LockedRow row = new LockedRow(meta.entityName(), String.valueOf(id));
+        Map<String, Object> data = unit.lockedRows.get(row);
+        if (data == null) {
+            data = read(session -> mapById(session, meta, id));
+            if (data == null) {
+                return null;
+            }
+            unit.lockedRows.put(row, data);
+        }
+        return EntityBeanMapper.fromMap(type, copyOf(data), meta);
+    }
+
+    /** A copy of a row that shares no value a caller could change in place. */
+    private static Map<String, Object> copyOf(Map<String, Object> data) {
+        Map<String, Object> copy = new HashMap<>(data);
+        copy.replaceAll((property, value) -> switch (value) {
+            case Date date -> date.clone();
+            case byte[] bytes -> bytes.clone();
+            case null, default -> value;
+        });
+        return copy;
+    }
+
     /** A row the open unit deletes is one it can no longer answer for by the lock it holds. */
     private static void forgetLock(RegisteredEntity meta, Object id) {
         UnitOfWork unit = UNIT_OF_WORK.get();
@@ -685,7 +744,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
         applyCreateAudit(entity, meta);
         Map<String, Object> data = EntityBeanMapper.toMap(entity, meta);
         prepareOutbox(eventTopic != null || !additionalEvents.isEmpty());
-        return write((session, events) -> {
+        return insert((session, events) -> {
             // Hibernate 7 removed the legacy save(...) overloads. persist() returns void; for
             // dynamic-map entities the generator-produced id is populated into `data` under the
             // id property's key. Read it back to mirror it onto the caller's typed bean.
@@ -2014,9 +2073,19 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
     /**
      * Runs a write on the thread's open unit of work when there is one — its transaction commits it,
      * which records and dispatches the events of all its writes — otherwise in a transaction of its
-     * own.
+     * own. The unit forgets the rows it read under a lock first - see
+     * {@link #lockAndFind(Class, Object)}.
      */
     private <R> R write(Write<R> work) {
+        UnitOfWork unit = UNIT_OF_WORK.get();
+        if (unit != null) {
+            unit.lockedRows.clear();
+        }
+        return insert(work);
+    }
+
+    /** {@link #write(Write)} for work that only inserts a row, so it changes none the unit has read. */
+    private <R> R insert(Write<R> work) {
         UnitOfWork joined = UNIT_OF_WORK.get();
         if (joined != null) {
             R result = work.apply(joined.session, joined.events);
@@ -2099,6 +2168,9 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
     private record LockChange(LockedRow row, LockModeType previous) {
     }
 
+    /** How many rows read under a lock a unit remembers. */
+    private static final int LOCKED_ROWS = 16;
+
     /** The session, transaction, locks and pending events of an open {@link #inUnitOfWork} block. */
     private static final class UnitOfWork {
 
@@ -2117,6 +2189,21 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
 
         /** How {@link #locks} came about, for a nested unit's rollback to undo. */
         private final List<LockChange> lockChanges = new ArrayList<>();
+
+        /**
+         * The rows read under {@link #locks} and not written since - see
+         * {@link JavaEntityStore#lockAndFind(Class, Object)}. The latest few: children are written parent
+         * by parent, and a long unit must not keep every parent it has passed.
+         */
+        private final Map<LockedRow, Map<String, Object>> lockedRows = new LinkedHashMap<>() {
+
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<LockedRow, Map<String, Object>> eldest) {
+                return size() > LOCKED_ROWS;
+            }
+        };
 
         /** What runs once the unit has ended - see {@link #runAfter(Runnable)}. */
         private final List<Runnable> after;

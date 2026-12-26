@@ -350,6 +350,20 @@ public abstract class JavaRepository<T> {
     }
 
     /**
+     * Locks this entity's row until the current unit of work ends, as {@link #lockForUpdate(Object)}
+     * does, and answers what it holds - from the unit's first such read while nothing can have changed
+     * the row since, see {@link JavaEntityStore#lockAndFind(Class, Object)}. Call it inside
+     * {@link UnitOfWork#run}.
+     *
+     * @param id the primary-key value
+     * @return the row as stored, in its base values whatever the caller's language, or {@code null}
+     *         when there is no such row
+     */
+    public T lockAndFind(Object id) {
+        return store().lockAndFind(entityClass, id);
+    }
+
+    /**
      * Locks every row of this entity until the current unit of work ends - the serialization point of a
      * rule that compares a row with all the others; see
      * {@link JavaEntityStore#lockAllForUpdate(Class)}. Call it inside {@link UnitOfWork#run}.
