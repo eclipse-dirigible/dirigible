@@ -113,9 +113,12 @@ class BpmTenantSuspensionTest {
               });
     }
 
-    /** The others - whose order is not negative either - resume in the reverse order. */
+    /**
+     * The listeners suspend at 100 and resume in the reverse order; the jobs suspend first, resume
+     * last.
+     */
     @Test
-    void theProcessesComeLastInBothDirections() {
+    void theProcessesSuspendLastAndResumeAfterTheListeners() {
         assertEquals(BpmTenantSuspension.ORDER, suspension.order());
         assertEquals(BpmTenantSuspension.ORDER, suspension.resumeOrder());
         assertTrue(suspension.order() > 100);

@@ -203,22 +203,18 @@ class TenantSuspensionServiceTest {
     }
 
     /**
-     * The processes come last in both directions: what a resumed step publishes needs the listeners.
-     * When they fail to resume, the others run for a tenant that is still suspended, until either
-     * request is repeated.
+     * The orders of the platform's participants: the jobs stop first and come back last, the processes
+     * stop last and come back after the listeners. When the processes fail to resume, only the
+     * listeners run for a tenant that is still suspended, until either request is repeated.
      */
     @Test
-    void aParticipantThatResumesLastRunsAfterTheOthersInBothDirections() {
-        RecordingParticipant processes = new RecordingParticipant("processes", 300) {
-            @Override
-            public int resumeOrder() {
-                return order();
-            }
-        };
-        service = service(List.of(processes, listeners, jobs));
+    void aParticipantCanAskForItsOwnPlaceOnResume() {
+        RecordingParticipant scheduled = resumingAt("scheduled", 90, 300);
+        RecordingParticipant consumers = new RecordingParticipant("consumers", 100);
+        RecordingParticipant processes = resumingAt("processes", 200, 200);
+        service = service(List.of(processes, scheduled, consumers));
         Tenant tenant = known("acme", TenantStatus.PROVISIONED);
-        List<String> suspends = List.of("suspend jobs", "suspend listeners", "suspend processes");
-        List<String> resumes = List.of("resume listeners", "resume jobs", "resume processes");
+        List<String> suspends = List.of("suspend scheduled", "suspend consumers", "suspend processes");
 
         service.changeStatus("acme", TenantStatus.SUSPENDED);
         assertEquals(suspends, calls.subList(1, calls.size()));
@@ -228,7 +224,7 @@ class TenantSuspensionServiceTest {
         ResponseStatusException stopped =
                 assertThrows(ResponseStatusException.class, () -> service.changeStatus("acme", TenantStatus.PROVISIONED));
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, stopped.getStatusCode());
-        assertEquals(resumes, calls);
+        assertEquals(List.of("resume consumers", "resume processes"), calls, "the jobs stay paused");
         assertEquals(TenantStatus.SUSPENDED, tenant.getStatus());
 
         calls.clear();
@@ -237,8 +233,16 @@ class TenantSuspensionServiceTest {
 
         calls.clear();
         service.changeStatus("acme", TenantStatus.PROVISIONED);
-        assertEquals(resumes, calls.subList(0, 3));
-        assertEquals("save PROVISIONED", calls.get(3));
+        assertEquals(List.of("resume consumers", "resume processes", "resume scheduled", "save PROVISIONED"), calls.subList(0, 4));
+    }
+
+    private RecordingParticipant resumingAt(String name, int order, int resumeOrder) {
+        return new RecordingParticipant(name, order) {
+            @Override
+            public int resumeOrder() {
+                return resumeOrder;
+            }
+        };
     }
 
     /** The tenant is running once saved; a hook that fails then is left to its own next pass. */

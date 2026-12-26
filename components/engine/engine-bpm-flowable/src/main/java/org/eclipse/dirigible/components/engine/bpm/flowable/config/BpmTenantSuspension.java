@@ -69,10 +69,10 @@ class BpmTenantSuspension implements TenantSuspensionParticipant {
     private static final Logger LOGGER = LoggerFactory.getLogger(BpmTenantSuspension.class);
 
     /**
-     * The order of this participant, in both directions: after the others. Jobs and listeners start
-     * processes, and a suspension may stop at a step that does not end, which must not keep the others
-     * from stopping. The steps that go on after a resume send messages, which a topic keeps only for a
-     * listener that is there.
+     * The order of this participant in both directions. On suspend after all others: jobs and listeners
+     * start processes, and a suspension may stop at a step that does not end, which must not keep the
+     * others from stopping. On resume after the listeners, as a topic keeps what a step publishes only
+     * for a listener that is there, and before the jobs, which may need the instances.
      */
     static final int ORDER = 200;
 
