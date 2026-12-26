@@ -295,10 +295,12 @@ class SchemaLifecycleIT extends StructuresLifecycleIntegrationTest {
         assumeTrue(isPostgreSQL());
         String dune = table("SL_DUNE", "", column("ID"), column("SIZE"));
         String reader = view("SL_DUNE_READER", "SELECT 1 as \"X\" FROM \"SL_DUNES\"");
-        publish("dunes.schema", schema(dune, view("SL_DUNES", "SELECT \"ID\" FROM \"SL_DUNE\""), reader));
+        String containsTheName = view("SL_DUNE_TAX", "SELECT 1 as \"SL_DUNES_TAX\"");
+        publish("dunes.schema", schema(dune, view("SL_DUNES", "SELECT \"ID\" FROM \"SL_DUNE\""), reader, containsTheName));
         execute("CREATE MATERIALIZED VIEW \"SL_DUNES_COPY\" AS SELECT \"ID\" FROM \"SL_DUNES\"");
+        execute("CREATE VIEW \"SL_DUNE_TAX_COPY\" AS SELECT * FROM \"SL_DUNE_TAX\"");
 
-        publish("dunes.schema", schema(dune, view("SL_DUNES", "SELECT \"SIZE\" FROM \"SL_DUNE\""), reader));
+        publish("dunes.schema", schema(dune, view("SL_DUNES", "SELECT \"SIZE\" FROM \"SL_DUNE\""), reader, containsTheName));
 
         execute("COMMENT ON VIEW \"SL_DUNE_READER\" IS 'the same as before'");
         publishSomethingElse();

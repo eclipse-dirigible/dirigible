@@ -139,6 +139,24 @@ class SchemaViewsTest {
         assertEquals(2, sumOfReader());
     }
 
+    /** A declared view with the name of the refused one inside a longer name does not read it. */
+    @Test
+    void aRetryIsNotHeldUpByAViewThatOnlyContainsTheName() throws SQLException {
+        View tax = new View("/s.schema", "TAX", "", null, "view", null, "SELECT 1 as \"CITIES_TAX\"");
+        Schema initial = schema("SELECT \"ID\" FROM \"CITY\"", "SELECT \"ID\" as \"X\" FROM \"CITIES\"");
+        initial.getViews()
+               .add(tax);
+        update(initial);
+        execute("CREATE VIEW \"HAND_MADE\" AS SELECT * FROM \"TAX\"");
+        Schema changed = schema("SELECT \"SIZE\" FROM \"CITY\"", "SELECT \"SIZE\" as \"X\" FROM \"CITIES\"");
+        changed.getViews()
+               .add(tax);
+
+        assertDoesNotThrow(() -> retry(changed));
+
+        assertEquals(30, sumOfReader());
+    }
+
     private void retry(Schema schema) throws SQLException {
         try (SchemaPassConnection connection = new SchemaPassConnection(dataSource)) {
             SchemaCreateProcessor.retry(connection, schema, Set.of("CITIES"));

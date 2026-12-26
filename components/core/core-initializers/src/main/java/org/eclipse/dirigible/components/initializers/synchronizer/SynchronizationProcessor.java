@@ -198,8 +198,11 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
     /** How long {@link #forceProcessSynchronizers()} waits for a full pass to run after the force. */
     private static final long FORCE_SYNC_TIMEOUT_MILLIS = 5 * 60 * 1000L;
 
-    /** Pause of a tenant initialization before it follows again a file that could not be followed. */
-    private static final long UNFOLLOWED_RETRY_MILLIS = 1000L;
+    /**
+     * Pause of a tenant initialization before it follows again a file that could not be followed. Each
+     * attempt logs its failure in full, hence no more often than the idle retry.
+     */
+    private static final long UNFOLLOWED_RETRY_MILLIS = 30 * 1000L;
 
     /** Pause between retries while another synchronization run holds the processing slot. */
     private static final long FORCE_SYNC_RETRY_MILLIS = 100L;
@@ -266,21 +269,21 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
      *         stored artefacts of some file could not be brought in line with it in time
      */
     public void initializeTenants(Set<String> tenantIds) {
-        initializeTenants(tenantIds, FORCE_SYNC_TIMEOUT_MILLIS);
+        initializeTenants(tenantIds, FORCE_SYNC_TIMEOUT_MILLIS, UNFOLLOWED_RETRY_MILLIS);
     }
 
-    void initializeTenants(Set<String> tenantIds, long timeoutMillis) {
+    void initializeTenants(Set<String> tenantIds, long timeoutMillis, long pauseMillis) {
         long deadline = System.currentTimeMillis() + timeoutMillis;
         claimForTenantInitialization(tenantIds, deadline);
         while (!followUnfollowedDefinitions()) {
             Set<String> unfollowed = Set.copyOf(unfollowedDefinitions.keySet());
             // another pass may run meanwhile, and follow them too
             processing.set(false);
-            if (System.currentTimeMillis() + UNFOLLOWED_RETRY_MILLIS >= deadline) {
+            if (System.currentTimeMillis() + pauseMillis >= deadline) {
                 throw new IllegalStateException("The tenants " + tenantIds + " cannot be initialized, because the stored artefacts of "
                         + unfollowed + " cannot be brought in line with their files");
             }
-            pauseTenantInitialization(tenantIds, UNFOLLOWED_RETRY_MILLIS);
+            pauseTenantInitialization(tenantIds, pauseMillis);
             claimForTenantInitialization(tenantIds, deadline);
         }
         List<SharedState> sharedStates = List.of();
@@ -315,9 +318,9 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
     private void claimForTenantInitialization(Set<String> tenantIds, long deadline) {
         while (!(prepared.get() && initialized.get() && processing.compareAndSet(false, true))) {
             if (System.currentTimeMillis() >= deadline) {
-                throw new IllegalStateException("The initialization of tenants " + tenantIds + " could not start within ["
-                        + FORCE_SYNC_TIMEOUT_MILLIS + "] ms - prepared: [" + prepared.get() + "], initialized: [" + initialized.get()
-                        + "], running: [" + processing.get() + "]");
+                throw new IllegalStateException(
+                        "The initialization of tenants " + tenantIds + " could not start before its deadline - prepared: [" + prepared.get()
+                                + "], initialized: [" + initialized.get() + "], running: [" + processing.get() + "]");
             }
             pauseTenantInitialization(tenantIds, FORCE_SYNC_RETRY_MILLIS);
         }
@@ -343,7 +346,7 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
         try {
             followAgain();
             return unfollowedDefinitions.isEmpty();
-        } catch (RuntimeException e) {
+        } catch (Throwable e) {
             processing.set(false);
             throw e;
         }
@@ -1048,12 +1051,13 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
      * @return true, if the stored artefacts are what the file declares
      */
     private boolean followFile(Synchronizer<?, ?> synchronizer, Definition definition) {
-        unfollowedDefinitions.remove(definition.getKey());
         try {
             synchronizer.followFile(definition.getLocation(), definition.getContent());
+            unfollowedDefinitions.remove(definition.getKey());
             return true;
         } catch (ParseException e) {
             registerRefusedFile(synchronizer, definition, e);
+            unfollowedDefinitions.remove(definition.getKey());
             return false;
         } catch (RuntimeException e) {
             logger.error("The stored artefacts of [{}] cannot be brought in line with it and are left out of this pass",

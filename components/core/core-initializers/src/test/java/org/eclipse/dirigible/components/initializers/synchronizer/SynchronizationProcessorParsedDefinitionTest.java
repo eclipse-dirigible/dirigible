@@ -182,13 +182,13 @@ class SynchronizationProcessorParsedDefinitionTest {
         verify(definitionService, never()).save(any());
         assertEquals(DefinitionState.PARSED, definition.getState());
         assertTrue(processor.isFailedRetryPending());
-        assertThrows(IllegalStateException.class, () -> processor.initializeTenants(Set.of("t-b"), 0));
+        assertThrows(IllegalStateException.class, () -> processor.initializeTenants(Set.of("t-b"), 0, 0));
         assertFalse(processor.isSynchronizationRunning());
 
         // it can now: the tenant is initialized without waiting for a pass, and so is the next pass
         doNothing().when(synchronizer)
                    .followFile(anyString(), any());
-        processor.initializeTenants(Set.of("t-b"), 0);
+        processor.initializeTenants(Set.of("t-b"), 0, 0);
         verify(tenantContext).executeScopedTo(eq(Set.of("t-b")), any());
         processor.processSynchronizers();
         verify(synchronizer).retrieve(LOCATION);
@@ -204,10 +204,26 @@ class SynchronizationProcessorParsedDefinitionTest {
                                                           .followFile(anyString(), any());
         processor.processSynchronizers();
 
-        processor.initializeTenants(Set.of("t-b"));
+        processor.initializeTenants(Set.of("t-b"), 60_000, 10);
 
         verify(synchronizer, times(3)).followFile(LOCATION, definition.getContent());
         verify(tenantContext).executeScopedTo(eq(Set.of("t-b")), any());
+    }
+
+    /** An error too leaves the slot free, or no pass would run until a restart, and the file listed. */
+    @Test
+    void anErrorDuringATenantInitializationReleasesTheSlot() throws Throwable {
+        doThrow(new IllegalStateException("rows changed")).doThrow(new StackOverflowError())
+                                                          .doNothing()
+                                                          .when(synchronizer)
+                                                          .followFile(anyString(), any());
+        processor.processSynchronizers();
+
+        assertThrows(StackOverflowError.class, () -> processor.initializeTenants(Set.of("t-b"), 0, 0));
+
+        assertFalse(processor.isSynchronizationRunning());
+        processor.initializeTenants(Set.of("t-b"), 0, 0);
+        verify(synchronizer, times(3)).followFile(LOCATION, definition.getContent());
     }
 
     /**
@@ -230,7 +246,7 @@ class SynchronizationProcessorParsedDefinitionTest {
         verify(synchronizer).setStatus(artefact, ArtefactLifecycle.FAILED, "a check needs an expression");
         verify(synchronizer, never()).complete(any(), any(ArtefactPhase.class));
         assertFalse(processor.isFailedRetryPending());
-        processor.initializeTenants(Set.of("t-b"), 0);
+        processor.initializeTenants(Set.of("t-b"), 0, 0);
         verify(tenantContext).executeScopedTo(eq(Set.of("t-b")), any());
     }
 }

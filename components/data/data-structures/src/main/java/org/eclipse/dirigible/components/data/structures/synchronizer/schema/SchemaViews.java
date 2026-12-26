@@ -235,8 +235,7 @@ public final class SchemaViews {
             String name = affected.get(index)
                                   .getName();
             views.stream()
-                 .filter(view -> !affected.contains(view) && view.getQuery()
-                                                                 .contains(name))
+                 .filter(view -> !affected.contains(view) && isNamed(name, view.getQuery()))
                  .toList()
                  .forEach(affected::add);
         }
