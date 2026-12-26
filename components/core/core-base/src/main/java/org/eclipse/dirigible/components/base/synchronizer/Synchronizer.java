@@ -109,6 +109,18 @@ public interface Synchronizer<A extends Artefact, ID> {
     void cleanup(A artefact);
 
     /**
+     * Whether the last {@link #cleanup(Artefact)} of the artefact was refused by a collaborator, so the
+     * artefact stays registered, {@code FAILED} with the reason. The cleanup is then attempted again:
+     * in the same pass once another artefact is cleaned up, and by the retry of the failed artefacts.
+     *
+     * @param artefact the artefact whose source is gone
+     * @return true, if the artefact is still registered because its cleanup was refused
+     */
+    default boolean isCleanupRefused(A artefact) {
+        return false;
+    }
+
+    /**
      * Set the callback.
      *
      * @param callback the new callback

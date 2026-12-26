@@ -16,30 +16,30 @@ import java.util.Map;
 import org.eclipse.dirigible.components.data.structures.domain.Schema;
 
 /**
- * The tables of one schema pass that the database refused. A refused table is skipped so the rest
- * of the schema still lands, and the pass then reports the schema as failed instead of created, so
- * the synchronizer records it FAILED and retries it (#7766).
+ * The tables and views of one schema pass that the database refused. A refused one is skipped so
+ * the rest of the schema still lands, and the pass then reports the schema as failed instead of
+ * created, so the synchronizer records it FAILED and retries it (#7766, #9840).
  */
-final class RefusedTables {
+final class RefusedStructures {
 
-    /** The refusal of each table, by table name, in declaration order. */
+    /** The refusal of each table or view, by its name, in the order attempted. */
     private final Map<String, Exception> refusals = new LinkedHashMap<>();
 
     /**
-     * Records a refused table.
+     * Records a refused table or view.
      *
-     * @param tableName the table name
+     * @param name the name of the table or view
      * @param cause the refusal
      */
-    void add(String tableName, Exception cause) {
-        refusals.put(tableName, cause);
+    void add(String name, Exception cause) {
+        refusals.put(name, cause);
     }
 
     /**
-     * Fails the schema when any of its tables was refused, naming each one.
+     * Fails the schema when any of its tables or views was refused, naming each one.
      *
      * @param schema the schema of the pass
-     * @throws SQLException naming the refused tables, caused by the first refusal
+     * @throws SQLException naming the refused tables and views, caused by the first refusal
      */
     void throwIfAny(Schema schema) throws SQLException {
         if (refusals.isEmpty()) {
@@ -48,8 +48,8 @@ final class RefusedTables {
         Exception first = refusals.values()
                                   .iterator()
                                   .next();
-        SQLException failure = new SQLException("Schema [" + schema.getName() + "]: the database refused " + refusals.size() + " table(s) "
-                + refusals.keySet() + " - the first refusal: " + first.getMessage(), first);
+        SQLException failure = new SQLException("Schema [" + schema.getName() + "]: the database refused " + refusals.size()
+                + " table(s) or view(s) " + refusals.keySet() + " - the first refusal: " + first.getMessage(), first);
         refusals.values()
                 .stream()
                 .skip(1)
