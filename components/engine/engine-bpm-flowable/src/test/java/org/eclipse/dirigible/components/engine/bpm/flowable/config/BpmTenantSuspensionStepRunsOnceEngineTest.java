@@ -9,6 +9,8 @@
  */
 package org.eclipse.dirigible.components.engine.bpm.flowable.config;
 
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -28,6 +30,8 @@ import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.concurrent.ExecutionException;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -36,6 +40,10 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.apache.ibatis.datasource.pooled.PoolState;
+import org.apache.ibatis.datasource.pooled.PooledDataSource;
+import org.eclipse.dirigible.components.base.tenant.TenantContext;
+import org.eclipse.dirigible.components.base.tenant.TenantSuspensionSupersededException;
 import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.RuntimeService;
 import org.flowable.engine.delegate.DelegateExecution;
@@ -55,7 +63,13 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.slf4j.LoggerFactory;
+
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 
 /**
  * A step runs once when its tenant is suspended and resumed around it (#9781, #9801), against real
@@ -128,13 +142,20 @@ class BpmTenantSuspensionStepRunsOnceEngineTest {
         }
     }
 
+    private final TenantContext tenants = BpmTenantSuspensionTest.suspendedTenants();
     private String url;
     private StandaloneInMemProcessEngineConfiguration configuration;
     private ProcessEngine engine;
     private BpmTenantSuspension suspension;
+    /** The engine of another platform instance on the same database. */
+    private ProcessEngine otherEngine;
+    /** What the suspension says when it begins to wait. */
+    private final ListAppender<ILoggingEvent> waits = new ListAppender<>();
 
     @BeforeEach
     void reset() {
+        waits.start();
+        suspensionLogger().addAppender(waits);
         url = URL;
         StepDelegate.RAN.clear();
         StepDelegate.FIRST_RUNS.clear();
@@ -144,6 +165,10 @@ class BpmTenantSuspensionStepRunsOnceEngineTest {
     void stopEngine() throws SQLException {
         HeldStep.ALL.forEach(HeldStep::letGo);
         HeldStep.ALL.clear();
+        suspensionLogger().detachAppender(waits);
+        if (otherEngine != null) {
+            otherEngine.close();
+        }
         if (engine != null) {
             engine.close();
         }
@@ -206,25 +231,25 @@ class BpmTenantSuspensionStepRunsOnceEngineTest {
 
     /**
      * The step that runs when the suspension begins calls a process, which the suspension did not find
-     * when it began. The caller stays active until that one is suspended too.
+     * when it began. It is suspended too, before its first step, and the caller after it.
      */
     @Test
     void aProcessCalledWhileItsCallerIsSuspendedIsSuspendedBeforeTheCaller() {
         startEngine(true, true, process("caller", step("before"), call("called"), step("after")), process("called", step("last")));
         HeldStep before = new HeldStep("before");
-        HeldStep last = new HeldStep("last");
         ProcessInstance caller = start("caller");
         before.awaitRunning();
         CompletableFuture<Void> suspending = suspendMeanwhile();
         assertStaysActive(suspending);
 
         before.letGo();
-        last.awaitRunning();
-        assertStaysActive(suspending);
-        assertFalse(isSuspended(caller));
-        last.letGo();
         suspending.join();
         assertNothingActive();
+        assertEquals(2, engine.getRuntimeService()
+                              .createProcessInstanceQuery()
+                              .suspended()
+                              .count());
+        assertEquals(List.of("before"), StepDelegate.RAN);
 
         suspension.resume(ACME);
         awaitFinished(caller);
@@ -253,7 +278,7 @@ class BpmTenantSuspensionStepRunsOnceEngineTest {
             return null;
         }).when(runtime)
           .activateProcessInstanceById(anyString());
-        new BpmTenantSuspension(spied, List.of()).resume(ACME);
+        new BpmTenantSuspension(spied, tenants, List.of()).resume(ACME);
 
         awaitFinished(caller);
         assertEquals(List.of("first", "last", "after"), StepDelegate.RAN);
@@ -261,11 +286,13 @@ class BpmTenantSuspensionStepRunsOnceEngineTest {
 
     /**
      * A step of the caller interrupts the called process and goes on with another step, all in one
-     * transaction. The called process looks idle, but suspending it now would fail that transaction.
+     * transaction. The called process looks idle, but suspending it now would fail that transaction. A
+     * step of another platform instance is seen by its row only.
      */
-    @Test
-    void aStepOfTheCallerThatEndsTheCalledProcessRunsOnce() {
-        startEngine(true, true, process("caller", call("called"), step("after")).replace("</process>",
+    @ParameterizedTest
+    @CsvSource({"true,false", "false,false", "true,true", "false,true"})
+    void aStepOfTheCallerThatEndsTheCalledProcessRunsOnce(boolean callerReadFirst, boolean onAnotherInstance) {
+        startEngine(true, callerReadFirst, process("caller", call("called"), step("after")).replace("</process>",
                 "<boundaryEvent id='late' attachedToRef='call'><timerEventDefinition><timeDuration>PT0.1S</timeDuration></timerEventDefinition></boundaryEvent>"
                         + step("remind").replace("flowable:async='true' ", "") + "<endEvent id='reminded'/>" + flow("late", "remind")
                         + flow("remind", "reminded") + "</process>"),
@@ -273,10 +300,38 @@ class BpmTenantSuspensionStepRunsOnceEngineTest {
         HeldStep remind = new HeldStep("remind");
         ProcessInstance caller = start("caller");
         remind.awaitRunning();
+        if (onAnotherInstance) {
+            suspendFromAnotherInstance();
+        }
 
         assertSuspendedOnlyAfter(remind);
 
         awaitFinished(caller);
+        assertEquals(List.of("remind"), StepDelegate.RAN);
+    }
+
+    /**
+     * As above, by a branch of the caller that is not exclusive: it holds no row, and only its
+     * registration shows it. Its signal interrupts the called process, and a step follows at once.
+     */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void aNonExclusiveStepOfTheCallerThatEndsTheCalledProcessRunsOnce(boolean callerReadFirst) {
+        String signal = "<signalEventDefinition signalRef='late'/>";
+        String branches = "<intermediateThrowEvent id='raise' flowable:async='true' flowable:exclusive='false'>" + signal
+                + "</intermediateThrowEvent><endEvent id='raised'/><boundaryEvent id='interrupt' attachedToRef='call'>" + signal
+                + "</boundaryEvent>" + step("remind").replace("flowable:async='true' ", "") + "<endEvent id='reminded'/>"
+                + flow("fork", "raise") + flow("raise", "raised") + flow("interrupt", "remind") + flow("remind", "reminded");
+        String caller = process("caller", "<parallelGateway id='fork'/>", call("called")).replace("</process>", branches + "</process>");
+        caller = caller.replace("<process ", "<signal id='late' name='late' flowable:scope='processInstance'/><process ");
+        startEngine(true, callerReadFirst, caller, process("called", "<userTask id='approve'/>"));
+        HeldStep remind = new HeldStep("remind");
+        ProcessInstance instance = start("caller");
+        remind.awaitRunning();
+
+        assertSuspendedOnlyAfter(remind);
+
+        awaitFinished(instance);
         assertEquals(List.of("remind"), StepDelegate.RAN);
     }
 
@@ -322,19 +377,149 @@ class BpmTenantSuspensionStepRunsOnceEngineTest {
         HeldStep last = new HeldStep("last");
         ProcessInstance caller = start("caller");
         last.awaitRunning();
-        ProcessEngine running = engine;
-        try {
-            engine = configure(false, 500_000).buildProcessEngine();
-            suspension = new BpmTenantSuspension(engine, List.of());
+        suspendFromAnotherInstance();
 
-            assertSuspendedOnlyAfter(last);
+        assertSuspendedOnlyAfter(last);
 
-            suspension.resume(ACME);
-            awaitFinished(caller);
-        } finally {
-            running.close();
-        }
+        suspension.resume(ACME);
+        awaitFinished(caller);
         assertEquals(List.of("last", "after"), StepDelegate.RAN);
+    }
+
+    /** Only the step that runs is waited for, not those that follow it. */
+    @Test
+    void noFurtherStepBeginsWhileItsTenantIsBeingSuspended() {
+        startEngine(true, true, process("chain", step("first"), step("second"), step("third")));
+        HeldStep first = new HeldStep("first");
+        ProcessInstance instance = start("chain");
+        first.awaitRunning();
+
+        assertSuspendedOnlyAfter(first);
+        assertEquals(List.of("first"), StepDelegate.RAN);
+
+        suspension.resume(ACME);
+        awaitFinished(instance);
+        assertEquals(List.of("first", "second", "third"), StepDelegate.RAN);
+    }
+
+    /**
+     * The step does not end, and the tenant is resumed meanwhile. The suspension must not take the
+     * tenant back when the step ends at last: neither the instances that are active again nor those
+     * started since.
+     */
+    @Test
+    void aResumeSupersedesASuspensionThatStillWaits() {
+        startEngine(true, true, process("plain", step("only")), process("idle", "<userTask id='approve'/>"));
+        HeldStep only = new HeldStep("only");
+        ProcessInstance atWork = start("plain");
+        only.awaitRunning();
+        ProcessInstance idle = start("idle");
+        CompletableFuture<Void> suspending = suspendMeanwhile();
+        assertStaysActive(suspending);
+        assertTrue(isSuspended(idle), "an instance at work does not keep the others from being suspended");
+
+        suspension.resume(ACME);
+
+        assertSuperseded(suspending);
+        assertFalse(isSuspended(idle));
+        ProcessInstance startedSince = start("idle");
+        only.letGo();
+        awaitFinished(atWork);
+        await().during(A_WHILE)
+               .atMost(LONG_ENOUGH)
+               .until(() -> !isSuspended(idle) && !isSuspended(startedSince));
+        assertEquals(List.of("only"), StepDelegate.RAN);
+    }
+
+    /** Another platform instance resumed the tenant: only its saved status says so. */
+    @Test
+    void aSuspensionEndsWhenTheTenantIsNotSuspendedAnyMore() {
+        startEngine(true, true, process("plain", step("only")));
+        HeldStep only = new HeldStep("only");
+        ProcessInstance instance = start("plain");
+        only.awaitRunning();
+        CompletableFuture<Void> suspending = suspendMeanwhile();
+        assertStaysActive(suspending);
+
+        when(tenants.isSuspended(ACME)).thenReturn(false);
+
+        assertSuperseded(suspending);
+        only.letGo();
+        awaitFinished(instance);
+    }
+
+    @Test
+    void aSuspensionGivesUpAfterItsWaitAndARepeatedOneFinishesIt() {
+        startEngine(true, true, process("plain", step("only")), process("idle", "<userTask id='approve'/>"));
+        HeldStep only = new HeldStep("only");
+        ProcessInstance atWork = start("plain");
+        only.awaitRunning();
+        ProcessInstance idle = start("idle");
+        BpmTenantSuspension impatient = new BpmTenantSuspension(engine, tenants, List.of(), RunningSteps.of(engine), Duration.ofSeconds(1));
+
+        IllegalStateException gaveUp = assertThrows(IllegalStateException.class, () -> impatient.suspend(ACME));
+
+        assertTrue(gaveUp.getMessage()
+                         .contains(atWork.getId()),
+                gaveUp.getMessage());
+        assertTrue(isSuspended(idle));
+        assertFalse(isSuspended(atWork));
+        ProcessInstance next = start("plain");
+        awaitFinished(next); // the steps of the tenant are not held back any more
+        only.letGo();
+        impatient.suspend(ACME);
+        assertNothingActive();
+    }
+
+    /**
+     * The step holds one connection of the process engine's data source, which all tenants share. The
+     * suspension that waits for it holds none.
+     */
+    @Test
+    void aSuspensionHoldsNoConnectionWhileItWaits() {
+        startEngine(true, true, process("plain", step("only")));
+        HeldStep only = new HeldStep("only");
+        start("plain");
+        only.awaitRunning();
+        PoolState pool = ((PooledDataSource) configuration.getDataSource()).getPoolState();
+        CompletableFuture<Void> suspending = suspendMeanwhile();
+        assertStaysActive(suspending);
+
+        for (int pause = 0; pause < 5; pause++) {
+            await().pollInterval(Duration.ofMillis(5))
+                   .atMost(Duration.ofSeconds(5))
+                   .until(() -> pool.getActiveConnectionCount() == 1);
+            assertFalse(suspending.isDone());
+        }
+
+        assertThrows(IllegalStateException.class, () -> suspension.suspend(ACME), "one suspension of a tenant at a time");
+        only.letGo();
+        suspending.join();
+    }
+
+    /** The steps of an instance that is named to go on are not held back. */
+    @Test
+    void anInstanceNamedToGoOnGoesOnWhileTheTenantIsBeingSuspended() {
+        startEngine(true, true, process("plain", step("only")), process("copy", "<userTask id='approve'/>", step("copied")));
+        HeldStep only = new HeldStep("only");
+        start("plain");
+        only.awaitRunning();
+        ProcessInstance copy = start("copy");
+        suspension = new BpmTenantSuspension(engine, tenants, List.of(tenantId -> Set.of(copy.getId())));
+        CompletableFuture<Void> suspending = suspendMeanwhile();
+        assertStaysActive(suspending);
+
+        engine.getTaskService()
+              .complete(engine.getTaskService()
+                              .createTaskQuery()
+                              .processInstanceId(copy.getId())
+                              .singleResult()
+                              .getId());
+
+        awaitFinished(copy);
+        assertFalse(suspending.isDone());
+        only.letGo();
+        suspending.join();
     }
 
     /** Steps that run beside each other: they hold nothing in the database. */
@@ -463,7 +648,7 @@ class BpmTenantSuspensionStepRunsOnceEngineTest {
             awaitLatch(gaveBack);
         });
         InstanceReleasingAsyncRunnable second = new InstanceReleasingAsyncRunnable(earlierLocksFirst ? later : earlier,
-                configuration.getJobServiceConfiguration(), new NonExclusiveSteps()) {
+                configuration.getJobServiceConfiguration(), new RunningSteps()) {
             @Override
             protected void unacquireJob() {
                 refused.countDown();
@@ -475,7 +660,7 @@ class BpmTenantSuspensionStepRunsOnceEngineTest {
         CompletableFuture<?>[] secondRun = new CompletableFuture<?>[1];
 
         new InstanceReleasingAsyncRunnable(earlierLocksFirst ? earlier : later, configuration.getJobServiceConfiguration(),
-                new NonExclusiveSteps()) {
+                new RunningSteps()) {
             @Override
             protected boolean lockJob(JobExecutionObservation observation) {
                 boolean locked = super.lockJob(observation);
@@ -529,7 +714,7 @@ class BpmTenantSuspensionStepRunsOnceEngineTest {
                   .tenantId(ACME)
                   .deploy();
         }
-        suspension = new BpmTenantSuspension(engine, List.of());
+        suspension = new BpmTenantSuspension(engine, tenants, List.of());
     }
 
     /**
@@ -633,10 +818,32 @@ class BpmTenantSuspensionStepRunsOnceEngineTest {
         return CompletableFuture.runAsync(() -> suspension.suspend(ACME));
     }
 
-    private static void assertStaysActive(CompletableFuture<Void> suspending) {
+    /** The suspension has come to wait, and goes on waiting. */
+    private void assertStaysActive(CompletableFuture<Void> suspending) {
+        await().atMost(LONG_ENOUGH)
+               .until(() -> suspending.isDone() || List.copyOf(waits.list)
+                                                       .stream()
+                                                       .anyMatch(event -> event.getFormattedMessage()
+                                                                               .contains("waits")));
         await().during(A_WHILE)
                .atMost(LONG_ENOUGH)
                .until(() -> !suspending.isDone());
+    }
+
+    private static void assertSuperseded(CompletableFuture<Void> suspending) {
+        ExecutionException ended = assertThrows(ExecutionException.class, () -> suspending.get(5, TimeUnit.SECONDS));
+        assertInstanceOf(TenantSuspensionSupersededException.class, ended.getCause());
+    }
+
+    private static Logger suspensionLogger() {
+        return (Logger) LoggerFactory.getLogger(BpmTenantSuspension.class);
+    }
+
+    /** Leaves the running steps to this engine and suspends from another one on its database. */
+    private void suspendFromAnotherInstance() {
+        otherEngine = engine;
+        engine = configure(false, 500_000).buildProcessEngine();
+        suspension = new BpmTenantSuspension(engine, tenants, List.of());
     }
 
     private void assertNothingActive() {
@@ -657,11 +864,15 @@ class BpmTenantSuspensionStepRunsOnceEngineTest {
     private void awaitFinished(ProcessInstance instance) {
         await().atMost(LONG_ENOUGH)
                .dontCatchUncaughtExceptions()
-               .until(() -> engine.getHistoryService()
-                                  .createHistoricProcessInstanceQuery()
-                                  .processInstanceId(instance.getId())
-                                  .finished()
-                                  .count() == 1);
+               .until(() -> isFinished(instance));
+    }
+
+    private boolean isFinished(ProcessInstance instance) {
+        return engine.getHistoryService()
+                     .createHistoricProcessInstanceQuery()
+                     .processInstanceId(instance.getId())
+                     .finished()
+                     .count() == 1;
     }
 
     private static void awaitLatch(CountDownLatch latch) {

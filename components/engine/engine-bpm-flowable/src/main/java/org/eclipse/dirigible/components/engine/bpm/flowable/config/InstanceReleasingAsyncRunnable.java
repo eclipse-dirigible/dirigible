@@ -43,8 +43,8 @@ import org.slf4j.LoggerFactory;
  * instance first run it, and the other one's giving it back then fails the end of the step.</li>
  * <li><b>Only that thread gives it back</b> when the instance is locked.</li>
  * <li><b>The step cannot be overtaken</b> by the suspension between the reading of its job and its
- * start: an exclusive one holds the row of its instance before the job is read. A step that is not
- * exclusive is registered as running instead, see {@link NonExclusiveSteps}.</li>
+ * start: its run is registered ({@link RunningSteps}), and an exclusive one holds the row of its
+ * instance before the job is read.</li>
  * </ul>
  *
  * <p>
@@ -86,7 +86,7 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
      */
     private static final Duration DATABASE_TIME_ROUNDING = Duration.ofMillis(2);
 
-    private final NonExclusiveSteps nonExclusiveSteps;
+    private final RunningSteps runningSteps;
 
     /** Whether this run locked the job's process instance. Written and read by the running thread. */
     private boolean instanceLocked;
@@ -96,11 +96,11 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
      *
      * @param job the acquired job
      * @param jobServiceConfiguration the engine's job service configuration
-     * @param nonExclusiveSteps the engine's running steps that are not exclusive
+     * @param runningSteps the engine's register of the jobs that run
      */
-    InstanceReleasingAsyncRunnable(JobInfo job, JobServiceConfiguration jobServiceConfiguration, NonExclusiveSteps nonExclusiveSteps) {
+    InstanceReleasingAsyncRunnable(JobInfo job, JobServiceConfiguration jobServiceConfiguration, RunningSteps runningSteps) {
         super(job, jobServiceConfiguration, jobServiceConfiguration.getJobEntityManager(), null, JobExecutionObservationProvider.NOOP);
-        this.nonExclusiveSteps = nonExclusiveSteps;
+        this.runningSteps = runningSteps;
     }
 
     /**
@@ -109,7 +109,7 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
      * @param configuration the engine configuration, before the engine is built
      */
     static void register(ProcessEngineConfigurationImpl configuration) {
-        NonExclusiveSteps.register(configuration);
+        RunningSteps.register(configuration);
     }
 
     /**
@@ -138,29 +138,36 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
     }
 
     /**
-     * Runs the job. One that does not lock its instance is registered while it runs, and given back
-     * when its instance is just being suspended.
+     * Runs the job and handles its failure, registered while it does. While the job's tenant is being
+     * suspended the job is given back instead.
      */
     @Override
-    protected void handleTransactionalJob(boolean unlock) {
-        String instanceId = ((Job) job).getProcessInstanceId();
-        if (unlock || instanceId == null) {
-            runJob(unlock);
+    protected void executeJob(boolean unlock, JobExecutionObservation observation) {
+        String instanceId = job instanceof Job step ? step.getProcessInstanceId() : null;
+        if (instanceId == null) {
+            super.executeJob(unlock, observation);
             return;
         }
-        if (!nonExclusiveSteps.begin(instanceId)) {
-            LOGGER.debug("Process instance [{}] is being suspended - job [{}] is acquired again later", instanceId, job.getId());
+        if (!runningSteps.begin(job.getTenantId(), instanceId)) {
+            LOGGER.debug("The tenant of process instance [{}] is being suspended - job [{}] is acquired again later", instanceId,
+                    job.getId());
+            unlockJobIfNeeded();
             unacquireJob();
             return;
         }
         try {
-            runJob(false);
+            super.executeJob(unlock, observation);
         } finally {
-            nonExclusiveSteps.end(instanceId);
+            runningSteps.end(instanceId);
         }
     }
 
-    private void runJob(boolean unlock) {
+    @Override
+    protected void handleTransactionalJob(boolean unlock) {
+        if (!(job instanceof Job step)) {
+            super.handleTransactionalJob(unlock);
+            return;
+        }
         jobServiceConfiguration.getCommandExecutor()
                                .execute(new ExecuteAsyncRunnableJobCmd(job.getId(), jobEntityManager, jobServiceConfiguration, unlock) {
 
@@ -168,16 +175,15 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
 
                                    @Override
                                    public Object execute(CommandContext commandContext) {
-                                       String instanceId = ((Job) job).getProcessInstanceId();
-                                       if (unlock && instanceId != null) {
-                                           ProcessInstanceRows.hold(commandContext, instanceId);
+                                       if (unlock && step.getProcessInstanceId() != null) {
+                                           ProcessInstanceRows.hold(commandContext, step.getProcessInstanceId());
                                        }
                                        if (isAcquiredByThisRun(jobEntityManager.findById(jobId))) {
                                            return super.execute(commandContext);
                                        }
                                        LOGGER.debug("Job [{}] was moved, deleted or acquired again before it could run", jobId);
                                        return holdsInstance()
-                                               ? new UnlockExclusiveJobCmd((Job) job, jobServiceConfiguration).execute(commandContext)
+                                               ? new UnlockExclusiveJobCmd(step, jobServiceConfiguration).execute(commandContext)
                                                : null;
                                    }
                                });

@@ -15,9 +15,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Optional;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 
 import org.flowable.common.engine.api.FlowableException;
@@ -25,39 +24,35 @@ import org.flowable.common.engine.impl.db.DbSqlSession;
 import org.flowable.common.engine.impl.interceptor.CommandContext;
 
 /**
- * Locks the rows that say a process instance is being worked on, in the transaction of an engine
- * command. A running exclusive step holds the row of its process instance, and a completion of a
- * user task that of the task ({@link TaskCompletionLock}), both until they end.
+ * The rows that tell whether a process instance is at work: a running exclusive step holds the row
+ * of its instance (the engine clears the instance's lock time as the step begins), a completion of
+ * a user task that of the task ({@link TaskCompletionLock}), both until they end.
  *
  * <p>
- * Nobody waits here while holding a lock: {@link #tryLock} takes what is free and names a row that
- * is not, and {@link #awaitRow} is for the start of a transaction. So these locks alone never make
- * a deadlock, whatever the order in which the engine writes the same rows.
+ * {@link #lock} never waits for a row, on any database: it takes all of them or fails. So it adds
+ * no deadlock, whatever the order in which the engine writes the same rows, and no lock or
+ * statement timeout of the database plays a part.
  */
 final class ProcessInstanceRows {
 
     private static final String EXECUTIONS = "ACT_RU_EXECUTION";
     private static final String TASKS = "ACT_RU_TASK";
     private static final String SQL_SERVER = "mssql";
-    /** The SQL states of a lock that was not free in time: H2's and PostgreSQL's. */
-    private static final Set<String> LOCK_TIMEOUT_SQL_STATES = Set.of("HYT00", "55P03");
 
-    /**
-     * One row.
-     *
-     * @param table its table
-     * @param id its id
-     */
-    record Row(String table, String id) {
-    }
+    /** The SQL states of a row that is not free: H2's and PostgreSQL's. */
+    private static final Set<String> LOCKED_SQL_STATES = Set.of("HYT00", "55P03");
+    /** The same as error codes, where the SQL state says less: MySQL's, MariaDB's and SQL Server's. */
+    private static final Set<Integer> LOCKED_ERROR_CODES = Set.of(3572, 1205, 1222);
+    /** The class of the SQL states of a statement the database does not understand. */
+    private static final String SYNTAX_ERROR_CLASS = "42";
 
-    /** The database gave up waiting for a row, which is still locked. */
-    static final class StillLockedException extends FlowableException {
+    /** Another transaction holds one of the rows. */
+    static final class HeldException extends FlowableException {
 
         private static final long serialVersionUID = 1L;
 
-        private StillLockedException(Row row, SQLException cause) {
-            super("Row [" + row.id() + "] of [" + row.table() + "] is still locked", cause);
+        private HeldException(String table, SQLException cause) {
+            super("A row of [" + table + "] is held by another transaction", cause);
             setLogged(false);
         }
     }
@@ -82,81 +77,50 @@ final class ProcessInstanceRows {
     }
 
     /**
-     * Waits for a row and locks it. The command must hold no lock yet.
-     *
-     * @param commandContext the running command
-     * @param row the row, which may be gone
-     * @throws StillLockedException when the database limits how long it waits
-     */
-    static void awaitRow(CommandContext commandContext, Row row) {
-        try {
-            select(commandContext, row.table(), "ID_", List.of(row.id()), Locking.WAIT);
-        } catch (SQLException ex) {
-            if (LOCK_TIMEOUT_SQL_STATES.contains(ex.getSQLState())) {
-                throw new StillLockedException(row, ex);
-            }
-            throw new FlowableException("Could not lock row [" + row.id() + "] of [" + row.table() + "]", ex);
-        }
-    }
-
-    /**
-     * Locks the rows of the instances and of their user tasks, without waiting.
+     * Locks the rows of process instances and of their user tasks until the command ends.
      *
      * @param commandContext the running command
      * @param instanceIds the process instances
-     * @return a row another transaction holds, empty when all are locked now
+     * @return the suspension state of each instance that is still there
+     * @throws HeldException when another transaction holds one of them; the command has to be given up
      */
-    static Optional<Row> tryLock(CommandContext commandContext, Collection<String> instanceIds) {
-        return tryLock(commandContext, EXECUTIONS, "ID_", instanceIds).or(
-                () -> tryLock(commandContext, TASKS, "PROC_INST_ID_", instanceIds));
+    static Map<String, Integer> lock(CommandContext commandContext, Collection<String> instanceIds) {
+        Map<String, Integer> states = lock(commandContext, EXECUTIONS, "ID_", instanceIds);
+        lock(commandContext, TASKS, "PROC_INST_ID_", instanceIds);
+        return states;
     }
 
-    private static Optional<Row> tryLock(CommandContext commandContext, String table, String column, Collection<String> values) {
-        try {
-            Set<String> locked = select(commandContext, table, column, values, Locking.SKIP);
-            return select(commandContext, table, column, values, Locking.NONE).stream()
-                                                                              .filter(id -> !locked.contains(id))
-                                                                              .findFirst()
-                                                                              .map(id -> new Row(table, id));
-        } catch (SQLException ex) {
-            throw new FlowableException("Could not lock the rows of process instances " + values + " in [" + table + "]", ex);
-        }
-    }
-
-    private enum Locking {
-
-        NONE("", ""), WAIT(" FOR UPDATE", " WITH (UPDLOCK, ROWLOCK)"), SKIP(" FOR UPDATE SKIP LOCKED",
-                " WITH (UPDLOCK, ROWLOCK, READPAST)");
-
-        private final String clause;
-        /** SQL Server has no such clause but a hint on the table. */
-        private final String sqlServerHint;
-
-        Locking(String clause, String sqlServerHint) {
-            this.clause = clause;
-            this.sqlServerHint = sqlServerHint;
-        }
-    }
-
-    private static Set<String> select(CommandContext commandContext, String table, String column, Collection<String> values,
-            Locking locking) throws SQLException {
+    private static Map<String, Integer> lock(CommandContext commandContext, String table, String column, Collection<String> values) {
         boolean sqlServer = SQL_SERVER.equals(commandContext.getSession(DbSqlSession.class)
                                                             .getDbSqlSessionFactory()
                                                             .getDatabaseType());
-        String sql = "SELECT ID_ FROM " + table(commandContext, table) + (sqlServer ? locking.sqlServerHint : "") + " WHERE " + column
-                + " IN (" + String.join(", ", Collections.nCopies(values.size(), "?")) + ")" + (sqlServer ? "" : locking.clause);
+        // SQL Server has no such clause but a hint on the table
+        String sql = "SELECT ID_, SUSPENSION_STATE_ FROM " + table(commandContext, table)
+                + (sqlServer ? " WITH (UPDLOCK, ROWLOCK, NOWAIT)" : "") + " WHERE " + column + " IN ("
+                + String.join(", ", Collections.nCopies(values.size(), "?")) + ")" + (sqlServer ? "" : " FOR UPDATE NOWAIT");
         try (PreparedStatement statement = connection(commandContext).prepareStatement(sql)) {
             int parameter = 1;
             for (String value : values) {
                 statement.setString(parameter++, value);
             }
-            Set<String> ids = new HashSet<>();
+            Map<String, Integer> states = new HashMap<>();
             try (ResultSet rows = statement.executeQuery()) {
                 while (rows.next()) {
-                    ids.add(rows.getString(1));
+                    states.put(rows.getString(1), rows.getInt(2));
                 }
             }
-            return ids;
+            return states;
+        } catch (SQLException ex) {
+            if (LOCKED_SQL_STATES.contains(ex.getSQLState()) || LOCKED_ERROR_CODES.contains(ex.getErrorCode())) {
+                throw new HeldException(table, ex);
+            }
+            if (ex.getSQLState() != null && ex.getSQLState()
+                                              .startsWith(SYNTAX_ERROR_CLASS)) {
+                throw new FlowableException(
+                        "The database of the process engine cannot lock a row without waiting for it (NOWAIT), which the suspension of a running process instance needs. MySQL can from version 8.0.1 on, MariaDB from 10.3 on.",
+                        ex);
+            }
+            throw new FlowableException("Could not lock the rows of process instances " + values + " in [" + table + "]", ex);
         }
     }
 

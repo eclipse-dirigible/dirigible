@@ -58,8 +58,7 @@ class BpmFlowableConfigEngineTest {
                 Runnable runnable = executor.getExecuteAsyncRunnableFactory()
                                             .createExecuteAsyncRunnable(new JobEntityImpl(), configuration.getJobServiceConfiguration());
                 assertInstanceOf(InstanceReleasingAsyncRunnable.class, runnable);
-                assertSame(NonExclusiveSteps.of(engine), NonExclusiveSteps.of(engine),
-                        "The suspension must see the steps the engine runs (#9781)");
+                assertSame(RunningSteps.of(engine), RunningSteps.of(engine), "The suspension must see the steps the engine runs (#9781)");
             } finally {
                 engine.close();
             }

@@ -96,7 +96,7 @@ class BpmTenantSuspensionConcurrencyTest {
         runtime = spy(engine.getRuntimeService());
         spied = mock(ProcessEngine.class, delegatesTo(engine));
         when(spied.getRuntimeService()).thenReturn(runtime);
-        suspension = new BpmTenantSuspension(spied, List.of());
+        suspension = new BpmTenantSuspension(spied, BpmTenantSuspensionTest.suspendedTenants(), List.of());
     }
 
     @AfterEach
@@ -236,7 +236,7 @@ class BpmTenantSuspensionConcurrencyTest {
     /** The exemptions are asked for once the active instances have been listed. */
     private void afterTheListing(Runnable meanwhile) {
         AtomicReference<Runnable> once = new AtomicReference<>(meanwhile);
-        suspension = new BpmTenantSuspension(spied, List.of(tenantId -> {
+        suspension = new BpmTenantSuspension(spied, BpmTenantSuspensionTest.suspendedTenants(), List.of(tenantId -> {
             Runnable action = once.getAndSet(null);
             if (action != null) {
                 action.run();

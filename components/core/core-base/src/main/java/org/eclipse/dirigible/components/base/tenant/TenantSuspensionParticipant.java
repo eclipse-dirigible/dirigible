@@ -46,8 +46,21 @@ public interface TenantSuspensionParticipant {
      * {@code SUSPENDED}.
      *
      * @param tenantId the id of the tenant being suspended
+     * @throws TenantSuspensionSupersededException when the tenant is resumed or removed meanwhile,
+     *         which ends the whole suspension
      */
     void suspend(String tenantId);
+
+    /**
+     * Makes a {@link #suspend} of the tenant that is still running give up soon, whatever it waits for,
+     * because the tenant is resumed. Called on another thread; the resume goes on once that suspend has
+     * ended. Nothing by default, for a participant that does not wait.
+     *
+     * @param tenantId the id of the tenant being resumed
+     */
+    default void supersedeSuspend(String tenantId) {
+        // most participants suspend without waiting
+    }
 
     /**
      * Restarts this participant's work of the tenant; idempotent, and harmless on a running tenant. The

@@ -10,25 +10,33 @@
 package org.eclipse.dirigible.components.engine.bpm.flowable.config;
 
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
+import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.base.tenant.TenantSuspensionParticipant;
-import org.eclipse.dirigible.components.engine.bpm.flowable.config.ProcessInstanceRows.Row;
-import org.eclipse.dirigible.components.engine.bpm.flowable.config.ProcessInstanceRows.StillLockedException;
+import org.eclipse.dirigible.components.base.tenant.TenantSuspensionSupersededException;
+import org.eclipse.dirigible.components.engine.bpm.flowable.config.ProcessInstanceRows.HeldException;
 import org.flowable.common.engine.api.FlowableObjectNotFoundException;
+import org.flowable.common.engine.impl.db.SuspensionState;
 import org.flowable.common.engine.impl.interceptor.CommandContext;
 import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.RuntimeService;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -42,12 +50,17 @@ import org.springframework.stereotype.Component;
  *
  * <p>
  * The tenant's processes run while they are being suspended, and a step that runs must not run a
- * second time after the resume (#9781). So an instance is suspended only when nothing of it runs,
- * and nothing of the instances that called it, which could end it: {@link #suspendNow}. That also
- * keeps the suspension out of the way of the steps' own transactions; what is left of that is
- * repeated, see {@link #isLostToConcurrentTransaction}. An instance that called another one is
- * suspended after it, since the last step of the called one goes on in its caller, and activated
- * before it.
+ * second time after the resume (#9781). So no further step of the tenant begins here
+ * ({@link RunningSteps}), and an instance is suspended only when no job and no user task's
+ * completion of it is running, nor of the instances that called it, which could end it:
+ * {@link #suspendIfIdle}. One that is at work is passed over and tried again. An instance that
+ * called another one is suspended after it, since the last step of the called one goes on in its
+ * caller, and activated before it. What is still lost to another transaction is repeated, see
+ * {@link #isLostToConcurrentTransaction}.
+ *
+ * <p>
+ * Between two passes it holds nothing of the database, neither a row nor a connection: the process
+ * engine's data source is shared by all tenants, and a step may need it to end.
  */
 @Component
 class BpmTenantSuspension implements TenantSuspensionParticipant {
@@ -55,30 +68,81 @@ class BpmTenantSuspension implements TenantSuspensionParticipant {
     /** The Constant LOGGER. */
     private static final Logger LOGGER = LoggerFactory.getLogger(BpmTenantSuspension.class);
 
-    /** The order of this participant: what runs for the tenant. */
-    static final int ORDER = 100;
+    /**
+     * The order of this participant: after the others, as jobs and listeners start processes, and as it
+     * may stop at a step that does not end, which must not keep the others from stopping.
+     */
+    static final int ORDER = 200;
+
+    /**
+     * How long a suspension waits in all for steps that run: longer than an ordinary step, and short
+     * enough to answer the caller before a proxy between the two gives up, which is often after a
+     * minute. The repeated call waits as long again.
+     */
+    static final Duration MAX_WAIT = Duration.ofSeconds(30);
+
+    /** The pause between two passes over the instances that are at work. */
+    private static final Duration PAUSE = Duration.ofMillis(100);
+
+    /**
+     * How long a resume waits for a suspension it superseded to end. That one waits for no step any
+     * more, so it is only as long as its current transaction.
+     */
+    private static final Duration MAX_WAIT_FOR_SUPERSEDED = Duration.ofSeconds(30);
+
+    /** How many of the instances that are at work a message names. */
+    private static final int NAMED_INSTANCES = 5;
 
     /** The SQL states of a row that refers to one that is not there: PostgreSQL's and H2's. */
     private static final Set<String> MISSING_PARENT_SQL_STATES = Set.of("23503", "23506");
 
     /** The process engine. */
     private final ProcessEngine processEngine;
-    /** The engine's running steps that hold no row. */
-    private final NonExclusiveSteps nonExclusiveSteps;
+    private final TenantContext tenantContext;
+    /** The engine's jobs that run in this platform instance. */
+    private final RunningSteps runningSteps;
     /** Who names instances that go on while their tenant is suspended. */
     private final List<RunsWhileTenantSuspended> exemptions;
+    private final Duration maxWait;
+    /** The suspensions that run, by tenant. */
+    private final Map<String, Suspension> suspensions = new ConcurrentHashMap<>();
+
+    /** One run of {@link #suspend}. */
+    private static final class Suspension {
+
+        private final CountDownLatch superseded = new CountDownLatch(1);
+        private final CountDownLatch ended = new CountDownLatch(1);
+        private Duration waited = Duration.ZERO;
+    }
 
     /**
-     * Instantiates a new BPM suspension.
+     * Instantiates a new BPM tenant suspension.
      *
      * @param processEngine the process engine
-     * @param exemptions who names instances that go on while their tenant is suspended, none when no
-     *        module has any
+     * @param tenantContext tells whether a tenant is still to be suspended
+     * @param exemptions who names instances that go on while their tenant is suspended
      */
-    BpmTenantSuspension(ProcessEngine processEngine, List<RunsWhileTenantSuspended> exemptions) {
+    @Autowired
+    BpmTenantSuspension(ProcessEngine processEngine, TenantContext tenantContext, List<RunsWhileTenantSuspended> exemptions) {
+        this(processEngine, tenantContext, exemptions, RunningSteps.of(processEngine), MAX_WAIT);
+    }
+
+    /**
+     * Instantiates a new BPM tenant suspension.
+     *
+     * @param processEngine the process engine
+     * @param tenantContext tells whether a tenant is still to be suspended
+     * @param exemptions who names instances that go on while their tenant is suspended
+     * @param runningSteps the engine's register of the jobs that run
+     * @param maxWait how long a suspension waits in all for steps that run
+     */
+    BpmTenantSuspension(ProcessEngine processEngine, TenantContext tenantContext, List<RunsWhileTenantSuspended> exemptions,
+            RunningSteps runningSteps, Duration maxWait) {
         this.processEngine = processEngine;
-        this.nonExclusiveSteps = NonExclusiveSteps.of(processEngine);
+        this.tenantContext = tenantContext;
+        this.runningSteps = runningSteps;
         this.exemptions = List.copyOf(exemptions);
+        this.maxWait = maxWait;
     }
 
     @Override
@@ -87,72 +151,161 @@ class BpmTenantSuspension implements TenantSuspensionParticipant {
     }
 
     /**
-     * Suspends the tenant's active instances. They are listed again until none is left: one that was
-     * being started by a step or by a request is not in the first list.
+     * Suspends the tenant's active instances, pass by pass until none is left: one that is at work is
+     * passed over, and one that was being started by a step is in the next listing. Not covered is what
+     * neither a job nor a user task's completion runs: an instance being started whose first step runs
+     * in the start itself is seen by nobody before it is committed, which may be after this has ended,
+     * and one that a message moves on holds nothing meanwhile, so its step can run twice.
+     *
+     * @throws IllegalStateException when a step has not ended in time; what was suspended until then
+     *         stays so, and repeating the call goes on
      */
     @Override
     public void suspend(String tenantId) {
-        int suspended = 0;
-        Set<String> exempt = new HashSet<>();
-        for (List<String> active = toSuspend(tenantId, exempt); !active.isEmpty(); active = toSuspend(tenantId, exempt)) {
-            for (String instanceId : active) {
-                suspended += suspendAfterCalled(instanceId, tenantId, exempt);
-            }
+        Suspension suspension = new Suspension();
+        if (suspensions.putIfAbsent(tenantId, suspension) != null) {
+            throw new IllegalStateException("The process instances of tenant [" + tenantId + "] are already being suspended");
         }
-        LOGGER.info("Suspended [{}] process instance(s) of tenant [{}]; [{}] are named to go on while it is suspended.", suspended,
-                LogSanitizer.sanitize(tenantId), exempt.size());
+        try {
+            suspend(tenantId, suspension);
+        } finally {
+            runningSteps.unpause(tenantId);
+            suspensions.remove(tenantId, suspension);
+            suspension.ended.countDown();
+        }
     }
 
-    private List<String> toSuspend(String tenantId, Set<String> exempt) {
-        List<ProcessInstance> active = processEngine.getRuntimeService()
-                                                    .createProcessInstanceQuery()
-                                                    .processInstanceTenantId(tenantId)
-                                                    .active()
-                                                    .list();
+    private void suspend(String tenantId, Suspension suspension) {
+        int suspended = 0;
+        while (true) {
+            requireCurrent(tenantId, suspension);
+            Set<String> exempt = exemptOf(tenantId);
+            runningSteps.pause(tenantId, exempt);
+            List<ProcessInstance> active = active(tenantId, exempt);
+            if (active.isEmpty()) {
+                LOGGER.info("Suspended [{}] process instance(s) of tenant [{}]; [{}] are named to go on while it is suspended.", suspended,
+                        LogSanitizer.sanitize(tenantId), exempt.size());
+                return;
+            }
+            List<String> atWork = new ArrayList<>();
+            for (ProcessInstance instance : active) {
+                requireCurrent(tenantId, suspension);
+                switch (suspendIfIdle(instance, tenantId, exempt)) {
+                    case SUSPENDED -> suspended++;
+                    case AT_WORK -> atWork.add(instance.getId());
+                    case DONE_MEANWHILE -> LOGGER.debug("Process instance [{}] ended or was suspended meanwhile", instance.getId());
+                }
+            }
+            if (atWork.size() == active.size()) {
+                pause(tenantId, suspension, atWork);
+            }
+        }
+    }
+
+    private void requireCurrent(String tenantId, Suspension suspension) {
+        if (suspension.superseded.getCount() == 0 || !tenantContext.isSuspended(tenantId)) {
+            throw new TenantSuspensionSupersededException(tenantId);
+        }
+    }
+
+    /** Waits a moment, holding nothing, unless the suspension has waited long enough. */
+    private void pause(String tenantId, Suspension suspension, List<String> atWork) {
+        if (suspension.waited.compareTo(maxWait) >= 0) {
+            throw new IllegalStateException(describe(atWork) + " still at work after a wait of " + maxWait.toSeconds() + " seconds");
+        }
+        if (suspension.waited.isZero()) {
+            LOGGER.info("Suspending tenant [{}] waits: {} at work.", LogSanitizer.sanitize(tenantId), describe(atWork));
+        }
+        try {
+            if (!suspension.superseded.await(PAUSE.toMillis(), TimeUnit.MILLISECONDS)) {
+                suspension.waited = suspension.waited.plus(PAUSE);
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread()
+                  .interrupt();
+            throw new IllegalStateException("Interrupted while " + describe(atWork) + " at work", ex);
+        }
+    }
+
+    private static String describe(List<String> atWork) {
+        List<String> named = atWork.subList(0, Math.min(NAMED_INSTANCES, atWork.size()));
+        return "[" + atWork.size() + "] process instance(s), e.g. " + named + ", are";
+    }
+
+    private Set<String> exemptOf(String tenantId) {
+        Set<String> exempt = new HashSet<>();
         for (RunsWhileTenantSuspended exemption : exemptions) {
             exempt.addAll(exemption.processInstanceIds(tenantId));
         }
-        return withoutExempt(active, exempt);
+        return exempt;
     }
 
-    private static List<String> withoutExempt(List<ProcessInstance> instances, Set<String> exempt) {
-        return instances.stream()
-                        .map(ProcessInstance::getId)
-                        .filter(instanceId -> !exempt.contains(instanceId))
-                        .toList();
+    /** The active instances to suspend, the called ones first. */
+    private List<ProcessInstance> active(String tenantId, Set<String> exempt) {
+        return processEngine.getRuntimeService()
+                            .createProcessInstanceQuery()
+                            .processInstanceTenantId(tenantId)
+                            .active()
+                            .list()
+                            .stream()
+                            .filter(instance -> !exempt.contains(instance.getId()))
+                            .sorted(Comparator.comparing(instance -> instance.getSuperExecutionId() == null))
+                            .toList();
     }
 
-    /**
-     * Suspends an instance once the instances it called are, and once nothing of it runs.
-     *
-     * @return how many instances were suspended, none when this one has ended or is suspended
-     */
-    private int suspendAfterCalled(String instanceId, String tenantId, Set<String> exempt) {
-        List<String> withCallers = withCallers(instanceId);
-        int suspended = 0;
-        Row awaited = null;
-        while (true) {
-            Attempt attempt = attemptToSuspend(instanceId, withCallers, awaited, tenantId, exempt);
-            for (String called : attempt.called()) {
-                suspended += suspendAfterCalled(called, tenantId, exempt);
-            }
-            if (attempt.done()) {
-                return suspended + (attempt.changed() ? 1 : 0);
-            }
-            if (awaited == null && attempt.busy() != null) {
-                LOGGER.info("Process instance [{}] is at work - it is suspended once its running step has ended", instanceId);
-            }
-            awaited = attempt.busy();
+    /** What an attempt to suspend an instance found. */
+    private enum Outcome {
+        SUSPENDED, DONE_MEANWHILE, AT_WORK
+    }
+
+    private Outcome suspendIfIdle(ProcessInstance instance, String tenantId, Set<String> exempt) {
+        List<String> withCallers = withCallers(instance);
+        if (runningSteps.isAnyRunning(withCallers)) {
+            return Outcome.AT_WORK;
+        }
+        try {
+            return repeatWhileLost(instance.getId(), () -> processEngine.getManagementService()
+                                                                        .executeCommand(commandContext -> suspendIfIdle(commandContext,
+                                                                                instance.getId(), withCallers, tenantId, exempt)));
+        } catch (HeldException ex) {
+            LOGGER.debug("Process instance [{}] is at work", instance.getId(), ex);
+            return Outcome.AT_WORK;
         }
     }
 
+    /**
+     * Suspends an instance if nothing of it runs, in one transaction. A caller of the instance must not
+     * be at work either: it may be ending the instance. When every row is held, no instance can be
+     * called by a step and none can end, so the called ones read here are all there are.
+     */
+    private Outcome suspendIfIdle(CommandContext commandContext, String instanceId, List<String> withCallers, String tenantId,
+            Set<String> exempt) {
+        Integer state = ProcessInstanceRows.lock(commandContext, withCallers)
+                                           .get(instanceId);
+        if (state == null || state == SuspensionState.SUSPENDED.getStateCode()) {
+            return Outcome.DONE_MEANWHILE;
+        }
+        RuntimeService runtime = processEngine.getRuntimeService();
+        boolean waitsForCalled = runtime.createProcessInstanceQuery()
+                                        .superProcessInstanceId(instanceId)
+                                        .processInstanceTenantId(tenantId)
+                                        .active()
+                                        .list()
+                                        .stream()
+                                        .anyMatch(called -> !exempt.contains(called.getId()));
+        if (waitsForCalled) {
+            return Outcome.AT_WORK;
+        }
+        runtime.suspendProcessInstanceById(instanceId);
+        return Outcome.SUSPENDED;
+    }
+
     /** The instance and those that called it, the nearest first. */
-    private List<String> withCallers(String instanceId) {
+    private List<String> withCallers(ProcessInstance instance) {
         List<String> instanceIds = new ArrayList<>();
-        for (String current = instanceId; current != null;) {
-            instanceIds.add(current);
-            ProcessInstance caller = callerOf(current);
-            current = caller == null ? null : caller.getId();
+        for (ProcessInstance current = instance; current != null;) {
+            instanceIds.add(current.getId());
+            current = current.getSuperExecutionId() == null ? null : callerOf(current.getId());
         }
         return instanceIds;
     }
@@ -164,67 +317,6 @@ class BpmTenantSuspension implements TenantSuspensionParticipant {
                             .singleResult();
     }
 
-    /**
-     * What came of one attempt to suspend an instance.
-     *
-     * @param done whether there is nothing left to do: it is suspended, or has ended
-     * @param changed whether this attempt suspended it
-     * @param busy what another transaction held, or null
-     * @param called the active instances that have to be suspended first
-     */
-    private record Attempt(boolean done, boolean changed, Row busy, List<String> called) {
-    }
-
-    private Attempt attemptToSuspend(String instanceId, List<String> withCallers, Row awaited, String tenantId, Set<String> exempt) {
-        nonExclusiveSteps.pause(withCallers);
-        try {
-            nonExclusiveSteps.awaitNone(withCallers);
-            return repeatWhileLost(instanceId, () -> processEngine.getManagementService()
-                                                                  .executeCommand(commandContext -> suspendNow(commandContext, instanceId,
-                                                                          withCallers, awaited, tenantId, exempt)));
-        } catch (StillLockedException ex) {
-            LOGGER.debug("Process instance [{}] is still at work - waiting on", instanceId, ex);
-            return new Attempt(false, false, awaited, List.of());
-        } finally {
-            nonExclusiveSteps.unpause(withCallers);
-        }
-    }
-
-    /**
-     * Suspends an instance if nothing of it runs, in one transaction. It waits for what the attempt
-     * before found running, while it holds nothing itself, and then only takes what is free - a step
-     * may need, to end, any row that would be held here. A caller of the instance must not be at work
-     * either: it may be ending the instance. When every row is held, no instance can be called and none
-     * can end, so the called ones read here are all there are.
-     */
-    private Attempt suspendNow(CommandContext commandContext, String instanceId, List<String> withCallers, Row awaited, String tenantId,
-            Set<String> exempt) {
-        if (awaited != null) {
-            ProcessInstanceRows.awaitRow(commandContext, awaited);
-        }
-        Row busy = ProcessInstanceRows.tryLock(commandContext, withCallers)
-                                      .orElse(null);
-        if (busy != null) {
-            return new Attempt(false, false, busy, List.of());
-        }
-        RuntimeService runtime = processEngine.getRuntimeService();
-        ProcessInstance instance = read(instanceId);
-        if (instance == null || instance.isSuspended()) {
-            return new Attempt(true, false, null, List.of());
-        }
-        List<String> called = withoutExempt(runtime.createProcessInstanceQuery()
-                                                   .superProcessInstanceId(instanceId)
-                                                   .processInstanceTenantId(tenantId)
-                                                   .active()
-                                                   .list(),
-                exempt);
-        if (!called.isEmpty()) {
-            return new Attempt(false, false, null, called);
-        }
-        runtime.suspendProcessInstanceById(instanceId);
-        return new Attempt(true, true, null, List.of());
-    }
-
     private ProcessInstance read(String instanceId) {
         return processEngine.getRuntimeService()
                             .createProcessInstanceQuery()
@@ -233,7 +325,34 @@ class BpmTenantSuspension implements TenantSuspensionParticipant {
     }
 
     @Override
+    public void supersedeSuspend(String tenantId) {
+        Suspension suspension = suspensions.get(tenantId);
+        if (suspension != null) {
+            suspension.superseded.countDown();
+        }
+    }
+
+    /** Ends a suspension of the tenant that still runs, so that it cannot suspend what is activated. */
+    private void endSuspension(String tenantId) {
+        Suspension suspension = suspensions.get(tenantId);
+        if (suspension == null) {
+            return;
+        }
+        suspension.superseded.countDown();
+        try {
+            if (!suspension.ended.await(MAX_WAIT_FOR_SUPERSEDED.toMillis(), TimeUnit.MILLISECONDS)) {
+                throw new IllegalStateException("The suspension of tenant [" + tenantId + "] that was still running has not ended");
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread()
+                  .interrupt();
+            throw new IllegalStateException("Interrupted while the suspension of tenant [" + tenantId + "] was ending", ex);
+        }
+    }
+
+    @Override
     public void resume(String tenantId) {
+        endSuspension(tenantId);
         List<ProcessInstance> suspended = processEngine.getRuntimeService()
                                                        .createProcessInstanceQuery()
                                                        .processInstanceTenantId(tenantId)

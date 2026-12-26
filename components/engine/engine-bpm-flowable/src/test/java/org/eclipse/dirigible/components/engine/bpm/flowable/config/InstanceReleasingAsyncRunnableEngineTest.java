@@ -273,7 +273,7 @@ class InstanceReleasingAsyncRunnableEngineTest {
     void anInterruptedJobWhoseRunFailsLeavesTheLockOfAnotherJobAlone() throws SQLException {
         startEngine(LOCK_TIME, false);
         assertInterruptedJobsLeaveTheLockTo(configuration,
-                job -> new InstanceReleasingAsyncRunnable(job, configuration.getJobServiceConfiguration(), new NonExclusiveSteps()) {
+                job -> new InstanceReleasingAsyncRunnable(job, configuration.getJobServiceConfiguration(), new RunningSteps()) {
                     @Override
                     protected void handleTransactionalJob(boolean unlock) {
                         fail();
@@ -352,8 +352,8 @@ class InstanceReleasingAsyncRunnableEngineTest {
 
     /**
      * The suspension of a tenant waits for a step that is running, so the instance stays active until
-     * the step ends. Meanwhile the tenant is resumed, which changes nothing, and two instances look for
-     * jobs: the lock stays, nobody starts the step a second time, and its outcome counts.
+     * the step ends. Meanwhile two instances look for jobs: the lock stays, nobody starts the step a
+     * second time, and its outcome counts.
      */
     @Test
     void aRunningStepKeepsItsLockAndRunsOnce() throws Exception {
@@ -371,11 +371,8 @@ class InstanceReleasingAsyncRunnableEngineTest {
         CompletableFuture<Void> suspending = CompletableFuture.runAsync(() -> suspension.suspend(ACME));
         await().during(Duration.ofSeconds(2))
                .atMost(LONG_ENOUGH)
-               .until(() -> {
-                   suspension.resume(ACME);
-                   return "this-instance".equals(lockOwner(instance)) && List.of("first")
-                                                                             .equals(StepDelegate.RAN);
-               });
+               .until(() -> "this-instance".equals(lockOwner(instance)) && List.of("first")
+                                                                               .equals(StepDelegate.RAN));
 
         assertFalse(suspending.isDone());
         end.countDown();
@@ -514,7 +511,9 @@ class InstanceReleasingAsyncRunnableEngineTest {
               .addString("interrupted.bpmn20.xml", INTERRUPTED_XML.formatted(StepDelegate.class.getName()))
               .tenantId(ACME)
               .deploy();
-        suspension = new BpmTenantSuspension(engine, List.of());
+        // as another platform instance on the database does: this one would wait for its own runs
+        suspension = new BpmTenantSuspension(engine, BpmTenantSuspensionTest.suspendedTenants(), List.of(), new RunningSteps(),
+                BpmTenantSuspension.MAX_WAIT);
     }
 
     private StandaloneInMemProcessEngineConfiguration build(String name, Duration lockTime, boolean executing, String schemaUpdate) {

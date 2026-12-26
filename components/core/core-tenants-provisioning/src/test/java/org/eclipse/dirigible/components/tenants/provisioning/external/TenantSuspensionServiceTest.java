@@ -10,6 +10,8 @@
 package org.eclipse.dirigible.components.tenants.provisioning.external;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -21,14 +23,21 @@ import static org.mockito.Mockito.when;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.dirigible.components.base.tenant.TenantResumeGuard;
 import org.eclipse.dirigible.components.base.tenant.TenantSuspensionParticipant;
+import org.eclipse.dirigible.components.base.tenant.TenantSuspensionSupersededException;
 import org.eclipse.dirigible.components.tenants.domain.Tenant;
 import org.eclipse.dirigible.components.tenants.domain.TenantStatus;
 import org.eclipse.dirigible.components.tenants.service.TenantService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.http.HttpStatus;
@@ -42,7 +51,7 @@ import org.springframework.web.server.ResponseStatusException;
 class TenantSuspensionServiceTest {
 
     private final TenantService tenantService = mock(TenantService.class);
-    private final List<String> calls = new ArrayList<>();
+    private final List<String> calls = new CopyOnWriteArrayList<>();
 
     private final List<String> resumeRefusals = new ArrayList<>();
 
@@ -201,6 +210,72 @@ class TenantSuspensionServiceTest {
         assertTrue(calls.contains("resumed listeners"), "the other hooks still run: " + calls);
     }
 
+    /**
+     * The suspend waits for work of the tenant; the resume does not, and nothing is stopped after it.
+     */
+    @Test
+    @Timeout(20)
+    void aResumeSupersedesARunningSuspend() throws Exception {
+        Tenant tenant = known("acme", TenantStatus.PROVISIONED);
+        CompletableFuture<Void> suspending = suspendUntilSuperseded();
+
+        TenantProvisioningState state = service.changeStatus("acme", TenantStatus.PROVISIONED);
+
+        assertEquals(TenantStatus.PROVISIONED, state.status());
+        assertEquals(TenantStatus.PROVISIONED, tenant.getStatus());
+        assertConflict(suspending);
+        assertEquals(List.of("save SUSPENDED", "suspend jobs", "superseded jobs", "resume listeners", "resume jobs", "save PROVISIONED",
+                "resumed jobs", "resumed listeners"), calls, "the participant after the one that waited is not suspended");
+    }
+
+    @Test
+    @Timeout(20)
+    void aSecondSuspendIsRefusedWhileOneRuns() throws Exception {
+        known("acme", TenantStatus.PROVISIONED);
+        known("globex", TenantStatus.PROVISIONED);
+        CompletableFuture<Void> suspending = suspendUntilSuperseded();
+
+        ResponseStatusException refused =
+                assertThrows(ResponseStatusException.class, () -> service.changeStatus("acme", TenantStatus.SUSPENDED));
+
+        assertEquals(HttpStatus.CONFLICT, refused.getStatusCode());
+        assertFalse(suspending.isDone(), "the one that runs goes on");
+        service.changeStatus("globex", TenantStatus.SUSPENDED);
+        service.changeStatus("acme", TenantStatus.PROVISIONED);
+        assertConflict(suspending);
+    }
+
+    @Test
+    @Timeout(20)
+    void aRefusedResumeLeavesTheRunningSuspendAlone() throws Exception {
+        known("acme", TenantStatus.PROVISIONED);
+        CompletableFuture<Void> suspending = suspendUntilSuperseded();
+        resumeRefusals.add("its data is being imported");
+
+        assertThrows(ResponseStatusException.class, () -> service.changeStatus("acme", TenantStatus.PROVISIONED));
+
+        assertFalse(suspending.isDone());
+        assertFalse(calls.contains("superseded jobs"), calls.toString());
+        resumeRefusals.clear();
+        service.changeStatus("acme", TenantStatus.PROVISIONED);
+        assertConflict(suspending);
+    }
+
+    /**
+     * Suspends the tenant on another thread, where the first participant waits until it is superseded.
+     */
+    private CompletableFuture<Void> suspendUntilSuperseded() throws InterruptedException {
+        jobs.superseded = new CountDownLatch(1);
+        CompletableFuture<Void> suspending = CompletableFuture.runAsync(() -> service.changeStatus("acme", TenantStatus.SUSPENDED));
+        assertTrue(jobs.suspending.await(10, TimeUnit.SECONDS));
+        return suspending;
+    }
+
+    private static void assertConflict(CompletableFuture<Void> suspending) {
+        ExecutionException ended = assertThrows(ExecutionException.class, () -> suspending.get(10, TimeUnit.SECONDS));
+        assertEquals(HttpStatus.CONFLICT, assertInstanceOf(ResponseStatusException.class, ended.getCause()).getStatusCode());
+    }
+
     @ParameterizedTest
     @EnumSource(value = TenantStatus.class, names = {"INITIAL", "PENDING_ACTIVATION", "DEPROVISIONING"})
     void aTenantNeitherProvisionedNorSuspendedIsAConflictInBothDirections(TenantStatus status) {
@@ -260,6 +335,8 @@ class TenantSuspensionServiceTest {
         private final int order;
         private boolean failNext;
         private boolean failResumed;
+        private final CountDownLatch suspending = new CountDownLatch(1);
+        private volatile CountDownLatch superseded;
 
         RecordingParticipant(String name, int order) {
             this.name = name;
@@ -274,6 +351,26 @@ class TenantSuspensionServiceTest {
         @Override
         public void suspend(String tenantId) {
             record("suspend");
+            CountDownLatch waitsFor = superseded;
+            if (waitsFor != null && "acme".equals(tenantId)) {
+                suspending.countDown();
+                try {
+                    waitsFor.await();
+                } catch (InterruptedException ex) {
+                    throw new IllegalStateException(ex);
+                }
+                superseded = null;
+                calls.add("superseded " + name);
+                throw new TenantSuspensionSupersededException(tenantId);
+            }
+        }
+
+        @Override
+        public void supersedeSuspend(String tenantId) {
+            CountDownLatch waits = superseded;
+            if (waits != null) {
+                waits.countDown();
+            }
         }
 
         @Override
