@@ -11,14 +11,18 @@ package org.eclipse.dirigible.integration.tests.api;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.Date;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.eclipse.dirigible.components.api.platform.ProblemsFacade;
 import org.eclipse.dirigible.components.base.artefact.ArtefactLifecycle;
 import org.eclipse.dirigible.components.data.structures.domain.Schema;
 import org.eclipse.dirigible.components.data.structures.domain.Table;
@@ -28,6 +32,10 @@ import org.eclipse.dirigible.components.data.structures.repository.TableColumnRe
 import org.eclipse.dirigible.components.data.structures.service.SchemaService;
 import org.eclipse.dirigible.components.data.structures.service.TableService;
 import org.eclipse.dirigible.components.data.structures.service.ViewService;
+import org.eclipse.dirigible.components.initializers.definition.Definition;
+import org.eclipse.dirigible.components.initializers.definition.DefinitionService;
+import org.eclipse.dirigible.components.initializers.definition.DefinitionState;
+import org.eclipse.dirigible.components.problems.service.ProblemService;
 import org.eclipse.dirigible.tests.framework.tenant.DirigibleTestTenant;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -42,6 +50,10 @@ import org.springframework.test.annotation.DirtiesContext;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class SchemaLifecycleIT extends StructuresLifecycleIntegrationTest {
 
+    @Autowired
+    private ProblemService problemService;
+    @Autowired
+    private DefinitionService definitionService;
     @Autowired
     private SchemaService schemaService;
     @Autowired
@@ -219,11 +231,83 @@ class SchemaLifecycleIT extends StructuresLifecycleIntegrationTest {
         assertThat(comment("SL_LAND_READER")).as("a view that is dropped loses its comment")
                                              .isEqualTo("the same as before");
 
+        // names both views and reads neither
+        execute("CREATE VIEW \"SL_UNRELATED\" AS SELECT 1 as \"SL_LANDS\", 'SL_LAND_READER' as \"KIND\"");
         execute("DROP VIEW \"SL_HAND_MADE\"");
         awaitHealed("lands.schema");
 
         assertThat(columns("SL_LANDS")).containsExactly("SIZE");
         assertThat(columns("SL_LAND_READER")).containsExactly("X");
+    }
+
+    /**
+     * An earlier release accepted a check without an expression. The file is reported and its table
+     * stays as it is; a tenant created meanwhile gets everything else, and the table with the corrected
+     * file.
+     */
+    @Test
+    void aFileThisReleaseRefusesConcernsItselfOnly() throws SQLException {
+        DirigibleTestTenant tenant = provisionTenant("sl-ponds");
+        publish("ponds.schema", schema(table("SL_POND", "", column("ID"))));
+        publish("wells.schema", schema(table("SL_WELL", "", column("ID"))));
+        in(tenant, () -> execute("INSERT INTO \"SL_POND\" VALUES (7)"));
+        String accepted = schema(table("SL_POND", ", \"constraints\": {\"checks\": [{\"name\": \"SL_CHECK\"}]}", column("ID")));
+        Definition definition = definitionAt("ponds.schema");
+        definition.updateChecksum(accepted.getBytes(StandardCharsets.UTF_8));
+        definitionService.save(definition);
+        write("ponds.schema", accepted);
+
+        publishSomethingElse();
+
+        assertThat(definitionAt("ponds.schema").getState()).isEqualTo(DefinitionState.BROKEN);
+        assertThat(definitionAt("ponds.schema").getMessage()).contains("SL_POND", "expression");
+        assertFailed("ponds.schema", "SL_POND");
+        assertThat(problemService.findByCategory(ProblemsFacade.CATEGORY_SYNCHRONIZATION)).anyMatch(
+                problem -> location("ponds.schema").equals(problem.getLocation()) && problem.getCause()
+                                                                                            .contains("SL_POND"));
+        in(tenant, () -> assertThat(sum("ID", "SL_POND")).isEqualTo(7));
+        DirigibleTestTenant late = provisionTenant("sl-ponds-late");
+        in(late, () -> {
+            assertThat(columns("SL_WELL")).containsExactly("ID");
+            assertThat(exists("SL_POND")).isFalse();
+        });
+
+        publish("ponds.schema", schema(table("SL_POND", "", column("ID"), column("DEPTH"))));
+
+        awaitHealed("ponds.schema");
+        TenantWork corrected = () -> assertThat(columns("SL_POND")).containsExactly("DEPTH", "ID");
+        in(tenant, corrected);
+        in(late, corrected);
+        in(tenant, () -> assertThat(sum("ID", "SL_POND")).isEqualTo(7));
+    }
+
+    private Definition definitionAt(String file) {
+        return definitionService.findByTypes(Set.of(Schema.ARTEFACT_TYPE))
+                                .stream()
+                                .filter(definition -> location(file).equals(definition.getLocation()))
+                                .findFirst()
+                                .orElseThrow();
+    }
+
+    /** PostgreSQL alone tells about readers that are no views of the same schema. */
+    @Test
+    void aMaterializedViewReadingARefusedViewKeepsItsReadersToo() throws SQLException {
+        assumeTrue(isPostgreSQL());
+        String dune = table("SL_DUNE", "", column("ID"), column("SIZE"));
+        String reader = view("SL_DUNE_READER", "SELECT 1 as \"X\" FROM \"SL_DUNES\"");
+        publish("dunes.schema", schema(dune, view("SL_DUNES", "SELECT \"ID\" FROM \"SL_DUNE\""), reader));
+        execute("CREATE MATERIALIZED VIEW \"SL_DUNES_COPY\" AS SELECT \"ID\" FROM \"SL_DUNES\"");
+
+        publish("dunes.schema", schema(dune, view("SL_DUNES", "SELECT \"SIZE\" FROM \"SL_DUNE\""), reader));
+
+        execute("COMMENT ON VIEW \"SL_DUNE_READER\" IS 'the same as before'");
+        publishSomethingElse();
+        assertFailed("dunes.schema", "SL_DUNES");
+        assertThat(comment("SL_DUNE_READER")).isEqualTo("the same as before");
+
+        execute("DROP MATERIALIZED VIEW \"SL_DUNES_COPY\"");
+        awaitHealed("dunes.schema");
+        assertThat(columns("SL_DUNES")).containsExactly("SIZE");
     }
 
     @Test

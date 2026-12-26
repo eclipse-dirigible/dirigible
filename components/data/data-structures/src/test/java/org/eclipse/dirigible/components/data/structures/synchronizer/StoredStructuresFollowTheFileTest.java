@@ -9,23 +9,22 @@
  */
 package org.eclipse.dirigible.components.data.structures.synchronizer;
 
-import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
-import java.util.concurrent.Future;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.Callable;
-import java.util.stream.IntStream;
-import java.util.List;
-import org.hibernate.stat.Statistics;
-import org.hibernate.SessionFactory;
-import jakarta.persistence.EntityManagerFactory;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.charset.StandardCharsets;
 import java.text.ParseException;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.stream.IntStream;
 
+import jakarta.persistence.EntityManagerFactory;
 import org.eclipse.dirigible.components.base.artefact.ArtefactLifecycle;
+import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.data.structures.domain.Schema;
 import org.eclipse.dirigible.components.data.structures.domain.Table;
 import org.eclipse.dirigible.components.data.structures.domain.TableColumn;
@@ -38,6 +37,8 @@ import org.eclipse.dirigible.components.data.structures.repository.TableColumnRe
 import org.eclipse.dirigible.components.data.structures.service.SchemaService;
 import org.eclipse.dirigible.components.data.structures.service.TableService;
 import org.eclipse.dirigible.components.data.structures.service.ViewService;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -145,6 +146,24 @@ class StoredStructuresFollowTheFileTest {
                        .getChecks()).extracting(TableConstraintCheck::getName)
                                     .containsExactly("LINE_CHECK");
         assertThat(columnRepository.count()).isEqualTo(1);
+    }
+
+    /** A file an earlier release accepted: the caller learns the reason, and what is stored stays. */
+    @Test
+    void aFileThisReleaseRefusesLeavesItsRowsAlone() throws ParseException {
+        parseSchema(schema(line("\"A\"")));
+        for (String refused : List.of("\"checks\": [{\"name\": \"C\"}]", "\"uniqueIndexes\": [{\"name\": \"U\"}]")) {
+            String file = schema(
+                    "{\"name\": \"LINE\", \"type\": \"TABLE\", \"columns\": [" + column("A") + "], \"constraints\": {" + refused + "}}");
+
+            assertThatThrownBy(() -> schemas.followFile(SCHEMA, file.getBytes(StandardCharsets.UTF_8))).isInstanceOf(ParseException.class)
+                                                                                                       .hasMessageContaining("[LINE]");
+
+            assertThat(schemaTable().getConstraints()
+                                    .getUniqueIndexes()).hasSize(1);
+            assertThat(schemaTable().getConstraints()
+                                    .getChecks()).hasSize(1);
+        }
     }
 
     @Test
@@ -297,7 +316,7 @@ class StoredStructuresFollowTheFileTest {
 
             long reading = statements(() -> schemas.retrieve(SCHEMA));
             long following = statements(() -> schemas.followFile(SCHEMA, file.getBytes(StandardCharsets.UTF_8)));
-            long parsing = statements(() -> parseSchemaUnchecked(file));
+            long parsing = statements(() -> parseSchema(file));
 
             assertThat(reading).as("reading [%d] tables", size)
                                .isLessThanOrEqualTo(10L * size);
@@ -353,7 +372,7 @@ class StoredStructuresFollowTheFileTest {
         for (int round = 0; round < 15; round++) {
             parseSchema(schema(line("\"A\", \"B\"")));
 
-            inTwoInstances(() -> parseSchemaUnchecked(schema(line("\"A\""))));
+            inTwoInstances(() -> parseSchema(schema(line("\"A\""))));
 
             assertThat(schemaTable().getColumns()).extracting(TableColumn::getName)
                                                   .containsExactly("A");
@@ -433,7 +452,11 @@ class StoredStructuresFollowTheFileTest {
                                                          .isFalse();
     }
 
-    private long statements(Runnable work) {
+    private interface Work {
+        void run() throws ParseException;
+    }
+
+    private long statements(Work work) throws ParseException {
         Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class)
                                                     .getStatistics();
         statistics.setStatisticsEnabled(true);
@@ -442,7 +465,7 @@ class StoredStructuresFollowTheFileTest {
         return statistics.getPrepareStatementCount();
     }
 
-    private static void inTwoInstances(Runnable work) throws Exception {
+    private static void inTwoInstances(Work work) throws Exception {
         CyclicBarrier start = new CyclicBarrier(2);
         Callable<Void> instance = () -> {
             start.await();
@@ -453,14 +476,6 @@ class StoredStructuresFollowTheFileTest {
             for (Future<Void> done : executor.invokeAll(List.of(instance, instance))) {
                 done.get();
             }
-        }
-    }
-
-    private void parseSchemaUnchecked(String file) {
-        try {
-            parseSchema(file);
-        } catch (ParseException e) {
-            throw new IllegalStateException(e);
         }
     }
 

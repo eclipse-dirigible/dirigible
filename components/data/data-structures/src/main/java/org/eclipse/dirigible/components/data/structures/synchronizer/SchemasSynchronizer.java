@@ -768,8 +768,8 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
      * @param content the file, which the stored schema was parsed from
      */
     @Override
-    public void followFile(String location, byte[] content) {
-        rememberParsed(read(location, content));
+    public void followFile(String location, byte[] content) throws ParseException {
+        rememberParsed(StoredStructures.readAgain(() -> read(location, content)));
         StoredStructures.store(location, () -> bringInLine(read(location, content)));
     }
 

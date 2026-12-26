@@ -124,6 +124,13 @@ abstract class StructuresLifecycleIntegrationTest extends IntegrationTest {
         return !columns(name).isEmpty();
     }
 
+    protected boolean isPostgreSQL() throws SQLException {
+        try (Connection connection = connection()) {
+            return "PostgreSQL".equals(connection.getMetaData()
+                                                 .getDatabaseProductName());
+        }
+    }
+
     protected String comment(String view) throws SQLException {
         try (Connection connection = connection();
                 ResultSet found = connection.getMetaData()

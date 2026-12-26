@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.components.data.structures.synchronizer;
 
+import java.text.ParseException;
 import java.util.Collection;
 import java.util.Objects;
 import java.util.Set;
@@ -44,6 +45,24 @@ final class StoredStructures {
     private static final int ATTEMPTS = 3;
 
     /**
+     * Reads an unchanged file again. An earlier release may have accepted what this one refuses, for
+     * example a check without an expression.
+     *
+     * @param reading reads the file
+     * @return what it declares
+     * @throws ParseException the refusal of the file
+     */
+    static <T> T readAgain(Supplier<T> reading) throws ParseException {
+        try {
+            return reading.get();
+        } catch (RuntimeException e) {
+            ParseException refusal = new ParseException(e.getMessage() == null ? e.toString() : e.getMessage(), 0);
+            refusal.initCause(e);
+            throw refusal;
+        }
+    }
+
+    /**
      * Reads the stored rows and stores what the file declares in their place. Two instances starting on
      * one database do so at the same time, and the statements of the slower one find rows the other has
      * removed (#9860): it reads them again, and finds nothing left to do.
@@ -61,8 +80,8 @@ final class StoredStructures {
                 if (attempt == ATTEMPTS) {
                     throw e;
                 }
-                logger.warn("What is stored of [{}] changed while it was brought in line with the file, hence it is read again", location,
-                        e);
+                logger.warn("What the file [{}] declares could not be stored in attempt [{}], hence the stored rows are read again",
+                        location, attempt, e);
             }
         }
     }

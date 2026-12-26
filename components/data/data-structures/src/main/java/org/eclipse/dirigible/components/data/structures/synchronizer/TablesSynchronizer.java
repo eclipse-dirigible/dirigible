@@ -305,8 +305,8 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
      * @param content the file, which the stored table was parsed from
      */
     @Override
-    public void followFile(String location, byte[] content) {
-        instanceArtefacts.parsed(read(location, content));
+    public void followFile(String location, byte[] content) throws ParseException {
+        instanceArtefacts.parsed(StoredStructures.readAgain(() -> read(location, content)));
         StoredStructures.store(location, () -> bringInLine(read(location, content)));
     }
 

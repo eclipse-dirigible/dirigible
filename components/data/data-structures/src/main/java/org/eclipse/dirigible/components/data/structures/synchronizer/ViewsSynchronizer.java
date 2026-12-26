@@ -188,8 +188,8 @@ public class ViewsSynchronizer extends MultitenantBaseSynchronizer<View, Long> {
      * @param content the file, which the stored view was parsed from
      */
     @Override
-    public void followFile(String location, byte[] content) {
-        View declared = read(location, content);
+    public void followFile(String location, byte[] content) throws ParseException {
+        View declared = StoredStructures.readAgain(() -> read(location, content));
         instanceArtefacts.parsed(declared);
         StoredStructures.store(location, () -> {
             retireFormerNames(declared);

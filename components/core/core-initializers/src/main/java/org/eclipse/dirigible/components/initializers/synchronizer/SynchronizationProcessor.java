@@ -122,7 +122,7 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
      * The unchanged definitions whose stored artefacts could not be brought in line with their files in
      * the last pass. Nothing is created from those rows (#9860).
      */
-    private final Set<String> unfollowedDefinitions = ConcurrentHashMap.newKeySet();
+    private final Map<String, UnfollowedDefinition> unfollowedDefinitions = new ConcurrentHashMap<>();
 
     /**
      * The keys of the artefacts that failed because the script engine their handler needs is not
@@ -198,6 +198,9 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
     /** How long {@link #forceProcessSynchronizers()} waits for a full pass to run after the force. */
     private static final long FORCE_SYNC_TIMEOUT_MILLIS = 5 * 60 * 1000L;
 
+    /** Pause of a tenant initialization before it follows again a file that could not be followed. */
+    private static final long UNFOLLOWED_RETRY_MILLIS = 1000L;
+
     /** Pause between retries while another synchronization run holds the processing slot. */
     private static final long FORCE_SYNC_RETRY_MILLIS = 100L;
 
@@ -259,16 +262,29 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
      * every tenant, these included.
      *
      * @param tenantIds the ids of the tenants to initialize
-     * @throws IllegalStateException when no synchronization slot could be claimed in time
+     * @throws IllegalStateException when no synchronization slot could be claimed in time, or the
+     *         stored artefacts of some file could not be brought in line with it in time
      */
     public void initializeTenants(Set<String> tenantIds) {
-        claimForTenantInitialization(tenantIds);
+        initializeTenants(tenantIds, FORCE_SYNC_TIMEOUT_MILLIS);
+    }
+
+    void initializeTenants(Set<String> tenantIds, long timeoutMillis) {
+        long deadline = System.currentTimeMillis() + timeoutMillis;
+        claimForTenantInitialization(tenantIds, deadline);
+        while (!followUnfollowedDefinitions()) {
+            Set<String> unfollowed = Set.copyOf(unfollowedDefinitions.keySet());
+            // another pass may run meanwhile, and follow them too
+            processing.set(false);
+            if (System.currentTimeMillis() + UNFOLLOWED_RETRY_MILLIS >= deadline) {
+                throw new IllegalStateException("The tenants " + tenantIds + " cannot be initialized, because the stored artefacts of "
+                        + unfollowed + " cannot be brought in line with their files");
+            }
+            pauseTenantInitialization(tenantIds, UNFOLLOWED_RETRY_MILLIS);
+            claimForTenantInitialization(tenantIds, deadline);
+        }
         List<SharedState> sharedStates = List.of();
         try {
-            if (!unfollowedDefinitions.isEmpty()) {
-                throw new IllegalStateException("The tenants " + tenantIds + " cannot be initialized while the stored artefacts of "
-                        + unfollowedDefinitions + " differ from their files");
-            }
             logger.info("Initializing tenants [{}]...", tenantIds);
             tenantArtefactLedger.clear(tenantIds);
             sharedStates = retrieveMultitenantArtefacts();
@@ -294,21 +310,54 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
      * Claims the processing slot for an initialization of tenants, once the boot pass is done.
      *
      * @param tenantIds the tenants the initialization is for
+     * @param deadline when to give up
      */
-    private void claimForTenantInitialization(Set<String> tenantIds) {
-        long deadline = System.currentTimeMillis() + FORCE_SYNC_TIMEOUT_MILLIS;
+    private void claimForTenantInitialization(Set<String> tenantIds, long deadline) {
         while (!(prepared.get() && initialized.get() && processing.compareAndSet(false, true))) {
             if (System.currentTimeMillis() >= deadline) {
                 throw new IllegalStateException("The initialization of tenants " + tenantIds + " could not start within ["
                         + FORCE_SYNC_TIMEOUT_MILLIS + "] ms - prepared: [" + prepared.get() + "], initialized: [" + initialized.get()
                         + "], running: [" + processing.get() + "]");
             }
-            try {
-                Thread.sleep(FORCE_SYNC_RETRY_MILLIS);
-            } catch (InterruptedException e) {
-                Thread.currentThread()
-                      .interrupt();
-                throw new IllegalStateException("Interrupted while waiting to initialize tenants " + tenantIds, e);
+            pauseTenantInitialization(tenantIds, FORCE_SYNC_RETRY_MILLIS);
+        }
+    }
+
+    private static void pauseTenantInitialization(Set<String> tenantIds, long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread()
+                  .interrupt();
+            throw new IllegalStateException("Interrupted while waiting to initialize tenants " + tenantIds, e);
+        }
+    }
+
+    /**
+     * Follows again the files the last pass could not follow, before a tenant is created from their
+     * rows. One that another instance has processed anew meanwhile is left to the next pass.
+     *
+     * @return true, if none is left
+     */
+    private boolean followUnfollowedDefinitions() {
+        try {
+            followAgain();
+            return unfollowedDefinitions.isEmpty();
+        } catch (RuntimeException e) {
+            processing.set(false);
+            throw e;
+        }
+    }
+
+    private void followAgain() {
+        for (UnfollowedDefinition unfollowed : List.copyOf(unfollowedDefinitions.values())) {
+            Definition definition = unfollowed.definition();
+            Definition current = definitionService.findByKey(definition.getKey());
+            if (current == null || DefinitionState.PARSED != current.getState()
+                    || !Objects.equals(current.getChecksum(), definition.getChecksum())) {
+                unfollowedDefinitions.remove(definition.getKey());
+            } else {
+                followFile(unfollowed.synchronizer(), definition);
             }
         }
     }
@@ -991,23 +1040,48 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
     }
 
     /**
-     * Brings the stored artefacts of an unchanged definition in line with its file. One that cannot be
-     * is not broken, its file is as good as before: it is left out of this pass and followed again by
-     * the next one.
+     * Brings the stored artefacts of an unchanged definition in line with its file. Where storing them
+     * fails, the definition is not broken, its file is as good as before: it is left out of this pass
+     * and followed again by the next one. Where the file itself is refused, as one an earlier release
+     * accepted may be, the definition is broken until the file changes, like one refused on a publish.
      *
      * @return true, if the stored artefacts are what the file declares
      */
-    private boolean followFile(Synchronizer<?, ?> synchronizer, Definition definition) throws ParseException {
+    private boolean followFile(Synchronizer<?, ?> synchronizer, Definition definition) {
+        unfollowedDefinitions.remove(definition.getKey());
         try {
             synchronizer.followFile(definition.getLocation(), definition.getContent());
             return true;
+        } catch (ParseException e) {
+            registerRefusedFile(synchronizer, definition, e);
+            return false;
         } catch (RuntimeException e) {
             logger.error("The stored artefacts of [{}] cannot be brought in line with it and are left out of this pass",
                     definition.getLocation(), e);
             addError(e.getMessage());
-            unfollowedDefinitions.add(definition.getLocation());
+            unfollowedDefinitions.put(definition.getKey(), new UnfollowedDefinition(synchronizer, definition));
             return false;
         }
+    }
+
+    /**
+     * Reports the file, and its stored artefacts with it. What they created stays as it is: nothing is
+     * attempted from a broken definition, neither again nor for a new tenant.
+     */
+    private void registerRefusedFile(Synchronizer<?, ?> synchronizer, Definition definition, ParseException refusal) {
+        registerBrokenState(definition, refusal);
+        Synchronizer s = synchronizer;
+        List<? extends Artefact> stored = s.retrieve(definition.getLocation());
+        stored.forEach(artefact -> s.setStatus(artefact, ArtefactLifecycle.FAILED, refusal.getMessage()));
+    }
+
+    /**
+     * An unchanged definition whose stored artefacts could not be brought in line with its file.
+     *
+     * @param synchronizer the synchronizer owning the artefacts
+     * @param definition the definition, with the content of the file
+     */
+    private record UnfollowedDefinition(Synchronizer<?, ?> synchronizer, Definition definition) {
     }
 
     /**

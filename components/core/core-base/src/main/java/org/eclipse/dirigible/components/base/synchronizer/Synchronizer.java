@@ -83,7 +83,7 @@ public interface Synchronizer<A extends Artefact, ID> {
      *
      * @param location the definition location
      * @param content the definition file's own content, which the stored artefacts were parsed from
-     * @throws ParseException the parse exception
+     * @throws ParseException the refusal of the file, which an earlier release accepted
      */
     default void followFile(String location, byte[] content) throws ParseException {}
 

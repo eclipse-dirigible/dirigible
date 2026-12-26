@@ -14,6 +14,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,6 +27,8 @@ import org.eclipse.dirigible.components.data.structures.domain.Schema;
 import org.eclipse.dirigible.components.data.structures.domain.View;
 import org.eclipse.dirigible.components.data.structures.synchronizer.view.ViewCreateProcessor;
 import org.eclipse.dirigible.components.data.structures.synchronizer.view.ViewDropProcessor;
+import org.eclipse.dirigible.components.database.DatabaseSystem;
+import org.eclipse.dirigible.components.database.DirigibleConnection;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -40,6 +43,19 @@ public final class SchemaViews {
     /** The views of a schema with their definitions, in the standard's catalog. */
     private static final String VIEW_DEFINITIONS =
             "SELECT TABLE_NAME, VIEW_DEFINITION FROM INFORMATION_SCHEMA.VIEWS WHERE TABLE_SCHEMA = ?";
+
+    /**
+     * Each view or materialized view of PostgreSQL that reads one of the given schema: its name, the
+     * name of the one it reads, and whether it is in that schema itself.
+     */
+    private static final String VIEW_DEPENDENCIES =
+            "SELECT DISTINCT reader.relname, target.relname, reader.relnamespace = target.relnamespace" + " FROM pg_catalog.pg_depend d" //
+                    + " JOIN pg_catalog.pg_rewrite rule ON rule.oid = d.objid" //
+                    + " JOIN pg_catalog.pg_class reader ON reader.oid = rule.ev_class" //
+                    + " JOIN pg_catalog.pg_class target ON target.oid = d.refobjid" //
+                    + " JOIN pg_catalog.pg_namespace n ON n.oid = target.relnamespace" //
+                    + " WHERE d.classid = 'pg_catalog.pg_rewrite'::regclass AND d.refclassid = 'pg_catalog.pg_class'::regclass"
+                    + " AND reader.oid <> target.oid AND target.relkind = 'v' AND n.nspname = ?";
 
     private SchemaViews() {}
 
@@ -74,12 +90,13 @@ public final class SchemaViews {
     static void retry(SchemaPassConnection connection, Schema schemaModel, List<View> views, RefusedStructures refused)
             throws SQLException {
         Map<View, SQLException> refusals = place(connection, views);
-        List<String> others = refusals.isEmpty() ? List.of() : definitionsOfOtherViews(connection, schemaModel);
+        Set<String> readByOthers = refusals.isEmpty() ? Set.of() : viewsReadByOthers(connection, schemaModel);
         List<View> replaceable = refusals.keySet()
                                          .stream()
                                          .filter(view -> withReaders(schemaModel.getViews(), List.of(view)).stream()
-                                                                                                           .noneMatch(affected -> isNamed(
-                                                                                                                   affected, others)))
+                                                                                                           .map(View::getName)
+                                                                                                           .noneMatch(
+                                                                                                                   readByOthers::contains))
                                          .toList();
         report(schemaModel, replaceWithReaders(connection, schemaModel, refusals, replaceable), refused);
     }
@@ -109,37 +126,47 @@ public final class SchemaViews {
     }
 
     /**
-     * The definitions of the views in the connection's schema that the schema file does not declare.
+     * The views of the schema file that a view it does not declare reads. PostgreSQL knows them, in any
+     * schema and materialized ones too; elsewhere the text of the definitions in the connection's
+     * schema is searched for the names.
      */
-    private static List<String> definitionsOfOtherViews(SchemaPassConnection connection, Schema schemaModel) throws SQLException {
+    private static Set<String> viewsReadByOthers(SchemaPassConnection connection, Schema schemaModel) throws SQLException {
         Set<String> declared = schemaModel.getViews()
                                           .stream()
                                           .map(View::getName)
                                           .collect(Collectors.toSet());
-        List<String> definitions = new ArrayList<>();
+        boolean dependenciesKnown =
+                connection.get() instanceof DirigibleConnection current && current.getDatabaseSystem() == DatabaseSystem.POSTGRESQL;
+        Set<String> read = new HashSet<>();
         try (PreparedStatement statement = connection.get()
-                                                     .prepareStatement(VIEW_DEFINITIONS)) {
+                                                     .prepareStatement(dependenciesKnown ? VIEW_DEPENDENCIES : VIEW_DEFINITIONS)) {
             statement.setString(1, connection.get()
                                              .getSchema());
-            try (ResultSet views = statement.executeQuery()) {
-                while (views.next()) {
-                    if (!declared.contains(views.getString(1)) && views.getString(2) != null) {
-                        definitions.add(views.getString(2));
+            try (ResultSet others = statement.executeQuery()) {
+                while (others.next()) {
+                    if (dependenciesKnown) {
+                        if (!others.getBoolean(3) || !declared.contains(others.getString(1))) {
+                            read.add(others.getString(2));
+                        }
+                    } else if (!declared.contains(others.getString(1)) && others.getString(2) != null) {
+                        String definition = others.getString(2);
+                        declared.stream()
+                                .filter(name -> isNamed(name, definition))
+                                .forEach(read::add);
                     }
                 }
             }
         } catch (SQLException e) {
-            logger.debug("The database does not tell the definitions of its views", e);
+            logger.debug("The database does not tell which views read others", e);
             connection.recoverAfterRefusal();
         }
-        return definitions;
+        return read;
     }
 
-    private static boolean isNamed(View view, List<String> definitions) {
-        Pattern name = Pattern.compile("(?<!\\w)" + Pattern.quote(view.getName()) + "(?!\\w)");
-        return definitions.stream()
-                          .anyMatch(definition -> name.matcher(definition)
-                                                      .find());
+    private static boolean isNamed(String view, String definition) {
+        return Pattern.compile("(?<!\\w)" + Pattern.quote(view) + "(?!\\w)")
+                      .matcher(definition)
+                      .find();
     }
 
     private static void report(Schema schemaModel, Map<View, SQLException> refusals, RefusedStructures refused) {
