@@ -316,6 +316,59 @@ class ReportIntentGeneratorTest {
         assertTrue(!query.contains(" Status "), query);
     }
 
+    private static final String LITERAL_FILTER_INTENT = """
+            name: desk
+            entities:
+              - name: SignalType
+                fields:
+                  - { name: id, type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string }
+              - name: Signal
+                fields:
+                  - { name: id, type: integer, primaryKey: true, generated: true }
+                  - { name: subject, type: string }
+                relations:
+                  - { name: Type, kind: manyToOne, to: SignalType }
+                  - { name: Problem, kind: manyToOne, to: Signal }
+            reports:
+              - name: Signals
+                source: Signal
+                dimensions: [id, subject]
+                filter: "%s"
+            """;
+
+    /** The WHERE predicate a filter over the {@code Signal} source compiles to. */
+    private static String predicateOf(String filter) {
+        IntentModel model = IntentParser.parse(LITERAL_FILTER_INTENT.formatted(filter));
+        String query = (String) ReportIntentGenerator.buildForTest(TestContexts.context(model), model.getReports()
+                                                                                                     .get(0))
+                                                     .get("query");
+        return query.substring(query.indexOf("WHERE ") + "WHERE ".length());
+    }
+
+    @Test
+    void aQuotedLiteralThatSpellsANameStaysAValue() {
+        // A to-one relation of the source, then a field of it (dirigible #9553).
+        assertEquals("SignalType.\"SIGNAL_TYPE_NAME\" = 'Problem'", predicateOf("Type.name == 'Problem'"));
+        assertEquals("SignalType.\"SIGNAL_TYPE_NAME\" = 'subject'", predicateOf("Type.name == 'subject'"));
+        // The names around the literals are still columns, a bare relation included.
+        assertEquals("Signal_.\"SIGNAL_SUBJECT\" <> 'the subject' and Signal_.\"SIGNAL_PROBLEM\" = 2",
+                predicateOf("subject <> 'the subject' and Problem == 2"));
+        // A doubled quote does not end the literal.
+        assertEquals("Signal_.\"SIGNAL_SUBJECT\" = 'the desk''s Problem' and Signal_.\"SIGNAL_ID\" > 2",
+                predicateOf("subject == 'the desk''s Problem' and id > 2"));
+    }
+
+    @Test
+    void aQuotedLiteralThatSpellsAPathJoinsNothing() {
+        IntentModel model = IntentParser.parse(LITERAL_FILTER_INTENT.formatted("subject == 'Type.name'"));
+        String query = (String) ReportIntentGenerator.buildForTest(TestContexts.context(model), model.getReports()
+                                                                                                     .get(0))
+                                                     .get("query");
+        assertTrue(query.endsWith("WHERE Signal_.\"SIGNAL_SUBJECT\" = 'Type.name'"), query);
+        assertFalse(query.contains("JOIN"), query);
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void correspondenceBucketsTheCounterSideOfTheSameDocumentAndAllocatesProportionally() {

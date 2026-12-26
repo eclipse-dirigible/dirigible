@@ -23,6 +23,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.BinaryOperator;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -4565,7 +4566,24 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         if (filter == null || filter.isBlank() || source == null) {
             return filter == null ? null : ReportMoments.rewrite(filter.trim());
         }
-        String where = rewriteDottedReferences(filter, (relationName, fieldName) -> {
+        String where = outsideLiterals(filter, text -> rewriteNames(context, model, source, baseAlias, joins, text));
+        // Authors used to the intent's guard syntax write `Status == 2`; SQL equality is a single
+        // `=` (H2 tolerates `==`, PostgreSQL rejects it), so normalize. `<=`/`>=`/`!=` are untouched.
+        // Normalize only OUTSIDE single-quoted string literals so a value literal that itself contains
+        // `==` (e.g. Code == 'A==B') is left intact.
+        where = normalizeEqualityOperator(where);
+        // Relative moments last (dirigible #8435): their SQL spells YEAR/MONTH/DAY, which the field
+        // rewriting above must never see.
+        return ReportMoments.rewrite(where.trim());
+    }
+
+    /**
+     * Rewrite the names in a piece of the filter that holds no string literal: a {@code Relation.Field}
+     * reference, a field of the source and a bare to-one relation each become their qualified column.
+     */
+    private static String rewriteNames(IntentGenerationContext context, IntentModel model, EntityIntent source, String baseAlias,
+            Map<String, Join> joins, String text) {
+        String where = rewriteDottedReferences(text, (relationName, fieldName) -> {
             RelationIntent relation = relationByName(source, relationName);
             if (relation == null || relation.getTo() == null) {
                 return null;
@@ -4598,14 +4616,33 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 }
             }
         }
-        // Authors used to the intent's guard syntax write `Status == 2`; SQL equality is a single
-        // `=` (H2 tolerates `==`, PostgreSQL rejects it), so normalize. `<=`/`>=`/`!=` are untouched.
-        // Normalize only OUTSIDE single-quoted string literals so a value literal that itself contains
-        // `==` (e.g. Code == 'A==B') is left intact.
-        where = normalizeEqualityOperator(where);
-        // Relative moments last (dirigible #8435): their SQL spells YEAR/MONTH/DAY, which the field
-        // rewriting above must never see.
-        return ReportMoments.rewrite(where.trim());
+        return where;
+    }
+
+    /**
+     * Rewrite a filter piece by piece, leaving its single-quoted string literals as written: they are
+     * values, whatever they spell (dirigible #9553). A doubled quote needs no care - it reads as two
+     * adjacent literals with nothing between them.
+     *
+     * @param filter the WHERE fragment
+     * @param rewrite what to apply to each piece between the literals
+     * @return the fragment with everything but its literals rewritten
+     */
+    private static String outsideLiterals(String filter, UnaryOperator<String> rewrite) {
+        StringBuilder out = new StringBuilder(filter.length());
+        int i = 0;
+        while (i < filter.length()) {
+            int start = filter.indexOf('\'', i);
+            if (start < 0) {
+                start = filter.length();
+            }
+            int close = filter.indexOf('\'', start + 1);
+            int end = close < 0 ? filter.length() : close + 1;
+            out.append(rewrite.apply(filter.substring(i, start)))
+               .append(filter, start, end);
+            i = end;
+        }
+        return out.toString();
     }
 
     /**
