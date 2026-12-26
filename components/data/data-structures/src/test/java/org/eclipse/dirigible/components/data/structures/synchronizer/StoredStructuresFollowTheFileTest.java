@@ -22,9 +22,11 @@ import org.eclipse.dirigible.components.data.structures.domain.TableConstraintCh
 import org.eclipse.dirigible.components.data.structures.domain.TableConstraintForeignKey;
 import org.eclipse.dirigible.components.data.structures.domain.TableConstraintUnique;
 import org.eclipse.dirigible.components.data.structures.domain.TableIndex;
+import org.eclipse.dirigible.components.data.structures.domain.View;
 import org.eclipse.dirigible.components.data.structures.repository.TableColumnRepository;
 import org.eclipse.dirigible.components.data.structures.service.SchemaService;
 import org.eclipse.dirigible.components.data.structures.service.TableService;
+import org.eclipse.dirigible.components.data.structures.service.ViewService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -55,6 +57,10 @@ class StoredStructuresFollowTheFileTest {
     @Autowired
     private TableService tableService;
     @Autowired
+    private ViewsSynchronizer views;
+    @Autowired
+    private ViewService viewService;
+    @Autowired
     private TableColumnRepository columnRepository;
 
     @AfterEach
@@ -63,6 +69,8 @@ class StoredStructuresFollowTheFileTest {
                      .forEach(schemaService::delete);
         tableService.getAll()
                     .forEach(tableService::delete);
+        viewService.getAll()
+                   .forEach(viewService::delete);
     }
 
     @Test
@@ -193,6 +201,85 @@ class StoredStructuresFollowTheFileTest {
         parseTable(tableFile("ROW", column("A"), ""));
 
         assertThat(storedTable().getName()).isEqualTo("ROW");
+    }
+
+    @Test
+    void aViewItsSchemaNoLongerDeclaresIsRetiredUntilItIsDropped() throws ParseException {
+        parseSchema(schema(view("LINES"), view("TOTALS")));
+        View before = view(SCHEMA, "TOTALS");
+
+        parseSchema(schema(view("LINES")));
+
+        assertThat(storedSchema().getViews()).extracting(View::getName)
+                                             .containsExactly("LINES");
+        View retired = view(SCHEMA, "TOTALS");
+        assertThat(views.isRetired(retired)).isTrue();
+        assertThat(retired.getSchemaReference()).isNull();
+        assertThat(retired.getId()).isEqualTo(before.getId());
+        assertThat(views.isRetired(view(SCHEMA, "LINES"))).isFalse();
+
+        parseSchema(schema(view("LINES"), view("TOTALS")));
+
+        assertThat(storedSchema().getViews()).hasSize(2);
+        assertThat(views.isRetired(view(SCHEMA, "TOTALS"))).isFalse();
+        assertThat(view(SCHEMA, "TOTALS").getId()).isEqualTo(before.getId());
+        assertThat(view(SCHEMA, "TOTALS").getCreatedAt()).isEqualTo(before.getCreatedAt());
+    }
+
+    @Test
+    void theViewsOfARemovedSchemaAreRetiredAndItsTablesForgotten() throws ParseException {
+        parseSchema(schema(line("\"A\""), view("LINES")));
+
+        schemas.cleanup(storedSchema());
+
+        assertThat(schemaService.getAll()).isEmpty();
+        assertThat(tableService.getAll()).isEmpty();
+        assertThat(views.isRetired(view(SCHEMA, "LINES"))).isTrue();
+    }
+
+    @Test
+    void aViewAnotherInstanceDeclaresInTheSchemaIsNotRetired() throws ParseException {
+        String file = schema(view("LINES"));
+        parseSchema(file);
+        View newer = new View(SCHEMA, "NEWER", "", null, "VIEW", null, "SELECT 1");
+        newer.updateKey();
+        newer.setSchemaReference(storedSchema());
+        viewService.save(newer);
+        assertThat(view(SCHEMA, "NEWER").getCreatedAt()).as("set by the auditing")
+                                                        .isNotNull();
+
+        schemas.followFile(SCHEMA, file.getBytes(StandardCharsets.UTF_8));
+        parseSchema(file);
+
+        assertThat(views.isRetired(view(SCHEMA, "NEWER"))).isFalse();
+        assertThat(storedSchema().getViews()).hasSize(2);
+    }
+
+    @Test
+    void theFormerNameOfAViewFileIsRetired() throws ParseException {
+        views.parseImpl("/app/lines.view", viewFile("LINES"));
+
+        views.parseImpl("/app/lines.view", viewFile("ROWS"));
+
+        assertThat(views.retrieve("/app/lines.view")).extracting(View::getName)
+                                                     .containsExactly("ROWS");
+        assertThat(views.isRetired(view("/app/lines.view", "LINES"))).isTrue();
+    }
+
+    private static byte[] viewFile(String name) {
+        return ("{\"name\": \"" + name + "\", \"type\": \"VIEW\", \"query\": \"SELECT 1\"}").getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static String view(String name) {
+        return "{\"name\": \"" + name + "\", \"type\": \"VIEW\", \"columns\": [{\"query\": \"SELECT 1\"}]}";
+    }
+
+    private View view(String location, String name) {
+        return viewService.findByLocation(location)
+                          .stream()
+                          .filter(view -> name.equals(view.getName()))
+                          .findFirst()
+                          .orElseThrow();
     }
 
     private void leaveColumn(Table table) {

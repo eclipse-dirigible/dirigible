@@ -14,14 +14,20 @@ import static org.awaitility.Awaitility.await;
 
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.Date;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.eclipse.dirigible.components.base.artefact.ArtefactLifecycle;
 import org.eclipse.dirigible.components.data.structures.domain.Schema;
+import org.eclipse.dirigible.components.data.structures.domain.Table;
+import org.eclipse.dirigible.components.data.structures.domain.TableColumn;
+import org.eclipse.dirigible.components.data.structures.domain.View;
+import org.eclipse.dirigible.components.data.structures.repository.TableColumnRepository;
 import org.eclipse.dirigible.components.data.structures.service.SchemaService;
 import org.eclipse.dirigible.components.data.structures.service.TableService;
+import org.eclipse.dirigible.components.data.structures.service.ViewService;
 import org.eclipse.dirigible.tests.framework.tenant.DirigibleTestTenant;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,7 +36,8 @@ import org.springframework.test.annotation.DirtiesContext;
 /**
  * What the database holds for a {@code .schema} file through its life: a schema the database
  * refused in part heals on an idle instance, and neither its retry nor a new tenant brings back
- * what the file no longer declares (dirigible #9860).
+ * what the file no longer declares (dirigible #9860); a view leaves the database of every tenant
+ * with its declaration or with the file, the tables stay (dirigible #9857).
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class SchemaLifecycleIT extends StructuresLifecycleIntegrationTest {
@@ -39,6 +46,10 @@ class SchemaLifecycleIT extends StructuresLifecycleIntegrationTest {
     private SchemaService schemaService;
     @Autowired
     private TableService tableService;
+    @Autowired
+    private TableColumnRepository tableColumnRepository;
+    @Autowired
+    private ViewService viewService;
 
     @Override
     protected String project() {
@@ -91,6 +102,103 @@ class SchemaLifecycleIT extends StructuresLifecycleIntegrationTest {
     }
 
     @Test
+    void theRowsAnEarlierReleaseLeftAreNotCreatedAgain() throws SQLException {
+        publish("cities.schema", schema(table("SL_CITY", "", column("ID")), view("SL_CITIES", "SELECT \"ID\" FROM \"SL_CITY\"")));
+        String location = location("cities.schema");
+        // what the releases before #9860 kept: rows of a column, a table and a view the file no longer
+        // declares
+        Schema schema = schemaAt("cities.schema");
+        TableColumn column = new TableColumn();
+        column.setName("DROPPED");
+        column.setType("INTEGER");
+        column.setNullable(true);
+        column.setTable(schema.findTable("SL_CITY"));
+        tableColumnRepository.saveAndFlush(column);
+        Table table = new Table(location, "SL_FORMER", "", null, "table", null);
+        table.updateKey();
+        table.setSchemaReference(schema);
+        new TableColumn("ID", "INTEGER", null, true, false, null, null, null, false, table);
+        tableService.save(table);
+        View view = new View(location, "SL_FORMER_CITIES", "", null, "view", null, "SELECT \"ID\" FROM \"SL_CITY\"");
+        view.updateKey();
+        view.setSchemaReference(schema);
+        view = viewService.save(view);
+        view.setCreatedAt(new Date(0)); // before this instance started, else it is another instance's
+        viewService.save(view);
+        execute("CREATE VIEW \"SL_FORMER_CITIES\" AS SELECT \"ID\" FROM \"SL_CITY\"");
+        schema = schemaAt("cities.schema");
+        assertThat(schema.getTables()).hasSize(2);
+        assertThat(schema.getViews()).hasSize(2);
+        schemaService.save(failed(schema));
+
+        publishSomethingElse();
+
+        awaitHealed("cities.schema");
+        assertThat(columns("SL_CITY")).containsExactly("ID");
+        assertThat(exists("SL_FORMER")).isFalse();
+        assertThat(exists("SL_FORMER_CITIES")).isFalse();
+        assertThat(exists("SL_CITIES")).isTrue();
+        Schema followed = schemaAt("cities.schema");
+        assertThat(followed.getTables()).extracting(Table::getName)
+                                        .containsExactly("SL_CITY");
+        assertThat(followed.findTable("SL_CITY")
+                           .getColumns()).extracting(TableColumn::getName)
+                                         .containsExactly("ID");
+        assertThat(followed.getViews()).extracting(View::getName)
+                                       .containsExactly("SL_CITIES");
+        DirigibleTestTenant late = provisionTenant("sl-cities-late");
+        in(late, () -> {
+            assertThat(columns("SL_CITY")).containsExactly("ID");
+            assertThat(exists("SL_FORMER")).isFalse();
+        });
+    }
+
+    private static Schema failed(Schema schema) {
+        schema.setLifecycle(ArtefactLifecycle.FAILED);
+        schema.setError("refused by an earlier release");
+        return schema;
+    }
+
+    @Test
+    void aViewLeavesWithItsDeclarationAndWithTheFileInEveryTenant() throws SQLException {
+        DirigibleTestTenant tenant = provisionTenant("sl-parks");
+        String park = table("SL_PARK", "", column("ID"), column("SIZE"));
+        String parks = view("SL_PARKS", "SELECT \"ID\", \"SIZE\" FROM \"SL_PARK\"");
+        String big = view("SL_BIG_PARKS", "SELECT \"SIZE\" FROM \"SL_PARKS\"");
+        String moved = view("SL_MOVED_PARKS", "SELECT \"SIZE\" FROM \"SL_PARK\"");
+        publish("parks.schema", schema(park, parks, big, moved));
+        execute("INSERT INTO \"SL_PARK\" VALUES (1, 10)");
+        assertThat(sum("SIZE", "SL_BIG_PARKS")).isEqualTo(10);
+
+        // two views leave, one of them reading the other, and one moves to a file of its own; the
+        // column they read becomes wider, which PostgreSQL refuses while a view reads it
+        write("moved.view", "{\"name\": \"SL_MOVED_PARKS\", \"type\": \"VIEW\", \"query\": \"SELECT \\\"ID\\\" FROM \\\"SL_PARK\\\"\"}");
+        publish("parks.schema", schema(park.replace("\"SIZE\", \"type\": \"INTEGER\"", "\"SIZE\", \"type\": \"BIGINT\"")));
+
+        // the moved view reads the column until its own file, processed after the schema, replaces it
+        awaitHealed("parks.schema");
+        TenantWork left = () -> {
+            assertThat(exists("SL_PARKS")).isFalse();
+            assertThat(exists("SL_BIG_PARKS")).isFalse();
+            assertThat(columns("SL_MOVED_PARKS")).containsExactly("ID");
+            assertThat(columns("SL_PARK")).containsExactly("ID", "SIZE");
+        };
+        left.run();
+        in(tenant, left);
+        assertThat(schemaAt("parks.schema").getViews()).isEmpty();
+        assertThat(viewsAt("parks.schema")).isEmpty();
+
+        publish("parks.schema", schema(park.replace("INTEGER", "BIGINT"), parks, big));
+        in(tenant, () -> assertThat(exists("SL_BIG_PARKS")).isTrue());
+
+        remove("parks.schema");
+        left.run();
+        in(tenant, left);
+        assertThat(sum("SIZE", "SL_PARK")).isEqualTo(10);
+        assertThat(schemaService.findByLocation(location("parks.schema"))).isEmpty();
+    }
+
+    @Test
     void theEmptyTablesOfARemovedFileStay() throws SQLException {
         publish("bare.schema", schema(table("SL_BARE", "", column("ID"))));
 
@@ -98,6 +206,60 @@ class SchemaLifecycleIT extends StructuresLifecycleIntegrationTest {
 
         assertThat(exists("SL_BARE")).isTrue();
         assertThat(tableService.findByLocation(location("bare.schema"))).isEmpty();
+    }
+
+    @Test
+    void aRefusedDropOfAnUndeclaredViewIsRecordedAndHealsOnAnIdleInstance() throws SQLException {
+        DirigibleTestTenant tenant = provisionTenant("sl-lakes");
+        String lake = table("SL_LAKE", "", column("ID"));
+        publish("lakes.schema", schema(lake, view("SL_LAKES", "SELECT \"ID\" FROM \"SL_LAKE\"")));
+        in(tenant, () -> execute("CREATE VIEW \"SL_READER\" AS SELECT \"ID\" FROM \"SL_LAKES\""));
+
+        publish("lakes.schema", schema(lake));
+
+        assertThat(exists("SL_LAKES")).isFalse();
+        in(tenant, () -> assertThat(exists("SL_LAKES")).isTrue());
+        assertThat(viewsAt("lakes.schema")).singleElement()
+                                           .satisfies(view -> {
+                                               assertThat(view.getLifecycle()).isEqualTo(ArtefactLifecycle.FAILED);
+                                               assertThat(view.getError()).contains("SL_LAKES", "SL_READER", tenant.getId());
+                                           });
+        DirigibleTestTenant late = provisionTenant("sl-lakes-late");
+        in(late, () -> assertThat(exists("SL_LAKES")).as("a view no longer declared is not created for a new tenant")
+                                                     .isFalse());
+
+        in(tenant, () -> execute("DROP VIEW \"SL_READER\""));
+
+        await().atMost(Duration.ofSeconds(60))
+               .untilAsserted(() -> assertThat(viewsAt("lakes.schema")).isEmpty());
+        in(tenant, () -> assertThat(exists("SL_LAKES")).isFalse());
+        assertThat(schemaAt("lakes.schema").getLifecycle()).isEqualTo(ArtefactLifecycle.UPDATED);
+    }
+
+    @Test
+    void aRefusedDropOfTheViewsOfARemovedFileIsRecordedAndHealsOnAnIdleInstance() throws SQLException {
+        publish("hills.schema", schema(table("SL_HILL", "", column("ID")), view("SL_HILLS", "SELECT \"ID\" FROM \"SL_HILL\""), //
+                view("SL_OTHER_HILLS", "SELECT \"ID\" FROM \"SL_HILL\"")));
+        execute("CREATE VIEW \"SL_HILLS_READER\" AS SELECT \"ID\" FROM \"SL_HILLS\"");
+
+        remove("hills.schema");
+
+        assertThat(schemaService.findByLocation(location("hills.schema"))).isEmpty();
+        assertThat(viewsAt("hills.schema")).singleElement()
+                                           .satisfies(view -> {
+                                               assertThat(view.getLifecycle()).isEqualTo(ArtefactLifecycle.FAILED);
+                                               assertThat(view.getError()).contains("SL_HILLS");
+                                           });
+        assertThat(exists("SL_OTHER_HILLS")).isFalse();
+        assertThat(exists("SL_HILL")).as("an empty table stays while the views are attempted again")
+                                     .isTrue();
+
+        execute("DROP VIEW \"SL_HILLS_READER\"");
+
+        await().atMost(Duration.ofSeconds(60))
+               .untilAsserted(() -> assertThat(viewsAt("hills.schema")).isEmpty());
+        assertThat(exists("SL_HILLS")).isFalse();
+        assertThat(exists("SL_HILL")).isTrue();
     }
 
     /**
@@ -125,6 +287,10 @@ class SchemaLifecycleIT extends StructuresLifecycleIntegrationTest {
         return found.get(0);
     }
 
+    private List<View> viewsAt(String file) {
+        return viewService.findByLocation(location(file));
+    }
+
     private static String schema(String... structures) {
         return "{\"schema\": {\"structures\": [" + String.join(",", structures) + "]}}";
     }
@@ -138,5 +304,9 @@ class SchemaLifecycleIT extends StructuresLifecycleIntegrationTest {
 
     private static String column(String name) {
         return "{\"name\": \"" + name + "\", \"type\": \"INTEGER\", \"nullable\": true}";
+    }
+
+    private static String view(String name, String query) {
+        return "{\"name\": \"" + name + "\", \"type\": \"VIEW\", \"columns\": [{\"query\": \"" + query.replace("\"", "\\\"") + "\"}]}";
     }
 }

@@ -140,6 +140,30 @@ class ViewLifecycleIT extends IntegrationTest {
     }
 
     @Test
+    void aViewWhoseNameChangesLeavesNoneOfTheOldName() throws SQLException {
+        table("VL_PIER");
+        publish("piers.view", view("VL_PIERS", "SELECT \"SIZE\" FROM \"VL_PIER\""));
+        execute("CREATE VIEW \"VL_PIERS_READER\" AS SELECT \"SIZE\" FROM \"VL_PIERS\"");
+
+        publish("piers.view", view("VL_QUAYS", "SELECT \"SIZE\" FROM \"VL_PIER\""));
+
+        assertThat(sum("SIZE", "VL_QUAYS")).isEqualTo(30);
+        assertThat(artefacts("piers.view")).filteredOn(view -> "VL_PIERS".equals(view.getName()))
+                                           .singleElement()
+                                           .satisfies(view -> {
+                                               assertThat(view.getLifecycle()).isEqualTo(ArtefactLifecycle.FAILED);
+                                               assertThat(view.getError()).contains("VL_PIERS_READER");
+                                           });
+
+        execute("DROP VIEW \"VL_PIERS_READER\"");
+
+        await().atMost(Duration.ofSeconds(60))
+               .untilAsserted(() -> assertThat(artefact("piers.view").getName()).isEqualTo("VL_QUAYS"));
+        assertThat(columns("VL_PIERS")).isZero();
+        assertThat(sum("SIZE", "VL_QUAYS")).isEqualTo(30);
+    }
+
+    @Test
     void aTableOfTheSameNameIsNeverTouched() throws SQLException {
         table("VL_ROAD");
         publish("road.view", view("VL_ROAD", "SELECT 1 as \"X\""));

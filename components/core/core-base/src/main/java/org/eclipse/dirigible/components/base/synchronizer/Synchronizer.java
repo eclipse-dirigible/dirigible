@@ -120,11 +120,22 @@ public interface Synchronizer<A extends Artefact, ID> {
     void cleanup(A artefact);
 
     /**
+     * Whether the file of the artefact no longer declares it, although it is still there. Such an
+     * artefact is cleaned up like one whose file is gone.
+     *
+     * @param artefact the artefact
+     * @return true, if the artefact is only registered until it is cleaned up
+     */
+    default boolean isRetired(A artefact) {
+        return false;
+    }
+
+    /**
      * Whether the last {@link #cleanup(Artefact)} of the artefact was refused by a collaborator, so the
      * artefact stays registered, {@code FAILED} with the reason. The cleanup is then attempted again:
      * in the same pass once another artefact is cleaned up, and by the retry of the failed artefacts.
      *
-     * @param artefact the artefact whose source is gone
+     * @param artefact the artefact whose source is gone or no longer declares it
      * @return true, if the artefact is still registered because its cleanup was refused
      */
     default boolean isCleanupRefused(A artefact) {

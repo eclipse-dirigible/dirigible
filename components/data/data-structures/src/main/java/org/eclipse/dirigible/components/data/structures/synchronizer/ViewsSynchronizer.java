@@ -34,20 +34,23 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.text.ParseException;
-import java.util.Date;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
+
+import javax.sql.DataSource;
 
 /**
  * Keeps the views of the {@code .view} files in every tenant's schema.
  * <p>
- * A view holds no data, so it is dropped with its file and created again when the file returns
- * (#9845) - also where the file was only absent for one pass. What the database refuses, a drop or
- * a create, is recorded {@code FAILED} with its reason and attempted again (#9840); a view is never
- * dropped with a cascade. The views declared inside a {@code .schema} file are the
- * {@link SchemasSynchronizer}'s.
+ * A view holds no data, so it is dropped with its file, or once the file no longer declares it
+ * (#9857), and created again when the file returns (#9845) - also where the file was only absent
+ * for one pass. What the database refuses, a drop or a create, is recorded {@code FAILED} with its
+ * reason and attempted again (#9840); a view is never dropped with a cascade. The views declared
+ * inside a {@code .schema} file are created by the {@link SchemasSynchronizer}, which retires those
+ * that leave; they are dropped here.
  */
 @Component
 @Order(SynchronizersOrder.VIEW)
@@ -59,6 +62,9 @@ public class ViewsSynchronizer extends MultitenantBaseSynchronizer<View, Long> {
     /** The Constant FILE_EXTENSION_VIEW. */
     private static final String FILE_EXTENSION_VIEW = ".view";
 
+    /** The name that stands for the default data source, whatever it is configured to be. */
+    private static final String DEFAULT_DATA_SOURCE = "DefaultDB";
+
     /** The view service. */
     private final ViewService viewService;
 
@@ -68,11 +74,8 @@ public class ViewsSynchronizer extends MultitenantBaseSynchronizer<View, Long> {
     /** The tenant context. */
     private final TenantContext tenantContext;
 
-    /** When this instance started. */
-    private final Date startedAt = new Date();
-
-    /** The keys of the views whose files this instance parsed. */
-    private final Set<String> parsedKeys = ConcurrentHashMap.newKeySet();
+    /** The views whose files this instance parsed. */
+    private final InstanceArtefacts instanceArtefacts = new InstanceArtefacts();
 
     /** The refusals of the drops of the cleanup that is running, or that ran last, by artefact key. */
     private final Map<String, Exception> refusedDrops = new ConcurrentHashMap<>();
@@ -115,16 +118,8 @@ public class ViewsSynchronizer extends MultitenantBaseSynchronizer<View, Long> {
      */
     @Override
     protected List<View> parseImpl(String location, byte[] content) throws ParseException {
-        View view = JsonHelper.fromJson(new String(content, StandardCharsets.UTF_8), View.class);
-        Configuration.configureObject(view);
-        view.setLocation(location);
-        if (view.getKind() == null) {
-            view.setKind(view.getType());
-        }
-        view.setType(View.ARTEFACT_TYPE);
-        view.updateKey();
-        parsedKeys.add(view.getKey());
-
+        View view = read(location, content);
+        instanceArtefacts.parsed(view);
         try {
             View maybe = getService().findByKey(view.getKey());
             if (maybe != null) {
@@ -132,6 +127,7 @@ public class ViewsSynchronizer extends MultitenantBaseSynchronizer<View, Long> {
                 view.setCreatedAt(maybe.getCreatedAt());
             }
             view = getService().save(view);
+            retireFormerNames(view);
         } catch (Exception e) {
             if (logger.isErrorEnabled()) {
                 logger.error(e.getMessage(), e);
@@ -148,6 +144,21 @@ public class ViewsSynchronizer extends MultitenantBaseSynchronizer<View, Long> {
     }
 
     /**
+     * The view as its file declares it, before it is compared with what is stored.
+     */
+    private static View read(String location, byte[] content) {
+        View view = JsonHelper.fromJson(new String(content, StandardCharsets.UTF_8), View.class);
+        Configuration.configureObject(view);
+        view.setLocation(location);
+        if (view.getKind() == null) {
+            view.setKind(view.getType());
+        }
+        view.setType(View.ARTEFACT_TYPE);
+        view.updateKey();
+        return view;
+    }
+
+    /**
      * Gets the service.
      *
      * @return the service
@@ -158,14 +169,56 @@ public class ViewsSynchronizer extends MultitenantBaseSynchronizer<View, Long> {
     }
 
     /**
-     * Retrieve.
+     * Retires the stored views of the names the file had before.
+     *
+     * @param location the location
+     * @param content the file, which the stored view was parsed from
+     */
+    @Override
+    public void followFile(String location, byte[] content) {
+        retireFormerNames(read(location, content));
+    }
+
+    /**
+     * A file declares one view: when its name changes, the view of the former name is dropped in every
+     * tenant's schema (#9857). One another instance of a rolling deployment declares stays.
+     */
+    private void retireFormerNames(View declared) {
+        for (View former : retrieve(declared.getLocation())) {
+            if (!former.getKey()
+                       .equals(declared.getKey())
+                    && !instanceArtefacts.isAnothers(former)) {
+                logger.info("[{}] declares view [{}] instead of [{}], which will be dropped", declared.getLocation(), declared.getName(),
+                        former.getName());
+                former.retire(DEFAULT_DATA_SOURCE);
+                getService().save(former);
+            }
+        }
+    }
+
+    /**
+     * Whether the file of the view no longer declares it.
+     *
+     * @param view the view
+     * @return true, if the view is only registered until it is dropped in every tenant's schema
+     */
+    @Override
+    public boolean isRetired(View view) {
+        return view.getRetiredFrom() != null;
+    }
+
+    /**
+     * Retrieve the view the file declares.
      *
      * @param location the location
      * @return the list
      */
     @Override
     public List<View> retrieve(String location) {
-        return getService().findByLocation(location);
+        return getService().findByLocation(location)
+                           .stream()
+                           .filter(view -> !isRetired(view))
+                           .collect(Collectors.toCollection(ArrayList::new));
     }
 
     /**
@@ -241,31 +294,51 @@ public class ViewsSynchronizer extends MultitenantBaseSynchronizer<View, Long> {
     }
 
     private void drop(View view) throws SQLException {
-        try (Connection connection = datasourcesManager.getDefaultDataSource()
-                                                       .getConnection()) {
+        String name = view.getRetiredFrom();
+        boolean inDefaultDataSource = name == null || name.isBlank() || DEFAULT_DATA_SOURCE.equals(name);
+        if (!inDefaultDataSource && !isRegistered(name)) {
+            logger.warn("View [{}] of [{}] stays in data source [{}], which is no longer registered", view.getName(), view.getLocation(),
+                    name);
+            return;
+        }
+        DataSource dataSource = inDefaultDataSource ? datasourcesManager.getDefaultDataSource() : datasourcesManager.getDataSource(name);
+        try (Connection connection = dataSource.getConnection()) {
             ViewDropProcessor.execute(connection, view);
         }
     }
 
+    private boolean isRegistered(String dataSource) {
+        try {
+            return datasourcesManager.getDataSourceDefinition(dataSource) != null;
+        } catch (IllegalArgumentException e) {
+            logger.debug("Data source [{}] is not registered", dataSource, e);
+            return false;
+        }
+    }
+
     /**
-     * Drops the view whose file is gone in every tenant's schema and then forgets it. While some
-     * database refuses the drop, the artefact stays registered, {@code FAILED} with the reason, and
-     * {@link #isCleanupRefused(View)} asks for another attempt. A view another file declares under the
-     * same name - the file was renamed or moved - is that file's now and stays, and one declared inside
-     * a {@code .schema} is not this synchronizer's to drop. During a rolling deployment the view of a
-     * file only the newer instance has is left to that instance.
+     * Drops the view whose file is gone, or no longer declares it, in every tenant's schema and then
+     * forgets it. While some database refuses the drop, the artefact stays registered, {@code FAILED}
+     * with the reason, and {@link #isCleanupRefused(View)} asks for another attempt. A view another
+     * file declares under the same name - the file was renamed or moved - is that file's now and stays,
+     * and so does one a {@code .schema} still declares. During a rolling deployment the view of a file
+     * only the newer instance has is left to that instance.
      *
      * @param view the view
      */
     @Override
     public void cleanup(View view) {
         refusedDrops.remove(view.getKey());
-        if (isCreatedByAnotherInstance(view)) {
+        if (view.getSchemaReference() != null) {
+            logger.info("View [{}] is declared by schema [{}], which stays registered", view.getName(), view.getLocation());
+            return;
+        }
+        if (!isRetired(view) && instanceArtefacts.isAnothers(view)) {
             logger.info("View [{}] of [{}] was created by another instance after this one started, hence it is left to it", view.getName(),
                     view.getLocation());
             return;
         }
-        if (view.getSchemaReference() != null || isDeclaredElsewhere(view)) {
+        if (isDeclaredElsewhere(viewService, view)) {
             logger.info("View [{}] of [{}] belongs to another file, hence it stays in the database", view.getName(), view.getLocation());
         } else {
             super.cleanup(view);
@@ -290,19 +363,20 @@ public class ViewsSynchronizer extends MultitenantBaseSynchronizer<View, Long> {
         }
     }
 
-    private boolean isCreatedByAnotherInstance(View view) {
-        return view.getCreatedAt() != null && view.getCreatedAt()
-                                                  .after(startedAt)
-                && !parsedKeys.contains(view.getKey());
-    }
-
-    private boolean isDeclaredElsewhere(View view) {
-        return getService().getAll()
-                           .stream()
-                           .anyMatch(other -> other.getName()
-                                                   .equals(view.getName())
-                                   && !other.getKey()
-                                            .equals(view.getKey()));
+    /**
+     * Whether another file, or the same one under another key, declares a view of that name.
+     *
+     * @param viewService the view service
+     * @param view the view that is no longer declared
+     * @return true, if the view in the database is another artefact's
+     */
+    static boolean isDeclaredElsewhere(ViewService viewService, View view) {
+        return viewService.getAll()
+                          .stream()
+                          .anyMatch(other -> other.getRetiredFrom() == null && other.getName()
+                                                                                    .equals(view.getName())
+                                  && !other.getKey()
+                                           .equals(view.getKey()));
     }
 
     /**

@@ -27,7 +27,7 @@ import org.slf4j.LoggerFactory;
 /**
  * The views of one schema pass.
  */
-final class SchemaViews {
+public final class SchemaViews {
 
     /** The Constant logger. */
     private static final Logger logger = LoggerFactory.getLogger(SchemaViews.class);
@@ -66,6 +66,34 @@ final class SchemaViews {
                   .log("Failed to create view [{}] of schema [{}]", view.getName(), schemaModel.getName());
             refused.add(view.getName(), refusal);
         });
+    }
+
+    /**
+     * Drops the views the schema's file no longer declares before its tables are altered: a database
+     * refuses to change a column a view reads. A refusal is left to the cleanup of the views, which
+     * attempts, records and repeats the drop in every tenant.
+     *
+     * @param connection the connection
+     * @param views the views
+     * @throws SQLException if no usable connection can be acquired
+     */
+    public static void dropRetired(SchemaPassConnection connection, List<View> views) throws SQLException {
+        List<View> pending = new ArrayList<>(views);
+        boolean progress = true;
+        while (progress && !pending.isEmpty()) {
+            progress = false;
+            for (Iterator<View> remaining = pending.iterator(); remaining.hasNext();) {
+                View view = remaining.next();
+                try {
+                    ViewDropProcessor.execute(connection.get(), view);
+                    remaining.remove();
+                    progress = true;
+                } catch (SQLException e) {
+                    logger.debug("View [{}] of [{}] cannot be dropped yet", view.getName(), view.getLocation(), e);
+                    connection.recoverAfterRefusal();
+                }
+            }
+        }
     }
 
     private static Map<View, SQLException> place(SchemaPassConnection connection, List<View> views) throws SQLException {

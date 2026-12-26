@@ -500,6 +500,19 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
     }
 
     /**
+     * Drops the empty table of a removed file. A table declared by a {@code .schema} is not dropped
+     * with its file, and leaves with the schema's artefact.
+     *
+     * @param table the table
+     */
+    @Override
+    public void cleanup(Table table) {
+        if (table.getSchemaReference() == null) {
+            super.cleanup(table);
+        }
+    }
+
+    /**
      * Cleanup.
      *
      * @param table the table

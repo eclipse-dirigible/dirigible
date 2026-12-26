@@ -31,6 +31,7 @@ import org.eclipse.dirigible.components.data.structures.service.ViewService;
 import org.eclipse.dirigible.components.data.structures.synchronizer.schema.RefusedStructuresException;
 import org.eclipse.dirigible.components.data.structures.synchronizer.schema.SchemaCreateProcessor;
 import org.eclipse.dirigible.components.data.structures.synchronizer.schema.SchemaPassConnection;
+import org.eclipse.dirigible.components.data.structures.synchronizer.schema.SchemaViews;
 import org.eclipse.dirigible.components.data.structures.synchronizer.table.TableAlterProcessor;
 import org.eclipse.dirigible.components.data.structures.synchronizer.table.TableIndexes;
 import org.eclipse.dirigible.components.data.structures.synchronizer.schema.SchemaUpdateProcessor;
@@ -50,6 +51,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import static java.text.MessageFormat.format;
 
@@ -105,6 +107,9 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
     /** What each tenant's database refuses of the failed schemas. */
     private final TenantRefusals refusals;
 
+    /** The schemas and the views this instance parsed. */
+    private final InstanceArtefacts instanceArtefacts = new InstanceArtefacts();
+
     /**
      * Instantiates a new schema synchronizer.
      *
@@ -149,8 +154,11 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
     protected List<Schema> parseImpl(String location, byte[] content) throws ParseException {
         final Schema schema = read(location, content);
         refusals.forget(schema.getKey());
+        instanceArtefacts.parsed(schema);
+        schema.getViews()
+              .forEach(instanceArtefacts::parsed);
         try {
-            adoptStored(schema);
+            adoptStored(schema).ifPresent(stored -> retireUndeclaredViews(stored, schema));
             Schema result = getService().save(schema);
             return List.of(result);
         } catch (Exception e) {
@@ -176,6 +184,7 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
         Schema maybe = getService().findByKey(schema.getKey());
         if (maybe != null) {
             schema.setId(maybe.getId());
+            schema.setCreatedAt(maybe.getCreatedAt());
             schema.getTables()
                   .forEach(t -> {
                       Table m = getTableService().findByKey(schema.constructKey(Table.ARTEFACT_TYPE, schema.getLocation(), t.getName()));
@@ -189,10 +198,41 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
                       View m = getViewService().findByKey(schema.constructKey(View.ARTEFACT_TYPE, schema.getLocation(), v.getName()));
                       if (m != null) {
                           v.setId(m.getId());
+                          v.setCreatedAt(m.getCreatedAt());
                       }
                   });
         }
         return Optional.ofNullable(maybe);
+    }
+
+    /**
+     * Retires the stored views the file does not declare, which the {@link ViewsSynchronizer} then
+     * drops in every tenant's schema (#9857). One another instance of a rolling deployment declares
+     * stays.
+     */
+    private void retireUndeclaredViews(Schema stored, Schema declared) {
+        Set<String> names = declared.getViews()
+                                    .stream()
+                                    .map(View::getName)
+                                    .collect(Collectors.toSet());
+        for (View view : stored.getViews()) {
+            if (names.contains(view.getName())) {
+                continue;
+            }
+            if (instanceArtefacts.isAnothers(view)) {
+                view.setSchemaReference(declared);
+                declared.getViews()
+                        .add(view);
+            } else {
+                retire(view, stored);
+            }
+        }
+    }
+
+    private void retire(View view, Schema schema) {
+        logger.info("View [{}] is no longer declared by [{}] and will be dropped", view.getName(), schema.getLocation());
+        view.retire(schema.getDatasource());
+        getViewService().save(view);
     }
 
     /**
@@ -684,13 +724,15 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
     @Override
     public void followFile(String location, byte[] content) {
         Schema declared = read(location, content);
-        adoptStored(declared).filter(stored -> !StoredStructures.match(stored, declared))
-                             .ifPresent(stored -> {
-                                 logger.info("The stored schema of [{}] differs from its file and is brought in line with it", location);
-                                 StoredStructures.carryState(stored, declared);
-                                 getService().save(declared);
-                                 refusals.forget(declared.getKey());
-                             });
+        Optional<Schema> adopted = adoptStored(declared);
+        adopted.ifPresent(stored -> retireUndeclaredViews(stored, declared));
+        adopted.filter(stored -> !StoredStructures.match(stored, declared))
+               .ifPresent(stored -> {
+                   logger.info("The stored schema of [{}] differs from its file and is brought in line with it", location);
+                   StoredStructures.carryState(stored, declared);
+                   getService().save(declared);
+                   refusals.forget(declared.getKey());
+               });
     }
 
     /**
@@ -771,7 +813,7 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
                 case UPDATE:
                     if (schema.getLifecycle()
                               .equals(ArtefactLifecycle.MODIFIED)) {
-                        recordRefusals(schema, () -> executeSchemaUpdate(connection, schema));
+                        run(connection, schema, () -> executeSchemaUpdate(connection, schema));
                         callback.registerState(this, wrapper, ArtefactLifecycle.UPDATED);
                     }
                     if (schema.getLifecycle()
@@ -820,14 +862,20 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
         Optional<Set<String>> refusedBefore =
                 ArtefactLifecycle.FAILED.equals(schema.getLifecycle()) ? refusals.of(schema.getKey()) : Optional.empty();
         if (refusedBefore.isEmpty()) {
-            recordRefusals(schema, () -> executeSchemaCreate(connection, schema));
+            run(connection, schema, () -> executeSchemaCreate(connection, schema));
         } else if (!refusedBefore.get()
                                  .isEmpty()) {
-            recordRefusals(schema, () -> SchemaCreateProcessor.retry(connection, schema, refusedBefore.get()));
+            run(connection, schema, () -> SchemaCreateProcessor.retry(connection, schema, refusedBefore.get()));
         }
     }
 
-    private void recordRefusals(Schema schema, SchemaPass pass) throws SQLException {
+    private void run(SchemaPassConnection connection, Schema schema, SchemaPass pass) throws SQLException {
+        SchemaViews.dropRetired(connection, viewService.findByLocation(schema.getLocation())
+                                                       .stream()
+                                                       .filter(view -> schema.getDatasource()
+                                                                             .equals(view.getRetiredFrom()))
+                                                       .filter(view -> !ViewsSynchronizer.isDeclaredElsewhere(viewService, view))
+                                                       .toList());
         try {
             pass.run();
             refusals.record(schema.getKey(), Set.of());
@@ -882,6 +930,29 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
      */
     public void executeSchemaDrop(SchemaPassConnection connection, Schema schemaModel) throws SQLException {
         // SchemaDropProcessor.execute(connection, schemaModel);
+    }
+
+    /**
+     * Forgets the schema of a removed file. Its tables stay in the database, with or without rows; its
+     * views are retired, so the {@link ViewsSynchronizer} drops them in every tenant's schema later in
+     * the same cleanup (#9857). During a rolling deployment the schema of a file only the newer
+     * instance has is left to that instance.
+     *
+     * @param schema the schema
+     */
+    @Override
+    public void cleanup(Schema schema) {
+        if (instanceArtefacts.isAnothers(schema)) {
+            logger.info("Schema [{}] was created by another instance after this one started, hence it is left to it", schema.getLocation());
+            return;
+        }
+        schema.getViews()
+              .forEach(view -> retire(view, schema));
+        // read again, without the views: deleting the one at hand would delete them with it
+        Schema stored = getService().findByKey(schema.getKey());
+        if (stored != null) {
+            cleanupImpl(stored);
+        }
     }
 
     /**

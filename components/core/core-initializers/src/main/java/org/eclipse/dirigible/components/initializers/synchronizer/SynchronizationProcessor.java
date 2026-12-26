@@ -404,7 +404,8 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
         // Sampled before the walk, compared at cleanup: a publish that came and went while this pass
         // ran is as dangerous as one still in flight.
         long mutationsBeforePass = registryMutationTracker.completedMutations();
-        // The artefacts whose source is gone and whose cleanup a collaborator refused (#9845).
+        // The artefacts whose source is gone, or no longer declares them, and whose cleanup a collaborator
+        // refused (#9845).
         List<RefusedCleanup> refusedCleanups = new ArrayList<>();
 
         try {
@@ -487,11 +488,10 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
                                                                   .getAll();
                 for (Artefact artefact : registered) {
                     if (synchronizer.isAccepted(artefact.getType())) {
-                        if (!repository.getResource(IRepositoryStructure.PATH_REGISTRY_PUBLIC + artefact.getLocation())
-                                       .exists()) {
+                        if (isSourceGone(artefact) || synchronizer.isRetired(artefact)) {
                             if (registryChangedDuringPass) {
                                 logger.info(
-                                        "Source of artefact [{}] is missing, but the registry changed during this pass - deferring its cleanup to the next one",
+                                        "Source of artefact [{}] is missing or no longer declares it, but the registry changed during this pass - deferring its cleanup to the next one",
                                         artefact.getLocation());
                                 remaining.put(artefact.getKey(), artefact);
                             } else {
@@ -577,7 +577,10 @@ public class SynchronizationProcessor implements SynchronizationWalkerCallback, 
         }
     }
 
-    /** An artefact whose source is gone and whose cleanup a collaborator refused. */
+    /**
+     * An artefact whose source is gone, or no longer declares it, and whose cleanup a collaborator
+     * refused.
+     */
     private record RefusedCleanup(Synchronizer<Artefact, ?> synchronizer, Artefact artefact) {
     }
 
