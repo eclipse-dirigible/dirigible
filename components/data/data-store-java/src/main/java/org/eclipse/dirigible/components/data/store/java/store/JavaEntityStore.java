@@ -656,6 +656,7 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      * <li>when a nested unit is rolled back to its savepoint, which may take back a change and may give
      * the lock back.</li>
      * </ul>
+     * What a database trigger changes on an insert is therefore not seen; the platform creates none.
      * Nothing else is answered this way: every other read asks the database. Each call answers an
      * instance of its own.
      *
