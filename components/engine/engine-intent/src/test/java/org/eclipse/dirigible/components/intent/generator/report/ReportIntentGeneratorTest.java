@@ -332,18 +332,19 @@ class ReportIntentGeneratorTest {
         String view = views.get("LEDGER_TRIAL_BALANCE_CORRESPONDENCE");
 
         // The counter-side line is a LEFT self-join on the document (the first hop of `date`), with the
-        // line itself excluded by key and the pairing restricted to the opposite side - so no bucket is
-        // emitted for a same-side sibling, and a document with no counter side keeps its row.
+        // pairing restricted to the opposite side, where that side totals an amount - so no bucket is
+        // emitted for a same-side sibling, and an amount with nothing to face keeps one row (#9839).
         assertTrue(view.contains(
                 "LEFT JOIN \"LEDGER_JOURNAL_ENTRY_ITEM\" as JournalEntryItemCorrespondent ON JournalEntryItemCorrespondent.\"JOURNAL_ENTRY_ITEM_JOURNAL_ENTRY\" = JournalEntryItem.\"JOURNAL_ENTRY_ITEM_JOURNAL_ENTRY\""
-                        + " AND JournalEntryItemCorrespondent.\"JOURNAL_ENTRY_ITEM_ID\" <> JournalEntryItem.\"JOURNAL_ENTRY_ITEM_ID\""
-                        + " AND ((COALESCE(JournalEntryItem.\"JOURNAL_ENTRY_ITEM_DEBIT\", 0) <> 0 AND COALESCE(JournalEntryItemCorrespondent.\"JOURNAL_ENTRY_ITEM_CREDIT\", 0) <> 0)"
-                        + " OR (COALESCE(JournalEntryItem.\"JOURNAL_ENTRY_ITEM_CREDIT\", 0) <> 0 AND COALESCE(JournalEntryItemCorrespondent.\"JOURNAL_ENTRY_ITEM_DEBIT\", 0) <> 0))"),
+                        + " AND ((JournalEntryItemCorrespondent.\"JOURNAL_ENTRY_ITEM_ID\" <> JournalEntryItem.\"JOURNAL_ENTRY_ITEM_ID\""
+                        + " AND ((COALESCE(JournalEntryItem.\"JOURNAL_ENTRY_ITEM_DEBIT\", 0) <> 0 AND COALESCE(JournalEntryItemCorrespondent.\"JOURNAL_ENTRY_ITEM_CREDIT\", 0) <> 0"
+                        + " AND DocumentTotals.\"TOTAL_CREDIT\" - COALESCE(JournalEntryItem.\"JOURNAL_ENTRY_ITEM_CREDIT\", 0) <> 0)"),
                 view);
         // The bucket path is resolved a SECOND time, against that line - so the account it joins must
         // carry its own alias, or it would collide with the dimension's account and be dropped.
         assertTrue(view.contains(
-                "LEFT JOIN \"LEDGER_ACCOUNT\" as AccountCorrespondent ON JournalEntryItemCorrespondent.\"JOURNAL_ENTRY_ITEM_ACCOUNT\" = AccountCorrespondent.\"ACCOUNT_ID\""),
+                "LEFT JOIN \"LEDGER_ACCOUNT\" as AccountCorrespondent ON JournalEntryItemCorrespondent.\"JOURNAL_ENTRY_ITEM_ACCOUNT\" = AccountCorrespondent.\"ACCOUNT_ID\""
+                        + " AND JournalEntryItemCorrespondent.\"JOURNAL_ENTRY_ITEM_ID\" <> JournalEntryItem.\"JOURNAL_ENTRY_ITEM_ID\""),
                 view);
         assertTrue(view.contains("AccountCorrespondent.\"ACCOUNT_CODE\" as \"CORRESPONDENT_ACCOUNT_CODE\""), view);
         // Line-level rows: the entry date is a plain column the thin query windows over.
@@ -351,15 +352,16 @@ class ReportIntentGeneratorTest {
 
         // A debit line's share of a bucket is that bucket's CREDIT over the document's total credit
         // (excluding the line itself); the cast makes the share a fraction rather than integer division,
-        // and the outer COALESCE gives a line with no counter side its full amount in the empty bucket.
+        // and the row without a counter-line takes the full amount when there is no total to share it over.
         // The totals are aggregated once per document and joined, never summed per line (#9243).
         String documentCredit = "DocumentTotals.\"TOTAL_CREDIT\" - COALESCE(JournalEntryItem.\"JOURNAL_ENTRY_ITEM_CREDIT\", 0)";
         assertTrue(
                 view.contains(") as DocumentTotals ON DocumentTotals.\"DOCUMENT\" = JournalEntryItem.\"JOURNAL_ENTRY_ITEM_JOURNAL_ENTRY\""),
                 view);
-        assertTrue(view.contains("COALESCE(CAST(COALESCE(JournalEntryItem.\"JOURNAL_ENTRY_ITEM_DEBIT\", 0) AS DECIMAL(34,12))"
-                + " * COALESCE(JournalEntryItemCorrespondent.\"JOURNAL_ENTRY_ITEM_CREDIT\", 0) / NULLIF(" + documentCredit + ", 0),"
-                + " COALESCE(JournalEntryItem.\"JOURNAL_ENTRY_ITEM_DEBIT\", 0)) as \"ALLOCATED_DEBIT\""), view);
+        assertTrue(view.contains("THEN COALESCE(CAST(COALESCE(JournalEntryItem.\"JOURNAL_ENTRY_ITEM_DEBIT\", 0) AS DECIMAL(34,12))"
+                + " * COALESCE(JournalEntryItemCorrespondent.\"JOURNAL_ENTRY_ITEM_CREDIT\", 0) / NULLIF(" + documentCredit + ", 0), 0)"
+                + " WHEN " + documentCredit + " <> 0 THEN 0"
+                + " ELSE COALESCE(JournalEntryItem.\"JOURNAL_ENTRY_ITEM_DEBIT\", 0) END as \"ALLOCATED_DEBIT\""), view);
         // ... and a credit line's share is the mirror image - the bucket's DEBIT over the total debit.
         assertTrue(view.contains(
                 "* COALESCE(JournalEntryItemCorrespondent.\"JOURNAL_ENTRY_ITEM_DEBIT\", 0) / NULLIF(DocumentTotals.\"TOTAL_DEBIT\" - "),
@@ -1079,6 +1081,98 @@ class ReportIntentGeneratorTest {
         assertTrue(plain.getIssues()
                         .isEmpty(),
                 "a report touching no restricted field has nothing to report, got: " + plain.getIssues());
+    }
+
+    /**
+     * The counter-account of a balance or a ledger is shown like any other column (dirigible #9846).
+     */
+    @Test
+    void aReportFacingARestrictedFieldIsReported() {
+        for (String kind : List.of("kind: balance\n    dimensions: [account.id]",
+                "kind: ledger\n    account: account\n    columns: [id]")) {
+            String yaml = """
+                    name: books
+                    permissions:
+                      - { role: Auditor }
+                    entities:
+                      - name: Account
+                        fields:
+                          - { name: id, type: integer, primaryKey: true, generated: true }
+                          - { name: code, type: string, visibleTo: [Auditor] }
+                      - name: JournalEntry
+                        fields:
+                          - { name: id, type: integer, primaryKey: true, generated: true }
+                          - { name: entryDate, type: date }
+                      - name: JournalEntryItem
+                        fields:
+                          - { name: id, type: integer, primaryKey: true, generated: true }
+                          - { name: debit, type: decimal }
+                          - { name: credit, type: decimal }
+                        relations:
+                          - { name: journalEntry, kind: manyToOne, to: JournalEntry }
+                          - { name: account, kind: manyToOne, to: Account }
+                    reports:
+                      - name: Ledger
+                        source: JournalEntryItem
+                        date: journalEntry.entryDate
+                        debit: debit
+                        credit: credit
+                    """ + "    " + kind + "\n";
+            IntentModel plain = IntentParser.parse(yaml);
+            var quiet = TestContexts.context(plain);
+            ReportIntentGenerator.buildForTest(quiet, plain.getReports()
+                                                           .get(0));
+            assertTrue(quiet.getIssues()
+                            .isEmpty(),
+                    kind + ": " + quiet.getIssues());
+
+            IntentModel facing = IntentParser.parse(yaml + "    correspondence: account.code\n");
+            var context = TestContexts.context(facing);
+            ReportIntentGenerator.buildForTest(context, facing.getReports()
+                                                              .get(0));
+            assertTrue(context.getIssues()
+                              .stream()
+                              .anyMatch(
+                                      issue -> issue.contains("[Ledger]") && issue.contains("Account.code") && issue.contains("[Auditor]")),
+                    kind + ": " + context.getIssues());
+        }
+    }
+
+    /** A parameter compares a field, and a union's member maps its own: both are read all the same. */
+    @Test
+    void aRestrictedFieldBehindAParameterOrAUnionIsReported() {
+        String yaml = """
+                name: sales
+                permissions:
+                  - { role: Finance }
+                entities:
+                  - name: Invoice
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: issued, type: date }
+                      - { name: margin, type: decimal, visibleTo: [Finance] }
+                reports:
+                  - name: InvoicesByMargin
+                    source: Invoice
+                    dimensions: [issued]
+                    parameters:
+                      - { name: above, target: margin, op: ge, initial: 0 }
+                  - name: Margins
+                    union:
+                      - { source: Invoice, date: issued, amount: margin }
+                    dimensions: [source]
+                    measures: ["sum(amount)"]
+                """;
+        IntentModel model = IntentParser.parse(yaml);
+        for (ReportIntent report : model.getReports()) {
+            var context = TestContexts.context(model);
+            ReportIntentGenerator.buildForTest(context, report);
+            assertEquals(1, context.getIssues()
+                                   .stream()
+                                   .filter(issue -> issue.contains("[" + report.getName() + "]") && issue.contains("[Invoice.margin]"))
+                                   .count(),
+                    report.getName() + ": " + context.getIssues());
+        }
     }
 
     @Test

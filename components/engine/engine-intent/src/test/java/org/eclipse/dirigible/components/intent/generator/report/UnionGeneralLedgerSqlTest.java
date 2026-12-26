@@ -96,9 +96,10 @@ class UnionGeneralLedgerSqlTest {
                 "JOURNAL_ENTRY_ITEM_JOURNAL_ENTRY" INT, "JOURNAL_ENTRY_ITEM_ACCOUNT" INT);
             CREATE TABLE "LEDGER_OPENING_BALANCE" ("OPENING_BALANCE_ID" INT PRIMARY KEY, "OPENING_BALANCE_YEAR" INT,
                 "OPENING_BALANCE_DEBIT" #AMOUNT#, "OPENING_BALANCE_CREDIT" #AMOUNT#, "OPENING_BALANCE_ACCOUNT" INT);
-            INSERT INTO "LEDGER_ACCOUNT" VALUES (1, '411'), (2, '702'), (3, '4532'), (4, '412'), (5, '101');
+            INSERT INTO "LEDGER_ACCOUNT" VALUES (1, '411'), (2, '702'), (3, '4532'), (4, '412'), (5, '101'), (6, '401'), (7, '4531'),
+                (8, '603');
             INSERT INTO "LEDGER_JOURNAL_ENTRY" VALUES (1, DATE '2025-12-31'), (2, DATE '2026-01-01'), (3, DATE '2026-03-15'),
-                (4, DATE '2026-04-20');
+                (4, DATE '2026-04-20'), (5, DATE '2026-03-01'), (6, DATE '2026-03-02'), (7, DATE '2026-03-03');
             -- entry 1, of the old year: 411 debit 100 against 702 credit 100
             INSERT INTO "LEDGER_JOURNAL_ENTRY_ITEM" VALUES (1, 100, NULL, 1, 1), (2, NULL, 100, 1, 2);
             -- entry 2, posted on the register's own date: 411 debit 300 against 702 credit 200 and 4532 credit 100
@@ -108,6 +109,11 @@ class UnionGeneralLedgerSqlTest {
                 (9, NULL, 30, 3, 3);
             -- entry 4, one-sided: 411 debit 0.1, 0.2 and 0.3 with nothing on the counter side
             INSERT INTO "LEDGER_JOURNAL_ENTRY_ITEM" VALUES (10, 0.1, NULL, 4, 1), (11, 0.2, NULL, 4, 1), (12, 0.3, NULL, 4, 1);
+            -- entries 5 and 6: 401 debit 5 and credit 7, each against an amount and its reversal
+            INSERT INTO "LEDGER_JOURNAL_ENTRY_ITEM" VALUES (13, 5, NULL, 5, 6), (14, NULL, 0.1, 5, 7), (15, NULL, 0.2, 5, 7),
+                (16, NULL, -0.3, 5, 8), (17, NULL, 7, 6, 6), (18, 3, NULL, 6, 7), (19, -3, NULL, 6, 8);
+            -- entry 7: a line of 401 carrying 90 debit and 40 credit; the credits it faces cancel out, the debits are 30 and 10
+            INSERT INTO "LEDGER_JOURNAL_ENTRY_ITEM" VALUES (20, 90, 40, 7, 6), (21, 30, 20, 7, 7), (22, 10, -20, 7, 8);
             -- The register: 2026 opens 411 with 1000 debit, 702 with 400 credit and 101, never posted to, with 250
             -- debit; its keys are those of posted lines and of entries. 2027 is after every window.
             INSERT INTO "LEDGER_OPENING_BALANCE" VALUES (1, 2026, 1000, NULL, 1), (2, 2026, NULL, 400, 2), (3, 2026, 250, NULL, 5),
@@ -141,6 +147,35 @@ class UnionGeneralLedgerSqlTest {
         assertEquals(Map.of(NONE, "0.00 400.00 0.00 0.00 0.00 400.00", "411", "0.00 100.00 0.00 242.00 0.00 342.00", "412",
                 "0.00 0.00 0.00 28.00 0.00 28.00"), rows.get("702"));
         assertEquals(Map.of(NONE, "250.00 0.00 0.00 0.00 250.00 0.00"), rows.get("101"), "an account only the register knows is listed");
+    }
+
+    @Test
+    void anAmountWhoseCounterSideCancelsOutIsCountedOnceFacingNoAccount() throws SQLException {
+        for (String amountType : List.of("DECIMAL(19,2)", "DOUBLE PRECISION")) {
+            String intent = amountType.startsWith("DOUBLE") ? MODEL.replace("type: decimal", "type: double") : MODEL;
+            try (Connection connection = database(amountType); Statement statement = connection.createStatement()) {
+                assertEquals(
+                        Map.of(NONE, "0.00 0.00 95.00 7.00 95.00 7.00", "4531", "0.00 0.00 0.00 30.00 0.00 30.00", "603",
+                                "0.00 0.00 0.00 10.00 0.00 10.00"),
+                        rows(statement, intent, 1, new String[] {"2026-01-01", "2026-12-31"}).get("401"), amountType);
+            }
+        }
+    }
+
+    /**
+     * Three thirds of 10 and their reversal cancel out, though the rounded thirds leave a remainder.
+     */
+    @Test
+    void theRemainderOfRoundedAmountsIsNoCounterSide() throws SQLException {
+        String intent = MODEL.replace("type: decimal", "type: double");
+        try (Connection connection = database("DOUBLE PRECISION"); Statement statement = connection.createStatement()) {
+            statement.execute("INSERT INTO \"LEDGER_JOURNAL_ENTRY\" VALUES (8, DATE '2027-03-01')");
+            statement.execute("INSERT INTO \"LEDGER_JOURNAL_ENTRY_ITEM\" VALUES (23, 100, NULL, 8, 6), (24, NULL, 1E1 / 3, 8, 7),"
+                    + " (25, NULL, 1E1 / 3, 8, 7), (26, NULL, 1E1 / 3, 8, 7), (27, NULL, -10, 8, 8)");
+            Map<String, String> buckets = rows(statement, intent, 1, new String[] {"2027-02-01", "2027-12-31"}).get("401");
+
+            assertEquals("95.00 7.00 100.00 0.00 195.00 7.00", buckets.get(NONE));
+        }
     }
 
     @Test

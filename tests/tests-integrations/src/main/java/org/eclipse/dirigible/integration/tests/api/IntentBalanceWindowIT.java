@@ -15,9 +15,11 @@ import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.lessThan;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -202,6 +204,20 @@ class IntentBalanceWindowIT extends IntegrationTest {
         assertAmount("137", row(backwards, "Account Code", "411"), "Opening Debit");
         assertAmount("130", row(backwards, "Account Code", "411"), "Closing Debit");
         assertFalse(values(backwards, "Account Code").contains("503"), "an account used after both dates is not listed");
+
+        // The debit facing a credit and its reversal in one entry counts once, facing no account (#9839).
+        int supplies = account("601");
+        int entry = createRecord(API + "/journalentry/JournalEntryController", "{\"EntryDate\":\"2026-08-10\"}");
+        String line = "{\"JournalEntry\":" + entry + ",\"Customer\":" + acme + ",\"Account\":";
+        String items = API + "/journalentryitem/JournalEntryItemController";
+        createRecord(items, line + supplies + ",\"Debit\":5}");
+        createRecord(items, line + account("453") + ",\"Credit\":2}");
+        createRecord(items, line + account("603") + ",\"Credit\":-2}");
+        List<Map<String, Object>> august = search(GENERAL_LEDGER, Map.of("fromDate", "2026-08-01", "toDate", "2026-08-31"));
+        assertEquals(1, Collections.frequency(values(august, "Account Code"), "601"), "one row for the account: " + august);
+        Map<String, Object> faced = row(august, "Account Code", "601");
+        assertNull(faced.get("Correspondent Account Code"));
+        assertAmount("5", faced, "Debit");
     }
 
     private int account(String code) {

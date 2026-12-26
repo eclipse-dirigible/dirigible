@@ -47,7 +47,9 @@ import org.junit.jupiter.api.Test;
  * the statement reading every line ever posted - is kept in {@code balance-equivalence/} as the
  * reference, and both run over the same seeded books: entries with several accounts on each side,
  * lines carrying both amounts or none, reversals, zero amounts, drafts, one-line entries and
- * accounts used only after the window.
+ * accounts used only after the window. The general ledger's reference states the allocation as two
+ * lists - each amount shared over the lines it faces, and each amount facing nothing, whole - since
+ * its first form repeated an amount whose counter side totals zero (dirigible #9839).
  *
  * <p>
  * A plain balance and the general ledger also read no line dated after their window. Their
@@ -122,6 +124,23 @@ class BalanceReportEquivalenceTest {
         assertEquivalent("GeneralLedger", query.replace("\"BOOKS_GENERAL_LEDGER_CORRESPONDENCE\"", "\"REFERENCE_CORRESPONDENCE\""), query);
     }
 
+    /** Over the same books: reversals, lines carrying both amounts, entries that do not balance. */
+    @Test
+    void theBucketsOfEveryAccountAddUpToItsBalance() throws SQLException {
+        for (String[] window : WINDOWS) {
+            assertEquals(rows(perAccount(query("TrialBalance")), window, ""), rows(perAccount(query("GeneralLedger")), window, ""),
+                    String.join("..", window));
+        }
+    }
+
+    private static String perAccount(String query) {
+        StringBuilder sums = new StringBuilder("SELECT \"Account Code\"");
+        for (String total : new String[] {"Opening Debit", "Opening Credit", "Debit", "Credit", "Closing Debit", "Closing Credit"}) {
+            sums.append(", ROUND(SUM(\"" + total + "\"), 6) as \"" + total + "\"");
+        }
+        return sums + " FROM (" + query + ") as Report GROUP BY \"Account Code\"";
+    }
+
     @Test
     void aBalanceAnswersWhatItDidLessTheAccountsUsedOnlyAfterTheWindow() throws SQLException {
         assertBoundedAs("TrialBalance", "JournalEntry.\"JOURNAL_ENTRY_ENTRY_DATE\"", " AND ");
@@ -164,18 +183,23 @@ class BalanceReportEquivalenceTest {
     }
 
     @Test
-    void theDocumentTotalsAreComputedOnceForExactAmounts() {
-        String view = correspondenceView(MODEL);
-        assertFalse(view.contains("(SELECT SUM("), "no total is summed per line: " + view);
-        assertEquals(1, view.split("GROUP BY", -1).length - 1, view);
+    void theDocumentTotalsAreComputedOnce() {
+        for (String type : new String[] {"decimal", "double"}) {
+            String view = correspondenceView(IntentParser.parse(BOOKS.replace("type: decimal", "type: " + type)));
+            assertFalse(view.contains("(SELECT SUM("), "no total is summed per line: " + view);
+            assertEquals(1, view.split("GROUP BY", -1).length - 1, view);
+        }
     }
 
-    /** The total less the line's own amount is not exactly the others' total for a floating number. */
+    /**
+     * The total less the line's own amount is exactly the others' total only for amounts read exactly.
+     */
     @Test
-    void theDocumentTotalsOfFloatingAmountsStayPerLine() {
+    void floatingAmountsAreReadExactly() {
         String view = correspondenceView(IntentParser.parse(BOOKS.replace("type: decimal", "type: double")));
-        assertTrue(view.contains("(SELECT SUM("), view);
-        assertFalse(view.contains("GROUP BY"), view);
+        assertTrue(view.contains("SUM(CAST(COALESCE(JournalEntryItemDocumentTotal.\"JOURNAL_ENTRY_ITEM_DEBIT\", 0) AS DECIMAL(34,12)))"),
+                view);
+        assertFalse(correspondenceView(MODEL).contains("SUM(CAST("), "a decimal needs no cast");
     }
 
     @Test

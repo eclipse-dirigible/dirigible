@@ -21,6 +21,7 @@ import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.eclipse.dirigible.components.intent.generator.report.ReportIntentGenerator;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
@@ -615,40 +616,11 @@ public final class ToolSupport {
     public static List<String> keptOutReads(ReportIntent report, IntentModel model) {
         Map<String, EntityIntent> byName = IntentEntities.byName(model);
         List<String> reads = new ArrayList<>();
-        List<String> texts = new ArrayList<>();
-        texts.addAll(report.getDimensions());
-        texts.addAll(report.getColumns());
-        texts.addAll(report.getMeasures());
-        addAll(texts, report.getFilter(), report.getHaving(), report.getDate(), report.getDebit(), report.getCredit(), report.getAccount(),
-                report.getCorrespondence());
-        if (report.getAging() != null) {
-            addAll(texts, report.getAging()
-                                .getDue(),
-                    report.getAging()
-                          .getAmount(),
-                    report.getAging()
-                          .getDate());
-        }
-        report.getParameters()
-              .forEach(parameter -> addAll(texts, parameter.getTarget()));
-        collectKeptOut(texts, byName.get(report.getSource()), byName, reads);
+        collectKeptOut(ReportIntentGenerator.readExpressions(report), byName.get(report.getSource()), byName, reads);
         report.getUnion()
-              .forEach(member -> {
-                  List<String> memberTexts = new ArrayList<>(member.getColumns()
-                                                                   .values());
-                  addAll(memberTexts, member.getCounterparty(), member.getDate(), member.getDue(), member.getAmount(), member.getDebit(),
-                          member.getCredit(), member.getFilter());
-                  collectKeptOut(memberTexts, member.getModel() == null ? byName.get(member.getSource()) : null, byName, reads);
-              });
+              .forEach(member -> collectKeptOut(ReportIntentGenerator.readExpressions(member),
+                      member.getModel() == null ? byName.get(member.getSource()) : null, byName, reads));
         return reads;
-    }
-
-    private static void addAll(List<String> texts, String... values) {
-        for (String value : values) {
-            if (value != null) {
-                texts.add(value);
-            }
-        }
     }
 
     private static void collectKeptOut(List<String> texts, EntityIntent source, Map<String, EntityIntent> byName, List<String> reads) {

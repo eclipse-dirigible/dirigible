@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.intent.generator.report;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Deque;
 import java.util.HashSet;
@@ -23,6 +24,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.BinaryOperator;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -204,7 +206,9 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     /** What a reserved-word entity name is suffixed with to become a legal unquoted alias (#8234). */
     private static final String RESERVED_ALIAS_SUFFIX = "_";
 
-    /** The alias suffix of the correlated subquery that totals the document's counter side. */
+    /**
+     * The alias suffix of the lines the per-document totals of a correspondence view are summed over.
+     */
     private static final String DOCUMENT_TOTAL_SUFFIX = "DocumentTotal";
 
     /**
@@ -219,6 +223,9 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * truncate every allocated amount to zero.
      */
     private static final String ALLOCATION_TYPE = "DECIMAL(34,12)";
+
+    /** The decimals below which a total of floating amounts is what their rounding left behind. */
+    private static final int REMAINDER_DECIMALS = 6;
 
     /** The SQL type of a date-valued report parameter - a date picker on the report page. */
     private static final String DATE_TYPE = "DATE";
@@ -506,7 +513,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 dimensionColumns.put(expressionKey(dimension.declared()), new WidgetDimension(dimension.column(), dimension.bucket()));
             }
             if (balance) {
-                addBalanceMeasures(context, model, source, baseAlias, baseTable, report, joins, columns);
+                addBalanceMeasures(context, model, source, baseAlias, report, joins, columns);
             } else if (statement) {
                 // The ledger references are resolved (and their joins registered) BEFORE the filter's, so
                 // the emitted FROM introduces the statement's own tables first - the order the balance
@@ -1858,13 +1865,10 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     }
 
     private static void addBalanceMeasures(IntentGenerationContext context, IntentModel model, EntityIntent source, String baseAlias,
-            String baseTable, ReportIntent report, Map<String, Join> joins, List<Map<String, Object>> columns) {
+            ReportIntent report, Map<String, Join> joins, List<Map<String, Object>> columns) {
         ColumnRef date = resolve(context, model, source, baseAlias, report.getDate()
                                                                           .trim());
         registerJoin(joins, date);
-        // The parser has already established that both amounts are fields of the SOURCE, so both sit on
-        // the base alias - which is what lets the correspondence axis qualify the same physical columns
-        // on the counter-side line below.
         ColumnRef debit = resolve(context, model, source, baseAlias, report.getDebit()
                                                                            .trim());
         registerJoin(joins, debit);
@@ -1873,25 +1877,6 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         registerJoin(joins, credit);
         String debitAmount = "COALESCE(" + debit.qualified() + ", 0)";
         String creditAmount = "COALESCE(" + credit.qualified() + ", 0)";
-        // The correspondence axis (the general ledger's "in correspondence with"): the counter-side
-        // lines of the same document become an extra grouping dimension, and each amount is allocated
-        // across them. It goes in BEFORE the totals so the dimension column precedes them in the
-        // SELECT, and its self-join precedes the joins its bucket path hangs off. (The axis normally
-        // takes the view split in prepareCorrespondence and never reaches this flat emission - this
-        // path still handles it for the unresolvable-document fallback, which only warns.)
-        CorrespondenceAxis axis = correspondenceAxis(context, model, source, baseAlias, baseTable, report, debit, credit, joins);
-        if (axis != null) {
-            columns.add(axis.bucketColumn());
-            String correspondent = axis.correspondentAlias();
-            String counterDebit = "COALESCE(" + correspondent + "." + quote(debit.physicalColumn) + ", 0)";
-            String counterCredit = "COALESCE(" + correspondent + "." + quote(credit.physicalColumn) + ", 0)";
-            String documentDebit = documentTotal(source, baseAlias, baseTable, report, debit);
-            String documentCredit = documentTotal(source, baseAlias, baseTable, report, credit);
-            // A debit line corresponds with the CREDIT side of its document, so its share of a bucket is
-            // that bucket's credit over the document's total credit - and vice versa.
-            debitAmount = allocated(debitAmount, counterCredit, documentCredit);
-            creditAmount = allocated(creditAmount, counterDebit, documentDebit);
-        }
         String[] windows = balanceWindows(date.qualified(), openingFlag(context, model, source, baseAlias, report, joins));
         String opening = windows[0];
         String period = windows[1];
@@ -1905,61 +1890,76 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
-     * Register the {@code correspondence} self-join and emit its grouping column.
+     * Register the {@code correspondence} self-join and resolve its grouping column and the two
+     * allocated amounts.
      *
      * <p>
      * The counter-side account is NOT reachable from the source row - it sits on a sibling line of the
      * same journal entry - so the axis is a self-join of the source table on the document the lines
      * share, keyed by the FK of the first hop of {@code date}. The pairing is restricted to the
      * OPPOSITE side (a debit line pairs with the credit lines and vice versa) so no bucket is emitted
-     * for a same-side sibling, and the line itself is excluded by primary key.
+     * for a same-side sibling.
      *
      * <p>
-     * The join is LEFT on purpose: a document with nothing on the counter side (a single-line opening
-     * entry) would otherwise drop out of the report entirely, and its turnover would go missing from a
-     * report whose whole promise is that it reconciles with the plain balance. Such a line keeps one
-     * row with an empty bucket, and {@link #allocated} gives it the full amount.
-     *
-     * @return the resolved axis, or null when the report declares no correspondence (or its document
-     *         relation cannot be resolved)
+     * An amount whose counter side totals zero cannot be shared out: the side is empty, or its lines
+     * cancel out, a line and its reversal in one entry (dirigible #9839). Such an amount stays whole,
+     * once, in the bucket without a counter-account - the row where the line is joined to ITSELF. That
+     * row is what a line carrying both amounts needs when only one of them has a side to face. The join
+     * is still LEFT, for a line without a document and for one without any amount.
      */
     private static CorrespondenceAxis correspondenceAxis(IntentGenerationContext context, IntentModel model, EntityIntent source,
             String baseAlias, String baseTable, ReportIntent report, ColumnRef debit, ColumnRef credit, Map<String, Join> joins) {
-        if (!report.hasCorrespondence()) {
-            return null;
-        }
-        String documentColumn = documentColumn(source, report);
-        if (documentColumn == null) {
-            LOGGER.warn(
-                    "Balance report [{}] declares correspondence but its date [{}] does not go through a to-one relation of [{}]"
-                            + " - the correspondence axis is skipped",
-                    LoggedValue.of(report.getName()), LoggedValue.of(report.getDate()), LoggedValue.of(source.getName()));
-            return null;
-        }
         String correspondent = source.getName() + CORRESPONDENT_SUFFIX;
-        String keyColumn = keyColumn(source, report);
-        String baseDebit = "COALESCE(" + debit.qualified() + ", 0)";
-        String baseCredit = "COALESCE(" + credit.qualified() + ", 0)";
-        String counterDebit = "COALESCE(" + correspondent + "." + quote(debit.physicalColumn) + ", 0)";
-        String counterCredit = "COALESCE(" + correspondent + "." + quote(credit.physicalColumn) + ", 0)";
-        String on = correspondent + "." + quote(documentColumn) + " = " + baseAlias + "." + quote(documentColumn) + " AND " + correspondent
-                + "." + quote(keyColumn) + " <> " + baseAlias + "." + quote(keyColumn) + " AND ((" + baseDebit + " <> 0 AND "
-                + counterCredit + " <> 0) OR (" + baseCredit + " <> 0 AND " + counterDebit + " <> 0))";
+        String documentColumn = quote(documentColumn(source, report));
+        String keyColumn = quote(keyColumn(source, report));
+        String lineDebit = correspondenceAmount(source, report.getDebit(), baseAlias, debit);
+        String lineCredit = correspondenceAmount(source, report.getCredit(), baseAlias, credit);
+        String counterDebit = correspondenceAmount(source, report.getDebit(), correspondent, debit);
+        String counterCredit = correspondenceAmount(source, report.getCredit(), correspondent, credit);
+        // What the OTHER lines of the document total on each side: the document's total less this line's.
+        String othersDebit = DOCUMENT_TOTALS + "." + quote(DOCUMENT_TOTALS_DEBIT) + " - " + lineDebit;
+        String othersCredit = DOCUMENT_TOTALS + "." + quote(DOCUMENT_TOTALS_CREDIT) + " - " + lineCredit;
+
+        String facesCredit = sideTotal(source, report, report.getCredit(), othersCredit);
+        String facesDebit = sideTotal(source, report, report.getDebit(), othersDebit);
+
+        String key = correspondent + "." + keyColumn;
+        String lineKey = baseAlias + "." + keyColumn;
+        String facing = key + " <> " + lineKey;
+        String on = correspondent + "." + documentColumn + " = " + baseAlias + "." + documentColumn + " AND ((" + facing + " AND (("
+                + lineDebit + " <> 0 AND " + counterCredit + " <> 0 AND " + facesCredit + " <> 0) OR (" + lineCredit + " <> 0 AND "
+                + counterDebit + " <> 0 AND " + facesDebit + " <> 0))) OR (" + key + " = " + lineKey + " AND ((" + lineDebit + " <> 0 AND "
+                + facesCredit + " = 0) OR (" + lineCredit + " <> 0 AND " + facesDebit + " = 0))))";
         joins.putIfAbsent(correspondent, new Join(baseTable, correspondent, on, CORRESPONDENCE_JOIN_TYPE));
+
         String path = report.getCorrespondence()
                             .trim();
         ColumnRef bucket = resolve(context, model, source, correspondent, path, CORRESPONDENT_SUFFIX, CORRESPONDENCE_JOIN_TYPE);
+        // The row joined to the line itself names no counter-account. The bucket's own join says so, if it
+        // has one, and the view exposes a plain column: PostgreSQL has no statistics on a CASE, and grouped
+        // the report by a sort on disk instead of a hash.
+        UnaryOperator<String> bucketValue = value -> "CASE WHEN " + facing + " THEN " + value + " END";
+        if (bucket.join != null) {
+            bucket.join = new Join(bucket.join.table, bucket.join.alias, bucket.join.on + " AND " + facing, bucket.join.type);
+            bucketValue = UnaryOperator.identity();
+        }
         registerJoin(joins, bucket);
         Map<String, Object> bucketColumn = column(bucket.tableAlias, humanize("correspondent " + path.replace('.', ' ')),
                 bucket.physicalColumn, bucket.reportType, "NONE", true, bucket.translationExpression());
-        return new CorrespondenceAxis(correspondent, bucket, bucketColumn);
+        // A debit line corresponds with the CREDIT side of its document, so its share of a bucket is
+        // that bucket's credit over the document's total credit - and vice versa.
+        return new CorrespondenceAxis(bucket, bucketColumn, bucketValue,
+                allocated(lineDebit, counterCredit, othersCredit, facesCredit, facing),
+                allocated(lineCredit, counterDebit, othersDebit, facesDebit, facing));
     }
 
     /**
-     * The resolved correspondence axis: the counter-side line's alias, the bucket dimension it groups
-     * by, and the bucket's emitted column row.
+     * The resolved correspondence axis: the bucket dimension it groups by, the bucket's emitted column
+     * row, what turns a column of the bucket into the value the view exposes, and the two allocated
+     * amounts.
      */
-    private record CorrespondenceAxis(String correspondentAlias, ColumnRef bucket, Map<String, Object> bucketColumn) {
+    private record CorrespondenceAxis(ColumnRef bucket, Map<String, Object> bucketColumn, UnaryOperator<String> bucketValue,
+            String allocatedDebit, String allocatedCredit) {
     }
 
     /** The entry-date column every generated correspondence view exposes - the window's driver. */
@@ -2003,9 +2003,9 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      *
      * <p>
      * Everything static - the ledger joins, the counter-side self-join, the proportional allocation
-     * with its correlated document totals, the report filter and the lifecycle scope - is emitted as
-     * the {@code <REPORT>_CORRESPONDENCE} view of ALLOCATED LINE-LEVEL rows, with the entry date as a
-     * plain column. The {@code .report} keeps a thin aggregation over that view: the six windowed sums
+     * with its per-document totals, the report filter and the lifecycle scope - is emitted as the
+     * {@code <REPORT>_CORRESPONDENCE} view of ALLOCATED LINE-LEVEL rows, with the entry date as a plain
+     * column. The {@code .report} keeps a thin aggregation over that view: the six windowed sums
      * binding {@code :fromDate}/{@code :toDate}, the translation overlay binding {@code :language}
      * (re-keyed onto view-exposed base value + key columns, since a view cannot take a named
      * parameter), and the authored parameters' comparisons over view-exposed target columns. The thin
@@ -2019,12 +2019,19 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * line whose document has nothing on the counter side.
      *
      * @param unionView the union's rows when the report reads a union, or null
-     * @return the prepared split, or null when the axis cannot resolve - the flat emission then runs
-     *         and warns, exactly as before
+     * @return the prepared split, or null when the document of the lines cannot be resolved - the flat
+     *         emission then runs without the axis
      */
     private static CorrespondencePrepared prepareCorrespondence(IntentGenerationContext context, IntentModel model, EntityIntent source,
             String baseAlias, String baseTable, ReportIntent report, boolean aggregated, ViewArtifact unionView) {
-        if (source == null || documentColumn(source, report) == null) {
+        if (source == null) {
+            return null;
+        }
+        if (documentColumn(source, report) == null) {
+            LOGGER.warn(
+                    "Balance report [{}] declares correspondence but its date [{}] does not go through a to-one relation of [{}]"
+                            + " - the correspondence axis is skipped",
+                    LoggedValue.of(report.getName()), LoggedValue.of(report.getDate()), LoggedValue.of(source.getName()));
             return null;
         }
         Map<String, Join> viewJoins = new LinkedHashMap<>();
@@ -2042,27 +2049,9 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         registerJoin(viewJoins, credit);
 
         CorrespondenceAxis axis = correspondenceAxis(context, model, source, baseAlias, baseTable, report, debit, credit, viewJoins);
-        if (axis == null) {
-            return null;
-        }
         // The bucket is one more grouping dimension - after the authored ones, before the totals. It
         // has no authored expression, so it never resolves a widget pin.
         dimensions.add(new ResolvedDimension(null, axis.bucketColumn(), axis.bucket(), null));
-
-        String correspondent = axis.correspondentAlias();
-        String debitAmount = "COALESCE(" + debit.qualified() + ", 0)";
-        String creditAmount = "COALESCE(" + credit.qualified() + ", 0)";
-        String counterDebit = "COALESCE(" + correspondent + "." + quote(debit.physicalColumn) + ", 0)";
-        String counterCredit = "COALESCE(" + correspondent + "." + quote(credit.physicalColumn) + ", 0)";
-        // A debit line corresponds with the CREDIT side of its document, so its share of a bucket is
-        // that bucket's credit over the document's total credit - and vice versa.
-        boolean totalsOnce = isExact(source, report.getDebit()) && isExact(source, report.getCredit());
-        String totalDebit = totalsOnce ? DOCUMENT_TOTALS + "." + quote(DOCUMENT_TOTALS_DEBIT) + " - " + debitAmount
-                : documentTotal(source, baseAlias, baseTable, report, debit);
-        String totalCredit = totalsOnce ? DOCUMENT_TOTALS + "." + quote(DOCUMENT_TOTALS_CREDIT) + " - " + creditAmount
-                : documentTotal(source, baseAlias, baseTable, report, credit);
-        String allocatedDebit = allocated(debitAmount, counterCredit, totalCredit);
-        String allocatedCredit = allocated(creditAmount, counterDebit, totalDebit);
 
         List<String> viewSelects = new ArrayList<>();
         List<Map<String, Object>> columns = new ArrayList<>();
@@ -2083,14 +2072,15 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             String alias = (String) emitted.get("alias");
             String viewColumn = uniqueName(usedNames, columnName(alias));
             ColumnRef ref = dimension.ref();
+            UnaryOperator<String> exposed = ref == axis.bucket() ? axis.bucketValue() : UnaryOperator.identity();
             String repoExpression = null;
             if (ref.translationExpression() != null) {
                 // The view exposes the BASE value plus the key the translation joins on; the .report
                 // re-applies the overlay over them, so :language stays where named parameters belong.
-                viewSelects.add(ref.qualified() + " as " + quote(viewColumn));
+                viewSelects.add(exposed.apply(ref.qualified()) + " as " + quote(viewColumn));
                 String keyColumn = exposedKeys.computeIfAbsent(ref.languageKey, key -> {
                     String name = uniqueName(usedNames, viewColumn + LANGUAGE_KEY_SUFFIX);
-                    viewSelects.add(key + " as " + quote(name));
+                    viewSelects.add(exposed.apply(key) + " as " + quote(name));
                     return name;
                 });
                 String languageAlias = ref.tableAlias + LANGUAGE_TABLE_SUFFIX;
@@ -2105,7 +2095,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 // A computed bucket (month/year/ageing) is parameter-free, so the computation itself
                 // moves into the view and the .report groups by the plain column.
                 String expression = (String) emitted.get("expression");
-                viewSelects.add((expression != null ? expression : ref.qualified()) + " as " + quote(viewColumn));
+                viewSelects.add(exposed.apply(expression != null ? expression : ref.qualified()) + " as " + quote(viewColumn));
             }
             Map<String, Object> column = column(baseAlias, alias, viewColumn, (String) emitted.get("type"), "NONE", true, repoExpression);
             columns.add(column);
@@ -2114,7 +2104,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 // matches on the same key - and the .report groups by it without selecting it.
                 String keyColumn = exposedKeys.computeIfAbsent(columnTerm(ref.key), key -> {
                     String name = uniqueName(usedNames, viewColumn + KEY_SUFFIX);
-                    viewSelects.add(key + " as " + quote(name));
+                    viewSelects.add(exposed.apply(key) + " as " + quote(name));
                     return name;
                 });
                 Map<String, Object> grouped =
@@ -2131,8 +2121,8 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         if (openingFlag != null) {
             viewSelects.add(openingFlag + " as " + quote(VIEW_OPENING_REGISTER));
         }
-        viewSelects.add(allocatedDebit + " as " + quote(VIEW_ALLOCATED_DEBIT));
-        viewSelects.add(allocatedCredit + " as " + quote(VIEW_ALLOCATED_CREDIT));
+        viewSelects.add(axis.allocatedDebit() + " as " + quote(VIEW_ALLOCATED_DEBIT));
+        viewSelects.add(axis.allocatedCredit() + " as " + quote(VIEW_ALLOCATED_CREDIT));
 
         String dateColumn = baseAlias + "." + quote(VIEW_ENTRY_DATE);
         String debitColumn = baseAlias + "." + quote(VIEW_ALLOCATED_DEBIT);
@@ -2205,6 +2195,8 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             .append(quote(baseTable))
             .append(" as ")
             .append(baseAlias);
+        // First, as the self-join reads the totals.
+        view.append(documentTotalsJoin(source, baseAlias, baseTable, report, debit, credit));
         for (Join join : viewJoins.values()) {
             if (join.language) {
                 // A view cannot bind :language - the overlay is re-keyed onto the view above.
@@ -2218,9 +2210,6 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 .append(join.alias)
                 .append(" ON ")
                 .append(join.on);
-        }
-        if (totalsOnce) {
-            view.append(documentTotalsJoin(source, baseAlias, baseTable, report, debit, credit));
         }
         if (viewWhere != null && !viewWhere.isBlank()) {
             view.append("\nWHERE ")
@@ -2256,27 +2245,6 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         return name;
     }
 
-    /**
-     * The document's total on the side named by {@code amount}, excluding the line itself - the
-     * denominator of the proportional allocation. A correlated scalar subquery rather than a joined
-     * derived table because the {@code .report} join model holds a plain table name (the editor quotes
-     * it), and a model the editor's builder cannot rebuild would open the report free-style.
-     *
-     * <p>
-     * It sums over ALL siblings, not only the joined ones: a same-side sibling contributes 0 on this
-     * side anyway, so the subquery equals the sum of the buckets the join actually produced - which is
-     * exactly what makes the shares add up to 1. It deliberately carries neither the report filter nor
-     * the lifecycle scope: the denominator is a fact about the document, not about the window.
-     */
-    private static String documentTotal(EntityIntent source, String baseAlias, String baseTable, ReportIntent report, ColumnRef amount) {
-        String alias = source.getName() + DOCUMENT_TOTAL_SUFFIX;
-        String documentColumn = documentColumn(source, report);
-        String keyColumn = keyColumn(source, report);
-        return "(SELECT SUM(COALESCE(" + alias + "." + quote(amount.physicalColumn) + ", 0)) FROM " + quote(baseTable) + " as " + alias
-                + " WHERE " + alias + "." + quote(documentColumn) + " = " + baseAlias + "." + quote(documentColumn) + " AND " + alias + "."
-                + quote(keyColumn) + " <> " + baseAlias + "." + quote(keyColumn) + ")";
-    }
-
     /** The alias of the per-document totals a correspondence view joins, and its columns. */
     private static final String DOCUMENT_TOTALS = "DocumentTotals";
     private static final String DOCUMENT_TOTALS_DOCUMENT = "DOCUMENT";
@@ -2284,11 +2252,12 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     private static final String DOCUMENT_TOTALS_CREDIT = "TOTAL_CREDIT";
 
     /**
-     * Both totals of every document, computed once (dirigible #9243) and joined to its lines - what
-     * {@link #documentTotal} sums again for every line, and twice: over a million lines that was most
-     * of the general ledger's time. The document's total less the line's own amount is the same
-     * denominator; with nothing else on the counter side it is 0 where the subquery found no row, and
-     * {@link #allocated} reads both as "no counter side".
+     * Both totals of every document, computed once (dirigible #9243) and joined to its lines - summed
+     * per line they were most of the general ledger's time. The document's total less the line's own
+     * amount is what the other lines total, the denominator of the allocation. It sums over ALL the
+     * lines: a same-side sibling contributes 0 to the counter side. It deliberately carries neither the
+     * report filter nor the lifecycle scope: the denominator is a fact about the document, not about
+     * the window.
      *
      * <p>
      * A LEFT join, as a line without a document keeps its full amount.
@@ -2297,17 +2266,36 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             ColumnRef credit) {
         String alias = source.getName() + DOCUMENT_TOTAL_SUFFIX;
         String documentColumn = quote(documentColumn(source, report));
-        return "\nLEFT JOIN (SELECT " + alias + "." + documentColumn + " as " + quote(DOCUMENT_TOTALS_DOCUMENT) + ", SUM(COALESCE(" + alias
-                + "." + quote(debit.physicalColumn) + ", 0)) as " + quote(DOCUMENT_TOTALS_DEBIT) + ", SUM(COALESCE(" + alias + "."
-                + quote(credit.physicalColumn) + ", 0)) as " + quote(DOCUMENT_TOTALS_CREDIT) + " FROM " + quote(baseTable) + " as " + alias
-                + " GROUP BY " + alias + "." + documentColumn + ") as " + DOCUMENT_TOTALS + " ON " + DOCUMENT_TOTALS + "."
-                + quote(DOCUMENT_TOTALS_DOCUMENT) + " = " + baseAlias + "." + documentColumn;
+        return "\nLEFT JOIN (SELECT " + alias + "." + documentColumn + " as " + quote(DOCUMENT_TOTALS_DOCUMENT) + ", SUM("
+                + correspondenceAmount(source, report.getDebit(), alias, debit) + ") as " + quote(DOCUMENT_TOTALS_DEBIT) + ", SUM("
+                + correspondenceAmount(source, report.getCredit(), alias, credit) + ") as " + quote(DOCUMENT_TOTALS_CREDIT) + " FROM "
+                + quote(baseTable) + " as " + alias + " GROUP BY " + alias + "." + documentColumn + ") as " + DOCUMENT_TOTALS + " ON "
+                + DOCUMENT_TOTALS + "." + quote(DOCUMENT_TOTALS_DOCUMENT) + " = " + baseAlias + "." + documentColumn;
     }
 
     /**
-     * Whether an amount field is stored exactly, so a total less one of its terms is the total of the
-     * others. A {@code double} is not: the rest could read as a tiny amount instead of none.
+     * One side's amount of a line as the correspondence axis reads it. A {@code double} is read at the
+     * allocation's scale, so that a document's total less one of its lines is what the others total.
+     *
+     * @param field the report's debit or credit field
+     * @param alias the alias of the line
+     * @param amount the field's column
      */
+    private static String correspondenceAmount(EntityIntent source, String field, String alias, ColumnRef amount) {
+        String value = "COALESCE(" + alias + "." + quote(amount.physicalColumn) + ", 0)";
+        return isExact(source, field) ? value : "CAST(" + value + " AS " + ALLOCATION_TYPE + ")";
+    }
+
+    /**
+     * What a side totals, to compare with zero. Amounts read off a {@code double} carry a remainder of
+     * their own - three thirds of 10 and their reversal leave a 1E-12 - so their total is rounded to
+     * {@link #REMAINDER_DECIMALS}. A union casts its members' amounts, whatever they are stored as.
+     */
+    private static String sideTotal(EntityIntent source, ReportIntent report, String field, String total) {
+        return report.isUnion() || !isExact(source, field) ? "ROUND(" + total + ", " + REMAINDER_DECIMALS + ")" : total;
+    }
+
+    /** Whether an amount field is stored exactly; a {@code double} is not. */
     private static boolean isExact(EntityIntent source, String field) {
         FieldIntent amount = fieldByName(source, field.trim());
         return amount != null && !"double".equalsIgnoreCase(amount.getType());
@@ -2347,19 +2335,25 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
-     * One line's amount allocated over the counter-side buckets of its document: the amount times the
-     * bucket's share ({@code counter / total}) - written as a product BEFORE the division so the result
+     * One line's amount on the row of one counter-side line of its document: the amount times that
+     * line's share ({@code counter / total}) - written as a product BEFORE the division so the result
      * carries no avoidable rounding.
      *
      * <p>
-     * When the document has nothing on the counter side the total is 0 (or NULL, with no siblings at
-     * all), the division is NULL and the whole line falls back to its full amount in the one empty
-     * bucket the LEFT join left it. That fallback is what keeps the promise of this report shape: each
-     * account's totals across its correspondence buckets add up to the figures the plain balance report
-     * shows for the same window.
+     * A row without a counter-side line holds the amount whole when there is no total to share it over,
+     * and nothing when there is. That keeps the promise of this report shape: each account's totals
+     * across its correspondence buckets add up to the figures the plain balance report shows for the
+     * same window.
+     *
+     * @param total what the counter side totals
+     * @param comparedTotal the same total as {@link #sideTotal} compares it with zero
+     * @param facing the predicate of a row pairing the line with a counter-side one
      */
-    private static String allocated(String amount, String counter, String total) {
-        return "COALESCE(CAST(" + amount + " AS " + ALLOCATION_TYPE + ") * " + counter + " / NULLIF(" + total + ", 0), " + amount + ")";
+    private static String allocated(String amount, String counter, String total, String comparedTotal, String facing) {
+        String divisor =
+                comparedTotal.equals(total) ? "NULLIF(" + total + ", 0)" : "CASE WHEN " + comparedTotal + " <> 0 THEN " + total + " END";
+        return "CASE WHEN " + facing + " THEN COALESCE(CAST(" + amount + " AS " + ALLOCATION_TYPE + ") * " + counter + " / " + divisor
+                + ", 0) WHEN " + comparedTotal + " <> 0 THEN 0 ELSE " + amount + " END";
     }
 
     private static void addBalanceColumn(List<Map<String, Object>> columns, ColumnRef amount, String window, String amountExpression,
@@ -4436,26 +4430,65 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * accordingly.
      *
      * <p>
-     * Own fields and one-hop {@code relation.field} paths are both scanned, over the dimensions, the
-     * measures, the filter and the ledger kinds' amount / account fields.
+     * Own fields and one-hop {@code relation.field} paths are both scanned, over every expression of
+     * the report and of a union's members of this model.
      */
     private static void warnOnRestrictedColumns(IntentGenerationContext context, IntentModel model, EntityIntent source,
             ReportIntent report) {
         if (source == null) {
             return;
         }
-        List<String> expressions = new ArrayList<>(report.getDimensions());
-        expressions.addAll(report.getMeasures());
-        expressions.addAll(report.getColumns());
-        expressions.add(report.getFilter());
-        expressions.add(report.getDebit());
-        expressions.add(report.getCredit());
-        expressions.add(report.getAccount());
-        for (RestrictedField restricted : restrictedFields(model, source, expressions)) {
+        Set<RestrictedField> read = new LinkedHashSet<>(restrictedFields(model, source, readExpressions(report)));
+        for (ReportUnionMemberIntent member : report.getUnion()) {
+            EntityIntent entity = member.getModel() == null ? entityByName(model, member.getSource()) : null;
+            if (entity != null) {
+                read.addAll(restrictedFields(model, entity, readExpressions(member)));
+            }
+        }
+        for (RestrictedField restricted : read) {
             warnRestrictedColumn(context, report, restricted.entity()
                                                             .getName(),
                     restricted.field());
         }
+    }
+
+    /**
+     * The expressions a report reads its source by: what it shows, sums, filters on, windows by,
+     * buckets by and compares a parameter with. The source fields of a {@code notExists:} are not among
+     * them (#9859).
+     *
+     * @param report the report
+     * @return the expressions, as authored
+     */
+    public static List<String> readExpressions(ReportIntent report) {
+        List<String> expressions = new ArrayList<>(report.getDimensions());
+        expressions.addAll(report.getColumns());
+        expressions.addAll(report.getMeasures());
+        expressions.addAll(Arrays.asList(report.getFilter(), report.getHaving(), report.getDate(), report.getDebit(), report.getCredit(),
+                report.getAccount(), report.getCorrespondence()));
+        ReportAgingIntent aging = report.getAging();
+        if (aging != null) {
+            expressions.addAll(Arrays.asList(aging.getDue(), aging.getAmount(), aging.getDate()));
+        }
+        report.getParameters()
+              .forEach(parameter -> expressions.add(parameter.getTarget()));
+        expressions.removeIf(Objects::isNull);
+        return expressions;
+    }
+
+    /**
+     * Every expression a union's member reads its own source by.
+     *
+     * @param member the member
+     * @return the expressions, as authored
+     */
+    public static List<String> readExpressions(ReportUnionMemberIntent member) {
+        List<String> expressions = new ArrayList<>(member.getColumns()
+                                                         .values());
+        expressions.addAll(Arrays.asList(member.getCounterparty(), member.getDate(), member.getDue(), member.getAmount(), member.getDebit(),
+                member.getCredit(), member.getFilter()));
+        expressions.removeIf(Objects::isNull);
+        return expressions;
     }
 
     /**

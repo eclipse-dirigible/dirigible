@@ -6604,8 +6604,8 @@ class IntentEngineIT extends IntegrationTest {
         assertTrue(correspondenceView.contains("\"name\": \"ORDERS_ORDER_ITEM_CORRESPONDENCE_CORRESPONDENCE\""),
                 "the correspondence structure should be a named database view");
         assertTrue(correspondenceView.contains(
-                "LEFT JOIN \\\"ORDERS_ORDER_ITEM\\\" as OrderItemCorrespondent ON OrderItemCorrespondent.\\\"ORDER_ITEM_ORDER\\\" = OrderItem.\\\"ORDER_ITEM_ORDER\\\" AND OrderItemCorrespondent.\\\"ORDER_ITEM_ID\\\" <> OrderItem.\\\"ORDER_ITEM_ID\\\""),
-                "the correspondence axis should LEFT self-join the source on the document its lines share, excluding the line itself");
+                "LEFT JOIN \\\"ORDERS_ORDER_ITEM\\\" as OrderItemCorrespondent ON OrderItemCorrespondent.\\\"ORDER_ITEM_ORDER\\\" = OrderItem.\\\"ORDER_ITEM_ORDER\\\" AND ((OrderItemCorrespondent.\\\"ORDER_ITEM_ID\\\" <> OrderItem.\\\"ORDER_ITEM_ID\\\""),
+                "the correspondence axis should LEFT self-join the source on the document its lines share, facing the other lines");
         assertTrue(
                 correspondenceView.contains(
                         "as OrderCorrespondent ON OrderItemCorrespondent.\\\"ORDER_ITEM_ORDER\\\" = OrderCorrespondent."),
