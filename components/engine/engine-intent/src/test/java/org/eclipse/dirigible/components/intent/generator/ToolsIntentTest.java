@@ -826,6 +826,54 @@ class ToolsIntentTest {
                 issues.toString());
     }
 
+    /**
+     * What a {@code notExists:} compares decides which rows the tool answers (dirigible #9859). A bare
+     * to-one is compared by its key, so a kept-out label behind it is not read.
+     */
+    @Test
+    void aReportWhoseNotExistsComparesAMemberKeptOutOfToolsIsNotOffered() {
+        assertNotOffered("match: { reference: customer.taxNumber }", "customer.taxNumber");
+        assertNotOffered("match: { customer: customer.referrer }", "customer.referrer");
+        assertNotOffered("match: { customer: customer }, between: { start: validFrom, end: validTo, value: placed }", "placed");
+
+        assertEquals(1, IntentParser.parse(withNotExists("match: { customer: customer }"))
+                                    .getTools()
+                                    .size());
+    }
+
+    private static void assertNotOffered(String notExists, String read) {
+        String model = withNotExists(notExists);
+        List<String> issues = assertThrows(IntentValidationException.class, () -> IntentParser.parse(model)).getIssues();
+        assertEquals(1, issues.size(), issues.toString());
+        assertTrue(issues.get(0)
+                         .contains("tool [a] offers report [Unbilled], which reads [" + read + "]"),
+                issues.toString());
+    }
+
+    /** Orders without a contract offered as a tool; the customer's name, its label, is kept out. */
+    private static String withNotExists(String notExists) {
+        return MODEL.replace("- { name: name, type: string, length: 100, required: true }",
+                "- { name: name, type: string, length: 100, required: true, tools: false }")
+                    .replace("      - { name: total, type: decimal }\n",
+                            "      - { name: total, type: decimal }\n      - { name: placed, type: date, tools: false }\n")
+                    .replace("reports:\n", """
+                              - name: Contract
+                                fields:
+                                  - { name: id, type: integer, primaryKey: true, generated: true }
+                                  - { name: reference, type: string, length: 20 }
+                                  - { name: validFrom, type: date }
+                                  - { name: validTo, type: date }
+                                relations:
+                                  - { name: customer, kind: manyToOne, to: Customer }
+                            reports:
+                              - name: Unbilled
+                                source: Order
+                                dimensions: [total]
+                                notExists: { entity: Contract, %s }
+                            """.formatted(notExists))
+                + "tools:\n  - { name: a, description: d, report: Unbilled }\n";
+    }
+
     @Test
     void aSearchIsNarrowedByMembersOfItsEntityAndLooksForTextInText() {
         assertRefused("  - { name: a, description: d, search: Customer, by: [town] }\n",

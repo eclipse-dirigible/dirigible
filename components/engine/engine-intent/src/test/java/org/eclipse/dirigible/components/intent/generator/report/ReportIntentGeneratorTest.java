@@ -1175,6 +1175,62 @@ class ReportIntentGeneratorTest {
         }
     }
 
+    /**
+     * What a {@code notExists:} compares decides which rows the report lists (dirigible #9859): each
+     * match value and the between value, an own field or one hop away. A bare to-one is compared by its
+     * key, so a restricted label behind it is not read.
+     */
+    @Test
+    void aRestrictedFieldBehindANotExistsIsReported() {
+        assertEquals(List.of("[Account.iban]"), restrictedReads("match: { account: iban }"));
+        assertEquals(List.of("[Account.opened]"),
+                restrictedReads("match: { account: number }, between: { start: validFrom, end: validTo, value: opened }"));
+        assertEquals(List.of("[Holder.name]"), restrictedReads("match: { account: holder.name }"));
+        assertEquals(List.of(), restrictedReads("match: { account: number, holder: holder }"));
+    }
+
+    /** The restricted fields a report over accounts without a matching statement is warned about. */
+    private static List<String> restrictedReads(String notExists) {
+        IntentModel model = IntentParser.parse("""
+                name: bank
+                permissions:
+                  - { role: Auditor }
+                entities:
+                  - name: Holder
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string, visibleTo: [Auditor] }
+                  - name: Account
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: number, type: string }
+                      - { name: iban, type: string, visibleTo: [Auditor] }
+                      - { name: opened, type: date, visibleTo: [Auditor] }
+                    relations:
+                      - { name: holder, kind: manyToOne, to: Holder }
+                  - name: Statement
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: account, type: string }
+                      - { name: validFrom, type: date }
+                      - { name: validTo, type: date }
+                    relations:
+                      - { name: holder, kind: manyToOne, to: Holder }
+                reports:
+                  - name: AccountsWithoutStatement
+                    source: Account
+                    dimensions: [number]
+                    notExists: { entity: Statement, %s }
+                """.formatted(notExists));
+        var context = TestContexts.context(model);
+        ReportIntentGenerator.buildForTest(context, model.getReports()
+                                                         .get(0));
+        return context.getIssues()
+                      .stream()
+                      .map(issue -> issue.substring(issue.indexOf("reads ") + 6, issue.indexOf(", which")))
+                      .toList();
+    }
+
     @Test
     void ageingRequiresATemporalField() {
         String yaml = AGEING_INTENT.replace("ageing(due, [30, 60, 90])", "ageing(balance, [30, 60, 90])");

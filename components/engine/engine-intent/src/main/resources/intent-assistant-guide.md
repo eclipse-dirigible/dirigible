@@ -772,7 +772,8 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   open-ended, both inclusive) to cover the source date - e.g. entries outside every fiscal year of their company:
   `notExists: { entity: FiscalYear, match: { Company: Company }, between: { start: startDate, end: endDate, value: date } }`;
   `filter:` narrows the target's own rows (`filter: "reversed = false"`). A source row whose match value is empty is
-  listed. Combines with `having:`; not with `union:` or a ledger `kind:`.
+  listed. Combines with `having:`; not with `union:` or a ledger `kind:`. The source fields it compares count as read
+  by the report: one with `visibleTo:` is warned about, one with `tools: false` keeps the report from being a tool.
 - `where` (on a user-picked to-one relation) - **a static option filter**: a single
   `<target property>: <literal>` pair that permanently narrows the dropdown's option list to matching
   target rows. Unlike `dependsOn` (which reacts to a sibling selection) the condition is constant.
@@ -4402,7 +4403,11 @@ On the cash basis a line's accounts are the **counter-accounts**: `periodCredit`
 from them, `periodDebit` the cash paid to them. An entry whose cash covers only part of its counter
 side is spread over it by amount (100 cash against 75 receivable and 25 sales gives the customer 75
 and sales 25), so a complete statement's sections add up exactly to the change in the cash accounts'
-balance over the window. A transfer between two cash accounts is no cash flow, and an entry that
+balance over the window. An entry whose debits and credits each total zero has nothing to spread the
+cash over: the postings beside the cash on its own side are its counter-accounts (501 debit 5 against
+411 debit -5 is 5 received from the customer). A statement is complete when its lines select every
+counter-account in both directions - cash paid *to* customers needs a `periodDebit` line over `41*`.
+A transfer between two cash accounts is no cash flow, and an entry that
 touches no cash account is not read at all. **Rules:** only the four `period*` measures apply (a cash
 flow is a movement within the window); `date` must be a `<relation>.<field>` path over the source's
 relation to its journal entry, because the cash an entry moved is a fact about the entry; and the
@@ -4783,7 +4788,8 @@ tools:
   tools.
 - **`tools: false`** on a field or a to-one relation keeps it out of every tool: it is in no tool's
   result, no tool proposes a value for it, it cannot be named in `by` / `text` / `fields`, and a
-  report that reads it cannot be offered as a tool. Use it for personal data (a tax number, a birth date, a salary). The application's own
+  report that reads it cannot be offered as a tool - also one that only compares it in a filter, a
+  parameter or the source side of a `notExists:`. Use it for personal data (a tax number, a birth date, a salary). The application's own
   pages and REST API are unchanged by it. The primary key cannot be kept out.
 - An `endpoint:` class is scaffolded once under `custom/` (a controller with the tool's name and
   description on one read operation) and is the developer's from then on; one tool per class. Use it
