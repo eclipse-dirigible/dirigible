@@ -9,9 +9,13 @@
  */
 package org.eclipse.dirigible.components.engine.bpm.flowable.config;
 
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.LocalDateTime;
 import java.util.Date;
 import java.util.Objects;
 
+import org.flowable.common.engine.api.FlowableOptimisticLockingException;
 import org.flowable.common.engine.impl.interceptor.CommandContext;
 import org.flowable.engine.impl.cfg.ProcessEngineConfigurationImpl;
 import org.flowable.job.api.Job;
@@ -28,9 +32,24 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Runs a job as the engine does, and releases the job's process instance in the two cases in which
- * the engine forgets to (#9710). An exclusive job locks its instance ({@code LOCK_OWNER_} /
- * {@code LOCK_TIME_} of {@code ACT_RU_EXECUTION}) before it runs. A lock left behind keeps every
+ * Runs a job as the engine does, but so that its step runs once around a suspension of its process
+ * instance, and so that the instance is released in the cases in which the engine forgets to.
+ *
+ * <p>
+ * <b>A step runs once</b> (#9781, #9801). A job that waits for a thread while its instance is
+ * suspended and resumed is acquired again, under the same id, so two threads have it:
+ * <ul>
+ * <li><b>Only the thread the job belongs to runs it.</b> The engine lets the one that locks the
+ * instance first run it, and the other one's giving it back then fails the end of the step.</li>
+ * <li><b>Only that thread gives it back</b> when the instance is locked.</li>
+ * <li><b>The step cannot be overtaken</b> by the suspension between the reading of its job and its
+ * start: its run is registered ({@link RunningSteps}), and an exclusive one holds the row of its
+ * instance before the job is read.</li>
+ * </ul>
+ *
+ * <p>
+ * <b>The instance is released</b> (#9710). An exclusive job locks its instance ({@code LOCK_OWNER_}
+ * / {@code LOCK_TIME_} of {@code ACT_RU_EXECUTION}) before it runs. A lock left behind keeps every
  * later job of the instance from running, on every platform instance, until the async job lock time
  * has passed - an hour by default:
  * <ul>
@@ -38,9 +57,9 @@ import org.slf4j.LoggerFactory;
  * tenant's suspension, or any other change of it. The engine releases the lock only after a
  * handling that succeeded. Here the handling is repeated, and the instance is released also when it
  * does not succeed.</li>
- * <li><b>The job is gone when it is about to run</b>, because the instance was suspended between
- * the job's acquisition and its run. The engine locks the instance, finds nothing to run and
- * returns.</li>
+ * <li><b>The job is gone when it is about to run</b>, or another thread's, because the instance was
+ * suspended between the job's acquisition and its run. The engine locks the instance, finds nothing
+ * to run and returns.</li>
  * </ul>
  *
  * <p>
@@ -61,6 +80,14 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(InstanceReleasingAsyncRunnable.class);
 
+    /**
+     * How far a time read from the database may be from the one written: SQL Server's datetime rounds.
+     * Two acquisitions of a job are further apart, with a suspension and a resume between them.
+     */
+    private static final Duration DATABASE_TIME_ROUNDING = Duration.ofMillis(2);
+
+    private final RunningSteps runningSteps;
+
     /** Whether this run locked the job's process instance. Written and read by the running thread. */
     private boolean instanceLocked;
 
@@ -69,9 +96,11 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
      *
      * @param job the acquired job
      * @param jobServiceConfiguration the engine's job service configuration
+     * @param runningSteps the engine's register of the jobs that run
      */
-    InstanceReleasingAsyncRunnable(JobInfo job, JobServiceConfiguration jobServiceConfiguration) {
+    InstanceReleasingAsyncRunnable(JobInfo job, JobServiceConfiguration jobServiceConfiguration, RunningSteps runningSteps) {
         super(job, jobServiceConfiguration, jobServiceConfiguration.getJobEntityManager(), null, JobExecutionObservationProvider.NOOP);
+        this.runningSteps = runningSteps;
     }
 
     /**
@@ -80,7 +109,7 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
      * @param configuration the engine configuration, before the engine is built
      */
     static void register(ProcessEngineConfigurationImpl configuration) {
-        configuration.setAsyncExecutorExecuteAsyncRunnableFactory(InstanceReleasingAsyncRunnable::new);
+        RunningSteps.register(configuration);
     }
 
     /**
@@ -108,8 +137,37 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
         }
     }
 
+    /**
+     * Runs the job and handles its failure, registered while it does. While the job's tenant is being
+     * suspended the job is given back instead.
+     */
+    @Override
+    protected void executeJob(boolean unlock, JobExecutionObservation observation) {
+        String instanceId = job instanceof Job step ? step.getProcessInstanceId() : null;
+        if (instanceId == null) {
+            super.executeJob(unlock, observation);
+            return;
+        }
+        if (!runningSteps.begin(job.getTenantId(), instanceId)) {
+            LOGGER.debug("The tenant of process instance [{}] is being suspended - job [{}] is acquired again later", instanceId,
+                    job.getId());
+            unlockJobIfNeeded();
+            unacquireJob();
+            return;
+        }
+        try {
+            super.executeJob(unlock, observation);
+        } finally {
+            runningSteps.end(instanceId);
+        }
+    }
+
     @Override
     protected void handleTransactionalJob(boolean unlock) {
+        if (!(job instanceof Job step)) {
+            super.handleTransactionalJob(unlock);
+            return;
+        }
         jobServiceConfiguration.getCommandExecutor()
                                .execute(new ExecuteAsyncRunnableJobCmd(job.getId(), jobEntityManager, jobServiceConfiguration, unlock) {
 
@@ -117,12 +175,16 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
 
                                    @Override
                                    public Object execute(CommandContext commandContext) {
-                                       if (holdsInstance() && jobEntityManager.findById(jobId) == null) {
-                                           LOGGER.debug("Job [{}] was moved or deleted before it could run - releasing its instance",
-                                                   jobId);
-                                           return new UnlockExclusiveJobCmd((Job) job, jobServiceConfiguration).execute(commandContext);
+                                       if (unlock && step.getProcessInstanceId() != null) {
+                                           ProcessInstanceRows.hold(commandContext, step.getProcessInstanceId());
                                        }
-                                       return super.execute(commandContext);
+                                       if (isAcquiredByThisRun(jobEntityManager.findById(jobId))) {
+                                           return super.execute(commandContext);
+                                       }
+                                       LOGGER.debug("Job [{}] was moved, deleted or acquired again before it could run", jobId);
+                                       return holdsInstance()
+                                               ? new UnlockExclusiveJobCmd(step, jobServiceConfiguration).execute(commandContext)
+                                               : null;
                                    }
                                });
     }
@@ -147,7 +209,7 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
                         && BpmProviderFlowable.pauseBeforeRetry(attempt);
                 if (!repeat) {
                     if (lost) {
-                        giveJobBack();
+                        unacquireJob();
                     }
                     unlockJobIfNeeded();
                     throw ex;
@@ -188,16 +250,30 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
                                       .execute(commandContext -> isAcquiredByThisRun(jobEntityManager.findById(job.getId())));
     }
 
+    /**
+     * Whether a job is still acquired as this run acquired it. The times are compared as the database
+     * keeps them, without a zone: in the hour a clock is set back, the same time read back is another
+     * instant.
+     */
     private boolean isAcquiredByThisRun(JobInfoEntity current) {
         JobInfoEntity acquired = (JobInfoEntity) job;
         return current != null && current.getLockExpirationTime() != null && acquired.getLockExpirationTime() != null
-                && current.getLockExpirationTime()
-                          .getTime() == acquired.getLockExpirationTime()
-                                                .getTime()
-                && Objects.equals(current.getLockOwner(), acquired.getLockOwner());
+                && Objects.equals(current.getLockOwner(), acquired.getLockOwner())
+                && Duration.between(localTime(acquired.getLockExpirationTime()), localTime(current.getLockExpirationTime()))
+                           .abs()
+                           .compareTo(DATABASE_TIME_ROUNDING) <= 0;
     }
 
-    private void giveJobBack() {
+    private static LocalDateTime localTime(Date time) {
+        return new Timestamp(time.getTime()).toLocalDateTime();
+    }
+
+    /**
+     * Gives the job back to be acquired again, unless it is another thread's by now, which may be
+     * running it.
+     */
+    @Override
+    protected void unacquireJob() {
         try {
             jobServiceConfiguration.getCommandExecutor()
                                    .execute(commandContext -> {
@@ -207,8 +283,10 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
                                        }
                                        return null;
                                    });
+        } catch (FlowableOptimisticLockingException ex) {
+            LOGGER.debug("Job [{}] was moved on by another transaction while it was given back", job.getId(), ex);
         } catch (RuntimeException ex) {
-            LOGGER.warn("Failed job [{}] could not be given back - it waits until its lock time has passed", job.getId(), ex);
+            LOGGER.warn("Job [{}] could not be given back - it waits until its lock time has passed", job.getId(), ex);
         }
     }
 }

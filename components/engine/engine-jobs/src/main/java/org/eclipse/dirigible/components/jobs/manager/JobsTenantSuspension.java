@@ -35,8 +35,16 @@ class JobsTenantSuspension implements TenantSuspensionParticipant {
     /** The Constant LOGGER. */
     private static final Logger LOGGER = LoggerFactory.getLogger(JobsTenantSuspension.class);
 
-    /** The order of this participant: what runs for the tenant. */
-    static final int ORDER = 100;
+    /**
+     * The order of this participant on suspend: before the listeners, which take what a job publishes.
+     */
+    static final int ORDER = 90;
+
+    /**
+     * Its order on resume: after the listeners and the process instances. A job whose time passed
+     * meanwhile fires at once, and nothing repeats it when what it publishes or calls is not back yet.
+     */
+    static final int RESUME_ORDER = 300;
 
     /** The group the tenant-scoped user jobs are scheduled in. */
     private static final String JOB_GROUP_DEFINED = "defined";
@@ -56,6 +64,11 @@ class JobsTenantSuspension implements TenantSuspensionParticipant {
     @Override
     public int order() {
         return ORDER;
+    }
+
+    @Override
+    public int resumeOrder() {
+        return RESUME_ORDER;
     }
 
     @Override

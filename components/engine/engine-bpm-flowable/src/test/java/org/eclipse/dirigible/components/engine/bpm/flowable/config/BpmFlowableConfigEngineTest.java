@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.engine.bpm.flowable.config;
 
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.RecordsUnitOfWork;
@@ -57,6 +58,7 @@ class BpmFlowableConfigEngineTest {
                 Runnable runnable = executor.getExecuteAsyncRunnableFactory()
                                             .createExecuteAsyncRunnable(new JobEntityImpl(), configuration.getJobServiceConfiguration());
                 assertInstanceOf(InstanceReleasingAsyncRunnable.class, runnable);
+                assertSame(RunningSteps.of(engine), RunningSteps.of(engine), "The suspension must see the steps the engine runs (#9781)");
             } finally {
                 engine.close();
             }

@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.components.jobs.manager;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -40,6 +41,13 @@ class JobsTenantSuspensionTest {
     @BeforeEach
     void setUp() throws SchedulerException {
         when(scheduler.getJobKeys(any())).thenReturn(Set.of(acme, acmeTwin, defaultTenant));
+    }
+
+    /** The listeners have the order 100, the process instances 200 in both directions. */
+    @Test
+    void theJobsStopFirstAndComeBackLast() {
+        assertTrue(suspension.order() < 100);
+        assertTrue(suspension.resumeOrder() > 200);
     }
 
     @Test

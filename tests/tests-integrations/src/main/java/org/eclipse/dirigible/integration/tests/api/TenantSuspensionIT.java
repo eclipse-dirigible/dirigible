@@ -22,17 +22,20 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.ToIntFunction;
 
 import org.awaitility.Awaitility;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.api.messaging.MessagingFacade;
 import org.eclipse.dirigible.components.api.messaging.TimeoutException;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
+import org.eclipse.dirigible.components.base.tenant.TenantSuspensionParticipant;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.data.sources.service.DataSourceService;
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
@@ -63,6 +66,7 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.util.ClassUtils;
 
 import io.restassured.RestAssured;
 import io.restassured.http.ContentType;
@@ -128,6 +132,9 @@ class TenantSuspensionIT extends IntegrationTest {
 
     @LocalServerPort
     private int port;
+
+    @Autowired
+    private List<TenantSuspensionParticipant> suspensionParticipants;
 
     @Autowired
     private IRepository repository;
@@ -272,6 +279,28 @@ class TenantSuspensionIT extends IntegrationTest {
         assertEquals(0, runningProcesses(ALPHA), "no suspended process instance of the tenant is left");
         assertEquals(0, rows("DIRIGIBLE_TENANT_CLIENTS", "TENCLIENT_TENANT_ID", ALPHA), "the client registry");
         assertTrue(allJobTriggersIn(BETA, Trigger.TriggerState.NORMAL), "the other tenant is untouched");
+    }
+
+    /**
+     * What a job or a step publishes needs the listeners, and a job that is due at once after a resume
+     * needs the process instances. The participants are in modules that do not know each other.
+     */
+    @Test
+    @Order(3)
+    void theParticipantsStopAndComeBackInTheOrderTheyNeedEachOther() {
+        assertEquals(List.of("JobsTenantSuspension", "ListenersTenantSuspension", "BpmTenantSuspension"),
+                ordered(TenantSuspensionParticipant::order));
+        assertEquals(List.of("ListenersTenantSuspension", "BpmTenantSuspension", "JobsTenantSuspension"),
+                ordered(TenantSuspensionParticipant::resumeOrder));
+    }
+
+    private List<String> ordered(ToIntFunction<TenantSuspensionParticipant> order) {
+        return suspensionParticipants.stream()
+                                     .sorted(Comparator.comparingInt(order))
+                                     .map(participant -> ClassUtils.getUserClass(participant)
+                                                                   .getSimpleName())
+                                     .filter(name -> name.endsWith("TenantSuspension"))
+                                     .toList();
     }
 
     @Test
