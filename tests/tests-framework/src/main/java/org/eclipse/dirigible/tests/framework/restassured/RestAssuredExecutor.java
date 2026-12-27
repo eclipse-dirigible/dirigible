@@ -39,6 +39,12 @@ public class RestAssuredExecutor {
         RestAssured.filters(new RequestLoggingFilter(), new ResponseLoggingFilter());
     }
 
+    /** How many calls run at the moment, on all threads. */
+    private static int runningCalls;
+
+    /** The settings before the first of the running calls. */
+    private static Settings beforeCalls;
+
     private final int port;
 
     private final ProxySpecification replacedProxy;
@@ -59,6 +65,39 @@ public class RestAssuredExecutor {
         RestAssured.proxy = replacedProxy;
     }
 
+    /** The global settings of REST Assured a call replaces. */
+    private record Settings(String baseURI, int port, AuthenticationScheme authentication) {
+
+        static Settings current() {
+            return new Settings(RestAssured.baseURI, RestAssured.port, RestAssured.authentication);
+        }
+
+        void apply() {
+            RestAssured.baseURI = baseURI;
+            RestAssured.port = port;
+            RestAssured.authentication = authentication;
+        }
+    }
+
+    private static synchronized Settings enter() {
+        Settings current = Settings.current();
+        if (runningCalls++ == 0) {
+            beforeCalls = current;
+        }
+        return current;
+    }
+
+    /**
+     * Gives the settings back to the call around this one. The last running call gives back those from
+     * before all of them: of two calls that overlap on two threads the second one has seen the
+     * credentials of the first, and restoring them would sign in every anonymous request from then on,
+     * those of later classes included.
+     */
+    private static synchronized void leave(Settings configured) {
+        Settings previous = --runningCalls == 0 ? beforeCalls : configured;
+        previous.apply();
+    }
+
     /**
      * Execute REST Assured validation in tenant scope.
      *
@@ -70,10 +109,7 @@ public class RestAssuredExecutor {
     }
 
     public void execute(CallableNoResultAndNoException callable, String host, String user, String password) {
-        String configuredBaseURI = RestAssured.baseURI;
-        int configuredPort = RestAssured.port;
-        AuthenticationScheme configuredAuthentication = RestAssured.authentication;
-
+        Settings configured = enter();
         try {
             RestAssured.baseURI = "http://" + host;
             RestAssured.port = port;
@@ -83,9 +119,7 @@ public class RestAssuredExecutor {
 
             callable.call();
         } finally {
-            RestAssured.baseURI = configuredBaseURI;
-            RestAssured.port = configuredPort;
-            RestAssured.authentication = configuredAuthentication;
+            leave(configured);
         }
     }
 
@@ -104,17 +138,14 @@ public class RestAssuredExecutor {
     }
 
     public void execute(CallableNoResultAndNoException callable, String host) {
-        String configuredBaseURI = RestAssured.baseURI;
-        int configuredPort = RestAssured.port;
-
+        Settings configured = enter();
         try {
             RestAssured.baseURI = "http://" + host;
             RestAssured.port = port;
 
             callable.call();
         } finally {
-            RestAssured.baseURI = configuredBaseURI;
-            RestAssured.port = configuredPort;
+            leave(configured);
         }
     }
 
@@ -147,10 +178,7 @@ public class RestAssuredExecutor {
     }
 
     public <R> R executeWithResult(CallableResultAndNoException<R> callable, String host, String user, String password) {
-        String configuredBaseURI = RestAssured.baseURI;
-        int configuredPort = RestAssured.port;
-        AuthenticationScheme configuredAuthentication = RestAssured.authentication;
-
+        Settings configured = enter();
         try {
             RestAssured.baseURI = "http://" + host;
             RestAssured.port = port;
@@ -160,9 +188,7 @@ public class RestAssuredExecutor {
 
             return callable.call();
         } finally {
-            RestAssured.baseURI = configuredBaseURI;
-            RestAssured.port = configuredPort;
-            RestAssured.authentication = configuredAuthentication;
+            leave(configured);
         }
     }
 
