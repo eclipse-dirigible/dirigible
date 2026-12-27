@@ -69,7 +69,10 @@ final class RowWithdrawalJobHandler implements JobHandler {
     public void execute(JobEntity job, String rowExecutionId, VariableScope variableScope, CommandContext commandContext) {
         ExecutionEntityManager executions = CommandContextUtil.getExecutionEntityManager(commandContext);
         ExecutionEntity row = executions.findById(rowExecutionId);
-        if (row == null || row.isEnded() || row.isDeleted()) {
+        // The engine keeps the execution of a row whose flow has ended until the whole step ends, without
+        // children. Ending it again would count the row twice and end the step for the rows still open.
+        if (row == null || row.isEnded() || row.isDeleted() || executions.findChildExecutionsByParentExecutionId(rowExecutionId)
+                                                                         .isEmpty()) {
             LOGGER.debug("The flow of a deleted row of process instance [{}] ended before it was withdrawn", job.getProcessInstanceId());
             return;
         }

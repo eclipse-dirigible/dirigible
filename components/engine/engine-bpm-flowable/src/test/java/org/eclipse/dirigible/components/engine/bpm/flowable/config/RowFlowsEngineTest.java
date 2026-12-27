@@ -369,6 +369,34 @@ class RowFlowsEngineTest {
         assertEquals(List.of("complete/7/null"), DECIDED, "the first row went through");
     }
 
+    /** The row's flow is over, so its deletion is no second end: the other row is still worked on. */
+    @Test
+    void aRowDeletedAfterItsFlowEndedChangesNothing() {
+        ProcessInstance instance = start("perPerson", 1, 2);
+        await().atMost(PATIENCE)
+               .until(() -> tasks(instance), tasks -> tasks.size() == 2);
+        complete(taskOf(instance, "confirm-1"), "ann", Map.of("action", "ok"));
+        await().atMost(PATIENCE)
+               .until(() -> engine.getHistoryService()
+                                  .createHistoricActivityInstanceQuery()
+                                  .processInstanceId(instance.getId())
+                                  .activityId("linesDone")
+                                  .finished()
+                                  .count() == 1);
+
+        provider.withdrawRowFlow(instance.getId(), "lines", 1);
+        await().atMost(PATIENCE)
+               .until(() -> engine.getManagementService()
+                                  .createJobQuery()
+                                  .processInstanceId(instance.getId())
+                                  .count() == 0);
+
+        assertEquals(List.of("confirm-2"), assignees(instance));
+        complete(taskOf(instance, "confirm-2"), "bob", Map.of("action", "ok"));
+        awaitTask(instance, "activate");
+        assertEquals(List.of("complete/7/null"), DECIDED);
+    }
+
     @Test
     void aDeletedRowWithAFailedJobEndsToo() {
         FAILING.add(1);
