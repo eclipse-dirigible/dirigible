@@ -876,6 +876,9 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
             flows.add(new SequenceFlow("flow_" + error.id() + "_then", error.id(),
                     targets.resolve(error.thenTarget(), regions.joinOf(error.attachedTo())), null));
         }
+        flows = convergeOncePerBranch(flows, forks, regions,
+                sourceSteps(augmented.nodesByStep(), forks, boundaryTimers, boundaryMessages, boundaryErrors),
+                extraTokenSources(process, boundaryTimers), steps, effectiveSteps);
         // The end-listeners clearing declared vars (clearAfter:) once their step completes.
         Map<String, List<String>> clearsByStep = ProcessResilienceSupport.clearsByStep(process);
         String processId = process.getName();
@@ -1494,6 +1497,9 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
             case "parallelJoin":
                 appendParallelGateway(sb, step);
                 break;
+            case "branchMerge":
+                appendMergeGateway(sb, step);
+                break;
             case "end":
                 break;
             default:
@@ -2085,6 +2091,16 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
           .append("\"></parallelGateway>\n");
     }
 
+    /**
+     * The exclusive gateway that collects a branch's several ways into its join ({@code branchMerge},
+     * #9882): it passes on whichever single token arrives, so the join sees the branch once.
+     */
+    private static void appendMergeGateway(StringBuilder sb, StepIntent step) {
+        sb.append("    <exclusiveGateway id=\"")
+          .append(escapeXmlAttribute(step.getName()))
+          .append("\"></exclusiveGateway>\n");
+    }
+
     private static void appendExclusiveGateway(StringBuilder sb, StepIntent step) {
         sb.append("    <exclusiveGateway id=\"")
           .append(escapeXmlAttribute(step.getName()))
@@ -2196,6 +2212,152 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
             flows.add(new SequenceFlow(flowId, exit, target, null));
         }
         return flows;
+    }
+
+    /**
+     * Gives every join exactly one incoming flow per branch of its fork (#9882). A parallel join waits
+     * for as many tokens as it has incoming flows, and a branch delivers one token - but a branch with
+     * several ways out (a decision rejoining from both arms, an {@code expire}, {@code endOn} or
+     * {@code onError} route) reaches the join along several flows, of which only one is ever taken, so
+     * the join waited for ever. Such a branch's flows are collected in an exclusive gateway of its own,
+     * and that gateway is the one flow into the join. The chain of a non-cancelling {@code timeout} is
+     * a token beside the branch's own, so its arrival ends at the end event instead of counting as the
+     * branch.
+     *
+     * @param flows every flow of the process
+     * @param forks the parallel forks
+     * @param regions the branch regions of the authored steps
+     * @param sourceSteps the authored step each node or boundary event belongs to
+     * @param extraTokenSources the nodes and authored steps whose token is not the branch's own
+     * @param steps the emitted steps, to which the merge gateways are added
+     * @param effectiveSteps the laid-out node ids, to which the merge gateways are added
+     * @return the flows with every join reached once per branch
+     */
+    private static List<SequenceFlow> convergeOncePerBranch(List<SequenceFlow> flows, List<ProcessParallelSupport.Fork> forks,
+            ProcessParallelSupport.Regions regions, Map<String, String> sourceSteps, Set<String> extraTokenSources, List<StepIntent> steps,
+            List<String> effectiveSteps) {
+        Map<String, String> forkByJoin = new HashMap<>();
+        for (ProcessParallelSupport.Fork fork : forks) {
+            forkByJoin.put(fork.joinId(), fork.forkId());
+        }
+        Set<SequenceFlow> extraTokens = new HashSet<>();
+        Map<SequenceFlow, String> mergeOf = new HashMap<>();
+        Map<String, List<SequenceFlow>> arrivalsByMerge = new LinkedHashMap<>();
+        for (SequenceFlow flow : flows) {
+            if (!forkByJoin.containsKey(flow.target())) {
+                continue;
+            }
+            String source = sourceSteps.getOrDefault(flow.source(), flow.source());
+            String branch = branchTowards(source, flow.target(), regions, forkByJoin);
+            if (extraTokenSources.contains(flow.source()) || extraTokenSources.contains(source)) {
+                extraTokens.add(flow);
+            } else if (branch != null) {
+                String merge = mergeId(flow.target() + "_" + branch.substring(branch.indexOf('/') + 1), steps);
+                arrivalsByMerge.computeIfAbsent(merge, key -> new ArrayList<>())
+                               .add(flow);
+                mergeOf.put(flow, merge);
+            }
+        }
+        List<SequenceFlow> converged = new ArrayList<>(flows.size());
+        for (SequenceFlow flow : flows) {
+            String merge = mergeOf.get(flow);
+            if (extraTokens.contains(flow)) {
+                // A decision's default flow keeps its id: the gateway's `default` attribute names it.
+                String id = flow.id()
+                                .endsWith("_default") ? flow.id() : "flow_" + flow.source() + "_" + END_ID;
+                converged.add(new SequenceFlow(id, flow.source(), END_ID, flow.condition()));
+            } else if (merge != null && arrivalsByMerge.get(merge)
+                                                       .size() > 1) {
+                converged.add(new SequenceFlow(flow.id(), flow.source(), merge, flow.condition()));
+            } else {
+                converged.add(flow);
+            }
+        }
+        for (Map.Entry<String, List<SequenceFlow>> arrivals : arrivalsByMerge.entrySet()) {
+            if (arrivals.getValue()
+                        .size() < 2) {
+                continue;
+            }
+            String merge = arrivals.getKey();
+            String join = arrivals.getValue()
+                                  .get(0)
+                                  .target();
+            StepIntent gateway = new StepIntent();
+            gateway.setName(merge);
+            gateway.setKind("branchMerge");
+            steps.add(gateway);
+            effectiveSteps.add(effectiveSteps.indexOf(join), merge);
+            converged.add(new SequenceFlow("flow_" + merge + "_" + join, merge, join, null));
+        }
+        return converged;
+    }
+
+    /**
+     * A merge gateway id no authored step already carries - two elements sharing an id fail the
+     * deployment.
+     */
+    private static String mergeId(String preferred, List<StepIntent> steps) {
+        String id = preferred;
+        for (int suffix = 2; stepByName(id, steps) != null; suffix++) {
+            id = preferred + suffix;
+        }
+        return id;
+    }
+
+    /**
+     * The branch of the join's fork a step lies in ({@code <fork>/<branch>}), climbing out of nested
+     * forks: a step of a nested branch belongs to the outer branch its fork lies in. {@code null} when
+     * the step lies in no branch of that fork.
+     */
+    private static String branchTowards(String step, String join, ProcessParallelSupport.Regions regions, Map<String, String> forkByJoin) {
+        String current = step;
+        while (current != null && regions.contains(current) && !join.equals(regions.joinOf(current))) {
+            current = forkByJoin.get(regions.joinOf(current));
+        }
+        return current != null && join.equals(regions.joinOf(current)) ? regions.branchByStep()
+                                                                                .get(current)
+                : null;
+    }
+
+    /**
+     * The authored step behind every node a flow can leave from: the delegates inserted around a step,
+     * a boundary event (its host task's step) and a join (its fork step).
+     */
+    private static Map<String, String> sourceSteps(Map<String, List<String>> nodesByStep, List<ProcessParallelSupport.Fork> forks,
+            List<BoundaryTimer> timers, List<BoundaryMessage> messages, List<BoundaryError> errors) {
+        Map<String, String> sources = new HashMap<>();
+        for (Map.Entry<String, List<String>> step : nodesByStep.entrySet()) {
+            for (String node : step.getValue()) {
+                sources.put(node, step.getKey());
+            }
+        }
+        for (ProcessParallelSupport.Fork fork : forks) {
+            sources.put(fork.joinId(), fork.forkId());
+        }
+        for (BoundaryTimer timer : timers) {
+            sources.put(timer.id(), sources.getOrDefault(timer.attachedTo(), timer.attachedTo()));
+        }
+        for (BoundaryMessage message : messages) {
+            sources.put(message.id(), sources.getOrDefault(message.attachedTo(), message.attachedTo()));
+        }
+        for (BoundaryError error : errors) {
+            sources.put(error.id(), sources.getOrDefault(error.attachedTo(), error.attachedTo()));
+        }
+        return sources;
+    }
+
+    /**
+     * What carries a token beside its branch's own: a non-cancelling {@code timeout} boundary and the
+     * steps only its chain reaches.
+     */
+    private static Set<String> extraTokenSources(ProcessIntent process, List<BoundaryTimer> timers) {
+        Set<String> sources = new HashSet<>(ProcessParallelSupport.timeoutOnlySteps(process.getSteps()));
+        for (BoundaryTimer timer : timers) {
+            if (!timer.cancelActivity()) {
+                sources.add(timer.id());
+            }
+        }
+        return sources;
     }
 
     /** The kind of the step with the given id, or {@code null} when the id is not a declared step. */
@@ -2589,7 +2751,8 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         }
         StepIntent step = stepByName(id, steps);
         String kind = step == null ? "userTask" : step.getKind();
-        if ("decision".equalsIgnoreCase(kind) || "parallel".equalsIgnoreCase(kind) || "parallelJoin".equalsIgnoreCase(kind)) {
+        if ("decision".equalsIgnoreCase(kind) || "parallel".equalsIgnoreCase(kind) || "parallelJoin".equalsIgnoreCase(kind)
+                || "branchMerge".equalsIgnoreCase(kind)) {
             return new int[] {40, 40};
         }
         if ("wait".equalsIgnoreCase(kind)) {

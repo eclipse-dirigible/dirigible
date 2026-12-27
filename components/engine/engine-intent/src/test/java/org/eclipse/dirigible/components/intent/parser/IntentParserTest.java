@@ -4227,6 +4227,42 @@ class IntentParserTest {
                 "expected an end-inside-a-branch issue, got: " + ex.getIssues());
     }
 
+    /** A reminder that ends at the join runs beside its task (#9882). */
+    @Test
+    void aTimeoutChainEndingAtTheJoinInsideABranchParses() {
+        IntentParser.parse(parallelProcess(P_FORK
+                + "      - { name: techReview, kind: userTask, args: { assignee: manager, form: ReviewOrder, timeout: { after: P2D, then: remind } } }\n"
+                + "      - { name: remind, kind: serviceTask, args: { setRelationField: Status, value: 2 } }\n" + P_COMMERCIAL
+                + P_CONSOLIDATE));
+    }
+
+    @Test
+    void aTimeoutChainRoutingBackIntoItsBranchIsRejected() {
+        // The timeout leaves the review waiting: a reminder that continues into the branch's own path
+        // runs `techSignoff` twice and hands the join one token too many (#9882).
+        IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(parallelProcess(P_FORK
+                + "      - { name: techReview, kind: userTask, args: { assignee: manager, form: ReviewOrder, next: techSignoff, timeout: { after: P2D, then: remind } } }\n"
+                + "      - { name: remind, kind: serviceTask, args: { setRelationField: Status, value: 2, next: techSignoff } }\n"
+                + "      - { name: techSignoff, kind: serviceTask, args: { setRelationField: Status, value: 2 } }\n" + P_COMMERCIAL
+                + P_CONSOLIDATE)));
+        assertTrue(ex.getIssues()
+                     .stream()
+                     .anyMatch(i -> i.contains("step [remind] routes the chain of a `timeout` to [techSignoff]")),
+                "expected a reminder-chain issue, got: " + ex.getIssues());
+    }
+
+    @Test
+    void aTimeoutRoutedStraightIntoItsBranchsOwnPathIsRejected() {
+        IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(parallelProcess(P_FORK
+                + "      - { name: techReview, kind: userTask, args: { assignee: manager, form: ReviewOrder, next: techSignoff, timeout: { after: P2D, then: techSignoff } } }\n"
+                + "      - { name: techSignoff, kind: serviceTask, args: { setRelationField: Status, value: 2 } }\n" + P_COMMERCIAL
+                + P_CONSOLIDATE)));
+        assertTrue(ex.getIssues()
+                     .stream()
+                     .anyMatch(i -> i.contains("step [techReview] routes the chain of a `timeout` to [techSignoff]")),
+                "expected a reminder-chain issue, got: " + ex.getIssues());
+    }
+
     @Test
     void theJoinLiteralOutsideAParallelBranchIsRejected() {
         IntentValidationException ex =

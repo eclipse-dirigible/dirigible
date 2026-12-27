@@ -150,11 +150,17 @@ class ParallelBranchChainTest {
         assertFlow(bpmn, "loadOrderReviewPricing", "pricing");
         assertTrue(bpmn.contains("id=\"flow_pricing_then\" sourceRef=\"pricing\" targetRef=\"escalate\""),
                 "the conditioned arm routes to `then`, in:\n" + bpmn);
-        assertTrue(bpmn.contains("id=\"flow_pricing_default\" sourceRef=\"pricing\" targetRef=\"commercialJoin\""),
-                "`else: join` converges on the enclosing join, in:\n" + bpmn);
+        // Both arms reach the join, but only one of them is ever taken: they meet in the branch's own
+        // exclusive gateway first, so the join counts the branch once (#9882).
+        assertTrue(bpmn.contains("id=\"flow_pricing_default\" sourceRef=\"pricing\" targetRef=\"commercialJoin_pricing\""),
+                "`else: join` converges on the branch's merge, in:\n" + bpmn);
         // `escalate` declares no routing, so it joins (through its writer) - it must not fall through to
         // the next declared step, which belongs to the sibling branch.
-        assertFlow(bpmn, "orderReviewEscalateWrite", "commercialJoin");
+        assertFlow(bpmn, "orderReviewEscalateWrite", "commercialJoin_pricing");
+        assertTrue(bpmn.contains("<exclusiveGateway id=\"commercialJoin_pricing\"></exclusiveGateway>"), bpmn);
+        assertFlow(bpmn, "commercialJoin_pricing", "commercialJoin");
+        assertFalse(bpmn.contains("sourceRef=\"pricing\" targetRef=\"commercialJoin\""),
+                "a decision arm must not reach the join beside its sibling arm");
         assertFalse(bpmn.contains("targetRef=\"legal\"") && bpmn.contains("sourceRef=\"orderReviewEscalateWrite\" targetRef=\"legal\""),
                 "a decision arm must join, not fall through into the sibling branch");
     }
@@ -171,7 +177,7 @@ class ParallelBranchChainTest {
         String bpmn = bpmn();
 
         for (String node : new String[] {"reviews", "reviewsJoin", "commercial", "commercialJoin", "techReview", "techSignoff", "pricing",
-                "escalate", "legal", "consolidate"}) {
+                "escalate", "legal", "consolidate", "commercialJoin_pricing"}) {
             assertTrue(bpmn.contains("BPMNShape_" + node + "\""), "expected a DI shape for [" + node + "] in:\n" + bpmn);
         }
     }
