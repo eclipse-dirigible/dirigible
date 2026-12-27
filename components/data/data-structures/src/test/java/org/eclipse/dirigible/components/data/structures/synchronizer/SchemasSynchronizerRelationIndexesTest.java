@@ -61,7 +61,7 @@ class SchemasSynchronizerRelationIndexesTest {
         SchemaService schemaService = mock(SchemaService.class);
         when(schemaService.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         synchronizer = new SchemasSynchronizer(schemaService, mock(DataSourcesManager.class), mock(TableService.class),
-                mock(ViewService.class), "DefaultDB");
+                mock(ViewService.class), "DefaultDB", OneTenant.context());
     }
 
     @Test

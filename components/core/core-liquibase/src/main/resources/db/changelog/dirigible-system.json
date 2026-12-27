@@ -15445,6 +15445,42 @@
           }
         ]
       }
+    },
+    {
+      "changeSet": {
+        "id": "add-DIRIGIBLE_DATA_VIEWS_VIEW_RETIRED_FROM",
+        "author": "dirigible",
+        "preConditions": [
+          {
+            "onFail": "MARK_RAN"
+          },
+          {
+            "not": [
+              {
+                "columnExists": {
+                  "tableName": "DIRIGIBLE_DATA_VIEWS",
+                  "columnName": "VIEW_RETIRED_FROM"
+                }
+              }
+            ]
+          }
+        ],
+        "changes": [
+          {
+            "addColumn": {
+              "tableName": "DIRIGIBLE_DATA_VIEWS",
+              "columns": [
+                {
+                  "column": {
+                    "name": "VIEW_RETIRED_FROM",
+                    "type": "VARCHAR(255)"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
     }
   ]
 }

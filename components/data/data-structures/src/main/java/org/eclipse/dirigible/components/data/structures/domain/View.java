@@ -62,6 +62,14 @@ public class View extends Artefact {
     @JsonIgnore
     private Schema schemaReference;
 
+    /**
+     * The data source this view is still to be dropped from, once its file no longer declares it. Null
+     * while it is declared.
+     */
+    @Column(name = "VIEW_RETIRED_FROM", columnDefinition = "VARCHAR", nullable = true, length = 255)
+    @JsonIgnore
+    private String retiredFrom;
+
 
     /**
      * Instantiates a new view.
@@ -113,6 +121,26 @@ public class View extends Artefact {
      */
     public void setId(Long id) {
         this.id = id;
+    }
+
+    /**
+     * Marks the view as no longer declared by its file. The row is kept until the view is dropped in
+     * every tenant's schema (#9857); it leaves its schema, so nothing creates the view again.
+     *
+     * @param dataSource the name of the data source the view was created in
+     */
+    public void retire(String dataSource) {
+        this.retiredFrom = dataSource;
+        this.schemaReference = null;
+    }
+
+    /**
+     * Gets the data source the view is still to be dropped from.
+     *
+     * @return the name of the data source, null while the file declares the view
+     */
+    public String getRetiredFrom() {
+        return retiredFrom;
     }
 
     /**

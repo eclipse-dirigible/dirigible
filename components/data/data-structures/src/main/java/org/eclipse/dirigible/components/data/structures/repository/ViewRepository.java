@@ -17,6 +17,8 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
+
 /**
  * The Interface ViewRepository.
  */
@@ -33,4 +35,22 @@ public interface ViewRepository extends ArtefactRepository<View, Long> {
     @Transactional
     @Query(value = "UPDATE View SET running = :running")
     void setRunningToAll(@Param("running") boolean running);
+
+    /**
+     * Whether another artefact is a view of that name its file declares.
+     *
+     * @param name the name, in any case
+     * @param key the key of the artefact that does not count
+     * @return true, if there is one
+     */
+    boolean existsByNameIgnoreCaseAndKeyNotAndRetiredFromIsNull(String name, String key);
+
+    /**
+     * The views of a file that wait to be dropped from a data source and belong to no schema.
+     *
+     * @param location the location of the file
+     * @param dataSource the name of the data source
+     * @return the views
+     */
+    List<View> findByLocationAndRetiredFromAndSchemaReferenceIsNull(String location, String dataSource);
 }

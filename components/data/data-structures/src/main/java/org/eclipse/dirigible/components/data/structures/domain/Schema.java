@@ -47,15 +47,15 @@ public class Schema extends Artefact {
     @Expose
     private String datasource;
 
-    /** The tables. */
-    @OneToMany(mappedBy = "schemaReference", fetch = FetchType.EAGER, cascade = CascadeType.ALL)
+    /**
+     * The tables; one the file no longer declares leaves its row, or it would be created again by a
+     * retry or for a new tenant (#9860). The table in the database stays.
+     */
+    @OneToMany(mappedBy = "schemaReference", fetch = FetchType.EAGER, cascade = CascadeType.ALL, orphanRemoval = true)
     @Expose
     private List<Table> tables = new ArrayList<Table>();
 
-    /**
-     * The views; one the file no longer declares leaves its row, or it would be created again for a new
-     * tenant.
-     */
+    /** The views its file declares; one it no longer declares is retired, see {@link View#retire}. */
     @OneToMany(mappedBy = "schemaReference", fetch = FetchType.EAGER, cascade = CascadeType.ALL, orphanRemoval = true)
     @Expose
     private List<View> views = new ArrayList<View>();

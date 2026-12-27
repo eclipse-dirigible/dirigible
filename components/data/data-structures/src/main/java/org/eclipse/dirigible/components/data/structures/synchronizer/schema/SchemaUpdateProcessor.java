@@ -68,7 +68,7 @@ public class SchemaUpdateProcessor {
             }
         }
 
-        SchemaViews.recreate(connection, schemaModel, refused);
+        SchemaViews.recreate(connection, schemaModel, schemaModel.getViews(), refused);
 
         refused.throwIfAny(schemaModel);
     }

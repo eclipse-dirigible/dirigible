@@ -18,11 +18,14 @@ import org.slf4j.LoggerFactory;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * The Class TableForeignKeysCreateProcessor.
@@ -33,7 +36,7 @@ public class TableForeignKeysCreateProcessor {
     private static final Logger logger = LoggerFactory.getLogger(TableForeignKeysCreateProcessor.class);
 
     /**
-     * Execute the corresponding statement.
+     * Adds the foreign keys the live table does not have yet.
      *
      * @param connection the connection
      * @param tableModel the table model
@@ -51,6 +54,8 @@ public class TableForeignKeysCreateProcessor {
                 if (logger.isInfoEnabled()) {
                     logger.info("Processing Alter Table Create Foreign Keys Table: " + tableName);
                 }
+                Set<String> existing = existingForeignKeys(connection, tableModel.getName());
+                boolean missing = false;
                 AlterTableBuilder alterTableBuilder = SqlFactory.getNative(connection)
                                                                 .alter()
                                                                 .table(tableName);
@@ -60,11 +65,19 @@ public class TableForeignKeysCreateProcessor {
                     List<String> valsToHashFKName = new ArrayList<>(Arrays.asList(foreignKey.getColumns()));
                     valsToHashFKName.add(foreignKey.getReferencedTable());
                     String hashedFKName = "fk" + generateHashedName(valsToHashFKName);
-                    String foreignKeyName = "\"" + (Objects.isNull(foreignKey.getName()) ? hashedFKName : foreignKey.getName()) + "\"";
+                    String name = Objects.isNull(foreignKey.getName()) ? hashedFKName : foreignKey.getName();
+                    if (existing.contains(name)) {
+                        continue;
+                    }
+                    missing = true;
+                    String foreignKeyName = "\"" + name + "\"";
                     String referencedTable = "\"" + foreignKey.getReferencedTable() + "\"";
                     alterTableBuilder.add()
                                      .foreignKey(foreignKeyName, foreignKey.getColumns(), referencedTable,
                                              foreignKey.getReferencedColumns());
+                }
+                if (!missing) {
+                    return;
                 }
                 final String sql = alterTableBuilder.build();
                 if (logger.isInfoEnabled()) {
@@ -81,6 +94,22 @@ public class TableForeignKeysCreateProcessor {
                 }
             }
         }
+    }
+
+    /**
+     * The names of the foreign keys the live table has.
+     */
+    static Set<String> existingForeignKeys(Connection connection, String table) throws SQLException {
+        Set<String> names = new LinkedHashSet<>();
+        try (ResultSet keys = connection.getMetaData()
+                                        .getImportedKeys(null, connection.getSchema(), table)) {
+            while (keys.next()) {
+                if (keys.getString("FK_NAME") != null) {
+                    names.add(keys.getString("FK_NAME"));
+                }
+            }
+        }
+        return names;
     }
 
     /**
