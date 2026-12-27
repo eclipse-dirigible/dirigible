@@ -1402,7 +1402,10 @@ a `required` text field is refused when it is blank after that trim - spaces alo
 - `calculatedOnCreate` / `calculatedOnUpdate` - an expression the generated repository assigns to the
   property on insert / update. Prefer a **neutral arithmetic expression** for numeric totals
   (`"Quantity * Price"`, `"round(Net * 0.2, 2)"`) - the SDK `Calc` evaluator runs it on the server and
-  the UI previews it live with the same evaluator. A non-numeric field's expression is emitted verbatim
+  the UI previews it live with the same evaluator. The functions are `round(x)` / `round(x, n)`,
+  `abs(x)`, `ceil(x)`, `floor(x)`, `min(a, ...)` / `max(a, ...)` over any number of arguments, and the
+  date functions below, each over two; any other number of arguments fails Generate, naming the
+  entity, the field and the function. A non-numeric field's expression is emitted verbatim
   into the runtime, so it must be valid Java for the Java DAO (e.g.
   `calculatedOnCreate: "java.util.UUID.randomUUID().toString()"`).
 - `calculatedActionOnCreate` / `calculatedActionOnUpdate` - the **server-side action call-out**

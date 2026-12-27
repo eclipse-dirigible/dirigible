@@ -20,6 +20,7 @@ import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.eclipse.dirigible.components.ide.template.service.model.FormulaFunctions;
 import org.eclipse.dirigible.components.intent.model.CheckIntent;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.FieldIntent;
@@ -1014,6 +1015,10 @@ public final class CheckSupport {
         }
         if (relation == null) {
             return refusedFormula("[" + than + "] reads no <relation>.<field>");
+        }
+        List<String> wrongCounts = FormulaFunctions.wrongArgumentCounts(than);
+        if (!wrongCounts.isEmpty()) {
+            return refusedFormula("[" + than + "] - " + String.join("; ", wrongCounts));
         }
         return new HopFormula(relation, fields, formula.toString(), null);
     }
