@@ -161,7 +161,7 @@ document.addEventListener('alpine:init', () => {
     formTitleKey: '',   // the open task's translation key; '' for a process that declares no catalog
     formTaskId: '',     // the open task, so closing the form re-reads exactly the record it wrote
     formProcessInstanceId: '',   // the open task's process, so the record's page is told to re-read once the form closed
-    subjects: {},       // taskId -> the resolved business-identity line; '' while unresolved or when there is none
+    subjects: {},       // taskId -> the resolved parts of the business-identity line; [] while unresolved or when there are none
     serverUnavailable: false,   // set once the backend is unreachable; stops the poll until a reload
     _baseline: false,   // byProcessId holds a successful reading a later one may be compared against
     _poll: null,
@@ -344,7 +344,10 @@ document.addEventListener('alpine:init', () => {
      * whose lines are added afterwards.
      */
     subject(task) {
-      return (task && this.subjects[task.id]) || '';
+      const parts = (task && this.subjects[task.id]) || [];
+      // A shell tab that was open while the platform was upgraded hands an embedded page the line as text.
+      if (typeof parts === 'string') return parts;
+      return parts.map((part) => this.subjectText(part)).join(' · ');
     },
 
     // A task no longer in the inbox takes its subject with it.
@@ -365,14 +368,11 @@ document.addEventListener('alpine:init', () => {
       const pending = (tasks || []).filter((t) => t && t.subject && this.subjects[t.id] === undefined);
       if (!pending.length) return;
       await Promise.all(pending.map((t) => this.resolveSubject(t)));
-      // The bell bakes an item's text in when it arrives, so it is re-titled once the subjects are in.
-      const notifications = Alpine.store('notifications');
-      if (notifications && notifications.syncTasks) notifications.syncTasks(this.tasks);
       publish([]);
     },
 
     async resolveSubject(task) {
-      this.subjects[task.id] = '';   // claim it, so a concurrent load does not resolve the same task twice
+      this.subjects[task.id] = [];   // claim it, so a concurrent load does not resolve the same task twice
       try {
         const declared = task.subject;
         const keys = [cacheKey(declared.url, declared.id)];
@@ -381,30 +381,35 @@ document.addEventListener('alpine:init', () => {
         if (!record) return;
         const parts = [];
         for (const field of declared.fields) {
-          const value = await this.subjectPart(field, record[field.property], keys);
-          if (value) parts.push(value);
+          const part = await this.subjectPart(field, record[field.property], keys);
+          if (part && this.subjectText(part)) parts.push(part);
         }
-        this.subjects[task.id] = parts.join(' · ');
+        this.subjects[task.id] = parts;
       } catch (e) {
         console.warn('processTasks: unable to resolve the subject of task ' + task.id, e);
       }
     },
 
-    // One property of a subject line, rendered the way the record's own application renders it.
+    // One property of a subject line, { kind, value } - a relation's value is its target's label - or null
+    // when there is nothing to show. Kept as a value, not as its text: the draft marker is translated, so
+    // a line resolved before the catalogs must not keep it in English (#9898).
     async subjectPart(field, value, keys) {
-      if (value === null || value === undefined || value === '') return '';
-      if (field.kind === 'relation') {
-        if (keys) keys.push(cacheKey(field.url, value));
-        const related = await fetchRecord(field.url, value);
-        const label = related && related[field.label];
-        return label === null || label === undefined || label === '' ? '' : String(label);
-      }
-      if (!window.HarmoniaFormat) return String(value);
+      if (value === null || value === undefined || value === '') return null;
+      if (field.kind !== 'relation') return { kind: field.kind, value };
+      if (keys) keys.push(cacheKey(field.url, value));
+      const related = await fetchRecord(field.url, value);
+      const label = related && related[field.label];
+      return label === null || label === undefined ? null : { kind: 'relation', value: label };
+    },
+
+    // A part of a subject line, rendered the way the record's own application renders it.
+    subjectText({ kind, value }) {
+      if (kind === 'relation' || !window.HarmoniaFormat) return String(value);
       // A number: { stampOn: issue } reads as the draft marker until it is stamped (#7722).
-      if (field.kind === 'docnumber') return String(HarmoniaFormat.documentNumber(value));
-      if (field.kind === 'number') return HarmoniaFormat.number(value, null, '');
-      if (field.kind === 'integer') return HarmoniaFormat.number(value, '0', '');
-      if (field.kind === 'date') return HarmoniaFormat.value(value, true);
+      if (kind === 'docnumber') return String(HarmoniaFormat.documentNumber(value));
+      if (kind === 'number') return HarmoniaFormat.number(value, null, '');
+      if (kind === 'integer') return HarmoniaFormat.number(value, '0', '');
+      if (kind === 'date') return HarmoniaFormat.value(value, true);
       return String(value);
     },
 

@@ -42,12 +42,15 @@ document.addEventListener('alpine:init', () => {
     'extensionpoint', 'extension', 'table', 'view', 'access', 'roles', 'csvim', 'camel', 'form', 'gen',
     'model', 'schema', 'dsm'];
 
+  // The root crumb. Its name is a getter, so the one a page keeps follows the translations (#9898).
+  const homeCrumb = () => ({ get name() { return T('application-core:shell.nav.home', 'Home'); }, path: '' });
+
   Alpine.data('documentsPage', () => ({
     ...basePage(),
     base: '/services/documents',
     accessBase: '/services/documents/access',
     folder: { name: 'root', path: '/', children: [] },
-    breadcrumbs: [{ name: T('application-core:shell.nav.home', 'Home'), path: '' }],
+    breadcrumbs: [homeCrumb()],
     state: 'loading',      // loading | error | default
     error: null,
 
@@ -148,7 +151,7 @@ document.addEventListener('alpine:init', () => {
     // ----- breadcrumbs (Home navigates to the no-path root) -----
     parseBreadcrumbs(path) {
       const parts = String(path || '/').split('/').filter(Boolean);
-      const crumbs = [{ name: T('application-core:shell.nav.home', 'Home'), path: '' }];
+      const crumbs = [homeCrumb()];
       let acc = '';
       for (const p of parts) { acc += '/' + p; crumbs.push({ name: p, path: acc }); }
       this.breadcrumbs = crumbs;
