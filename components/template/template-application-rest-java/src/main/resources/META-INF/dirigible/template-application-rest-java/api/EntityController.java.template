@@ -224,10 +224,14 @@ public class ${name}Controller {
             result = repository.findWhere("e.${masterEntityId} = :${masterEntityId}", params, "#if($orderByHql)${orderByHql}#{else}e.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end#end",
                     limit != null ? limit.intValue() : -1, actualOffset);
         } else {
-            result = repository.findAll(actualLimit, actualOffset#if($orderByHql), "${orderByHql}"#end);
+            // Always ordered, by the key at the end (dirigible #9890): without an order an edited row may move
+            // to another page, and a reader that walks the pages misses a record or gets one twice.
+            result = repository.findAll(actualLimit, actualOffset, "#if($orderByHql)${orderByHql}#{else}e.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end#end");
         }
 #else
-        List<${name}Entity> result = repository.findAll(actualLimit, actualOffset#if($orderByHql), "${orderByHql}"#end);
+        // Always ordered, by the key at the end (dirigible #9890): without an order an edited row may move
+        // to another page, and a reader that walks the pages misses a record or gets one twice.
+        List<${name}Entity> result = repository.findAll(actualLimit, actualOffset, "#if($orderByHql)${orderByHql}#{else}e.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end#end");
 #end
 #if($collectionColumns)
         fillCollectionColumns(result);

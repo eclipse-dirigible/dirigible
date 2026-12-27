@@ -1636,8 +1636,9 @@ control order, as before.
 
 **Default row order (`orderBy:` on an entity):** `list:` says WHICH columns a list shows, `order:` the
 sequence of the form's controls - neither says anything about the order of the ROWS, which without
-`orderBy:` is whatever the database returns (a chart of accounts reads "mixed"). Name the properties
-the rows sort by, each optionally with a direction:
+`orderBy:` is the primary key's, so the order of creation (a chart of accounts reads "mixed"). Name the
+properties the rows sort by, each optionally with a direction; rows with equal values follow the
+primary key:
 
 ```yaml
 - name: Account
