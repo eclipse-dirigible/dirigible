@@ -168,7 +168,8 @@ public final class Process {
      * a delegate to publish an event about a workflow transition: an asynchronous consumer that
      * re-loads the entity on receive is then guaranteed to observe every write the chain performed (a
      * number stamped by a later step), instead of racing it. Outside a BPMN execution the action runs
-     * immediately.
+     * immediately. The action runs in the tenant, and acts for the user and in the language, of the
+     * moment it was registered, so what a consumer writes in reaction names the user the step ran for.
      *
      * @param action the action to run on commit
      */

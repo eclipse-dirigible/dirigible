@@ -21,7 +21,9 @@ import static org.mockito.Mockito.when;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.eclipse.dirigible.components.api.security.UserFacade;
 import org.eclipse.dirigible.components.base.callable.CallableResultAndException;
+import org.eclipse.dirigible.components.base.context.OriginatingUser;
 import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantConfigurationScope;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
@@ -39,7 +41,8 @@ import org.springframework.beans.factory.ObjectProvider;
 
 /**
  * {@code Process.executeAfterCommit} runs its action in the tenant scope it was registered in, with
- * that tenant's configuration overrides (#8550).
+ * that tenant's configuration overrides (#8550), and for the user it was registered for, in their
+ * language (#9889).
  *
  * <p>
  * The sequence under test is the async executor's: a step registers the action inside its tenant
@@ -109,6 +112,59 @@ class BpmFacadeExecuteAfterCommitTest {
         });
 
         assertEquals(List.of(TENANT_ID), observedScopes, "the action runs at once, inside the caller's own scope");
+    }
+
+    @Test
+    void anActionRegisteredForAUserActsForThatUserInTheirLanguageAfterTheBindingHasClosed() {
+        try (OriginatingUser.Binding step = OriginatingUser.bind("ann", "bg")) {
+            BpmFacade.executeAfterCommit(this::recordActingUser);
+        }
+
+        commit();
+
+        assertEquals(List.of("ann/bg"), observedScopes,
+                "the action must act for the user of the step that registered it, although the commit came after the step");
+        assertEquals("nobody/none", actingUser(), "the committing thread keeps nothing of the action's user");
+    }
+
+    @Test
+    void anActionRegisteredInATenantForAUserKeepsBoth() {
+        try (OriginatingUser.Binding step = OriginatingUser.bind("ann", "bg")) {
+            tenantContext.execute(TENANT_ID, () -> {
+                BpmFacade.executeAfterCommit(() -> {
+                    recordScope();
+                    recordActingUser();
+                });
+                return null;
+            });
+        }
+
+        commit();
+
+        assertEquals(List.of(TENANT_ID + "+overrides", "ann/bg"), observedScopes);
+    }
+
+    @Test
+    void anActionRegisteredForNobodyNamesNoUser() {
+        BpmFacade.executeAfterCommit(this::recordActingUser);
+
+        try (OriginatingUser.Binding committing = OriginatingUser.bind("bob", "de")) {
+            commit();
+            assertEquals("bob/de", actingUser(), "the committing thread gets its own user back");
+        }
+
+        assertEquals(List.of("nobody/none"), observedScopes, "a step nobody caused is not lent the user of the committing thread");
+    }
+
+    private void recordActingUser() {
+        observedScopes.add(actingUser());
+    }
+
+    private static String actingUser() {
+        return UserFacade.findName()
+                         .orElse("nobody")
+                + "/" + UserFacade.findLanguage()
+                                  .orElse("none");
     }
 
     private void recordScope() {
