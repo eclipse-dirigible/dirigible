@@ -12,6 +12,7 @@ package org.eclipse.dirigible.components.database.format;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
@@ -69,19 +70,15 @@ public class ResultSetMonospacedWriter extends AbstractResultSetWriter<String> {
     @Override
     public void write(ResultSet resultSet, OutputStream output) throws SQLException {
 
-        OutputStreamWriter sw = new OutputStreamWriter(output);
+        OutputStreamWriter sw = new OutputStreamWriter(output, StandardCharsets.UTF_8);
 
         List<ColumnDescriptor> columnHeaderDescriptors = new ArrayList<ColumnDescriptor>();
         ResultSetMetaData resultSetMetaData = resultSet.getMetaData();
 
         try {
-            if (columnHeaderDescriptors.size() > 0) {
-                String headers = (String) this.headerFormat.write(columnHeaderDescriptors);
-                sw.append(headers);
-            }
-
             int count = 0;
             while (resultSet.next()) {
+                int columnsBefore = columnHeaderDescriptors.size();
 
                 resultSetMetaData = resultSet.getMetaData();// needs an update on each iteration for nosql dbs as it can
                                                             // change with each document
@@ -120,6 +117,11 @@ public class ResultSetMonospacedWriter extends AbstractResultSetWriter<String> {
                     }
                 }
 
+                // the columns are known with the first row - and again where a document brings new ones
+                if (columnHeaderDescriptors.size() > columnsBefore) {
+                    sw.append(this.headerFormat.write(columnHeaderDescriptors));
+                }
+
                 sw.append(this.rowFormat.write(columnHeaderDescriptors, resultSetMetaData, resultSet));
 
                 if (this.isLimited() && (++count > getLimit())) {
@@ -131,22 +133,23 @@ public class ResultSetMonospacedWriter extends AbstractResultSetWriter<String> {
             if (columnHeaderDescriptors.size() == 0) {
                 sw.append(EMPTY_RESULT_SET);
             }
+            sw.flush();
         } catch (IOException e) {
             throw new SQLException(e);
         }
     }
 
     /**
-     * Gets the colum index by name.
+     * Gets the column index by the name {@link #getHeader} lists the column under, which is its label.
      *
-     * @param columnName the column name
+     * @param columnName the column label
      * @param metadata the metadata
      * @return the column index by name
      * @throws SQLException the SQL exception
      */
     int getColumnIndexByName(String columnName, ResultSetMetaData metadata) throws SQLException {
         for (int i = 1; i < (metadata.getColumnCount() + 1); i++) {
-            if (columnName.equals(metadata.getColumnName(i))) {
+            if (columnName.equals(metadata.getColumnLabel(i))) {
                 return i;
             }
         }

@@ -6,7 +6,10 @@
       "scriptFailed": "The SQL script failed: {reason}"
     },
     "dataManagement": {
-      "statementFailed": "The statement failed: {reason}"
+      "statementFailed": "The statement failed: {reason}",
+      "notAQuery": "Statement {number} changes data or structure and is not a query. Nothing was run.",
+      "scriptNotApplied": "None of the {total} statements was applied: {reason}",
+      "scriptPartlyApplied": "Of the {total} statements, these were applied: {applied}. These failed: {failed}. Reason: {reason}"
     },
     "request": {
       "invalidValue": "The value entered is not valid.",
