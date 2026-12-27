@@ -340,7 +340,8 @@ jobs:
           echo "Selected: ${classes:-none}"
 
   changed-its:
-    name: changed-its (${{ matrix.database }})
+    # No name: the default is already "changed-its (h2)" / "changed-its (postgresql)", and a name
+    # written with the matrix value is shown unexpanded when the job is skipped.
     needs: changed-its-select
     if: needs.changed-its-select.outputs.classes != ''
     runs-on: ubuntu-latest
