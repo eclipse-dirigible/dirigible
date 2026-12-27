@@ -306,6 +306,11 @@ public class ${className}Export {
         run.StoragePath = null;
         run.Uuid = null;
         run.Checksum = null;
+#if($normalises)
+        // The trace of a file that was not delivered - and the value whose write may be what failed, so
+        // the record of the failure must not carry it again (#9886).
+        run.Normalised = null;
+#end
         run.Outcome = FAILED;
         run.ErrorMessage = reason.length() > ERROR_MESSAGE_LENGTH ? reason.substring(0, ERROR_MESSAGE_LENGTH) : reason;
         try {

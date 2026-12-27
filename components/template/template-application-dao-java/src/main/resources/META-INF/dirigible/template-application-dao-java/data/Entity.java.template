@@ -38,6 +38,12 @@ public class ${name}Entity {
 #elseif($property.auditType == "UPDATED_BY")
     @UpdatedBy
 #end
+## A large-text column is mapped as one: without @Lob the mapping claims @Column's default length and
+## the schema update at entity registration cuts the CLOB the schema created to a VARCHAR(255)
+## (dirigible #9886).
+#if($property.dataType == "CLOB")
+    @org.eclipse.dirigible.sdk.db.Lob
+#end
     @Column(name = "${property.dataName}"#if($property.dataLength && $property.dataType != "DECIMAL"), length = ${property.dataLength}#end#if($property.dataPrecision), precision = ${property.dataPrecision}#end#if($property.dataScale), scale = ${property.dataScale}#end#if(!$property.dataPrimaryKey && $property.dataNotNull), nullable = false#elseif(!$property.dataPrimaryKey && !$property.dataNotNull), nullable = true#end#if($property.dataUnique), unique = true#end)
 ## A to-one reference declares where its record is read from, so a reader that does not own this
 ## entity - another model's print feeder - follows it at runtime instead of naming it (dirigible #7752).
