@@ -23,12 +23,14 @@ import org.eclipse.dirigible.components.api.security.UserFacade;
 import org.eclipse.dirigible.components.base.context.OriginatingUser;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.data.store.java.repository.DomainEvent;
+import org.eclipse.dirigible.components.data.store.java.store.JavaEntityStore;
 import org.eclipse.dirigible.components.jobs.handler.JobThread;
 import org.hibernate.Session;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import jakarta.annotation.PreDestroy;
 
 /**
@@ -56,6 +58,14 @@ import jakarta.annotation.PreDestroy;
  * is told depends on the answer. On a thread of the outbox ({@code background}) the write returns
  * after its commit and the {@code BackgroundDispatcher} sends; what it does not send is the
  * relay's, as above.
+ *
+ * <p>
+ * <b>No thread waits for the broker while it holds a pooled connection</b> (#9829). The embedded
+ * broker stores every message on a connection of the SystemDB pool, so the threads that held that
+ * pool's connections until the broker answered waited for a broker that was waiting for them. A
+ * write's own connection is back in its pool once it has committed; a thread that is inside a
+ * transaction of somebody else - a process step runs in the engine's - hands its events to the
+ * {@code BackgroundDispatcher} in either mode.
  *
  * <p>
  * The events of a scheduled job never wait for that (#9525): a job writes a whole month's documents
@@ -121,7 +131,10 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
     /** The participants, resolved on first use: none of them is needed to construct the outbox. */
     private volatile List<OutboxRecordingParticipant> participants;
 
-    /** What sends off the writing thread, or {@code null} where the writing thread sends itself. */
+    /** Whether every write is sent off the writing thread, not only one that holds a connection. */
+    private final boolean alwaysInBackground;
+
+    /** What sends off the writing thread. */
     private final BackgroundDispatcher backgroundDispatcher;
 
     /** What sends the entries waiting in the table, in either mode. */
@@ -130,10 +143,10 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
     EventOutbox(EventOutboxStore store, ObjectProvider<OutboxRecordingParticipant> participantProvider, TenantContext tenantContext) {
         this.store = store;
         this.participantProvider = participantProvider;
-        boolean background = backgroundDispatch();
-        this.backgroundDispatcher = background ? new BackgroundDispatcher(tenantContext, this::deliver) : null;
+        this.alwaysInBackground = backgroundDispatch();
+        this.backgroundDispatcher = new BackgroundDispatcher(tenantContext, this::deliver);
         this.backlogSender = new BacklogSender(tenantContext, this::sendPage);
-        LOGGER.info("Event outbox dispatch is [{}] ({})", background ? DISPATCH_BACKGROUND : DISPATCH_CALLER,
+        LOGGER.info("Event outbox dispatch is [{}] ({})", alwaysInBackground ? DISPATCH_BACKGROUND : DISPATCH_CALLER,
                 DirigibleConfig.EVENT_OUTBOX_DISPATCH.getKey());
     }
 
@@ -164,9 +177,7 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
      */
     @PreDestroy
     void stop() {
-        if (backgroundDispatcher != null) {
-            backgroundDispatcher.stop();
-        }
+        backgroundDispatcher.stop();
         backlogSender.stop();
     }
 
@@ -251,7 +262,8 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
 
     /**
      * Hands committed entries to the broker, in the order they were recorded: on this thread, or
-     * through the background dispatch. Never raises: everything that is not delivered stays in the
+     * through the background dispatch - always the latter when this thread holds a pooled connection,
+     * see {@link #holdsConnection()}. Never raises: everything that is not delivered stays in the
      * outbox for the relay, because the write these belong to has already succeeded and must not be
      * reported as failed.
      *
@@ -259,7 +271,7 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
      * @param relayTakesOverAt when the relay starts sending these entries itself
      */
     private void handOff(List<PendingEvent> events, Instant relayTakesOverAt) {
-        if (backgroundDispatcher != null) {
+        if (alwaysInBackground || holdsConnection()) {
             backgroundDispatcher.handOff(events, relayTakesOverAt);
             return;
         }
@@ -277,6 +289,18 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
             }
             sent++;
         }
+    }
+
+    /**
+     * Whether the calling thread holds a pooled connection that outlives this hand-off: that of a
+     * Spring-managed transaction it is inside of (a process step runs in the engine's, and the
+     * connection is given back only after the transaction's after-commit callbacks), or that of an open
+     * unit of work a durable publish is made in. Such a thread must not wait for the broker (#9829):
+     * the embedded broker stores a message on a connection of the engine's own pool, so ten process
+     * steps waiting for it held all ten connections it needed to answer them.
+     */
+    private static boolean holdsConnection() {
+        return TransactionSynchronizationManager.isActualTransactionActive() || JavaEntityStore.isUnitOpenOnThread();
     }
 
     /**
