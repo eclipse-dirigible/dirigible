@@ -2847,6 +2847,7 @@ public final class IntentParser {
             }
             validateRollupMembershipAndTiming(rollup, name, byName, issues);
             validateRollupEnforce(rollup, name, byName, issues);
+            validateRollupStatusKeeps(rollup, name, issues);
             if (rollup.isCrossModelChild()) {
                 validateCrossModelChildRollup(rollup, name, byName, usesAliases, issues);
                 continue;
@@ -3375,6 +3376,32 @@ public final class IntentParser {
             issues.add("rollup [" + name + "] declares status [" + rollup.getStatus()
                     + "] but neither statusWhenFull nor statusWhenPartial - name the status seed the roll-up sets when the sum"
                     + " reaches the capacity, the one it sets while the sum is below it, or both");
+        }
+    }
+
+    /**
+     * {@code statusKeeps:} names the parent statuses a roll-up leaves alone (#9883), so it means
+     * something only where the roll-up moves a status - a sum with {@code capacity:} and
+     * {@code status:} - and never names one of the roll-up's own seeds - the roll-up would then stop
+     * moving out of the band it set itself.
+     */
+    private static void validateRollupStatusKeeps(RollupIntent rollup, String name, List<String> issues) {
+        if (rollup.getStatusKeeps()
+                  .isEmpty()) {
+            return;
+        }
+        if (isBlank(rollup.getStatus()) || !"sum".equals(rollup.getOp()) || isBlank(rollup.getCapacity())) {
+            issues.add("rollup [" + name + "] declares statusKeeps without moving a status - it names the statuses the status of a"
+                    + " sum roll-up with capacity and status leaves alone");
+            return;
+        }
+        for (Integer kept : rollup.getStatusKeeps()) {
+            if (kept == null) {
+                issues.add("rollup [" + name + "] statusKeeps holds an empty entry - list the status seed ids the roll-up leaves alone");
+            } else if (kept.equals(rollup.getStatusWhenFull()) || kept.equals(rollup.getStatusWhenPartial())) {
+                issues.add("rollup [" + name + "] statusKeeps lists " + kept + ", which is the roll-up's own statusWhenFull or"
+                        + " statusWhenPartial - the roll-up sets that status itself, so it cannot leave it alone");
+            }
         }
     }
 

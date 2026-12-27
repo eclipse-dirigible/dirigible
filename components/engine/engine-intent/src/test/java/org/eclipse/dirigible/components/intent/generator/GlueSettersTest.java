@@ -292,6 +292,21 @@ class GlueSettersTest {
         }
     }
 
+    /**
+     * A status the roll-up leaves alone is the row's status at once, not the one restored at zero
+     * (#9883).
+     */
+    @Test
+    void aStatusSetterWritingAStatusTheRollupKeepsWritesTheStatusItself() {
+        String keeps =
+                YAML.replace("statusWhenFull: 5, statusWhenPartial: 4 }", "statusWhenFull: 5, statusWhenPartial: 4, statusKeeps: [3] }");
+
+        Map<String, Object> failed = setter(keeps, "TenantProvisioningMarkFailed");
+        assertFalse(failed.containsKey("rollupDisplacedStatus"), "the kept status is written over the roll-up's: " + failed);
+        assertEquals("DisplacedStatus", setter(keeps, "TenantProvisioningRestart").get("rollupDisplacedStatus"),
+                "a status the roll-up still takes over goes where it restores from");
+    }
+
     @Test
     void aOneHopStatusSetterCarriesTheTargetsRollupStatuses() {
         for (String className : List.of("TenantProvisioningActivatePlan", "TenantProvisioningOpenPlan")) {
@@ -317,7 +332,11 @@ class GlueSettersTest {
     }
 
     private static Map<String, Object> setter(String className) {
-        IntentModel model = IntentParser.parse(YAML);
+        return setter(YAML, className);
+    }
+
+    private static Map<String, Object> setter(String yaml, String className) {
+        IntentModel model = IntentParser.parse(yaml);
         List<Map<String, Object>> setters = GlueIntentGenerator.buildSettersForTest(model);
         return setters.stream()
                       .filter(entry -> className.equals(entry.get("className")))

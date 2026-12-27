@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.components.ide.template.service.model;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -235,6 +236,13 @@ final class RollupAggregates {
      * nothing, so at a zero sum its FULL status falls back to the partial one (#8312).
      *
      * <p>
+     * Nor is every status taken over (#9883): a status the roll-up leaves alone - one of its
+     * {@code statusKeeps}, or, with a {@code lifecycle:} on the parent, any status outside the
+     * {@code statusDisplaces} its edges lead from into the roll-up's own - stays while the sum moves,
+     * so a voided invoice is not partially paid again when one of its payments is deleted. A parent
+     * without a status yet has nothing to keep.
+     *
+     * <p>
      * Either seed may be left out (#7941): the roll-up then owns only the band it names, and a sum in
      * the other band relinquishes the status exactly as a zero sum does - a fully depreciated asset
      * whose last depreciation is reversed goes back to the status it had, not left FULLY DEPRECIATED.
@@ -268,6 +276,10 @@ final class RollupAggregates {
         } else {
             band = "sum.signum() > 0";
             target = "sum.compareTo(capacity) >= 0 ? " + whenFull + " : " + whenPartial;
+        }
+        String kept = keptStatus(rollup, statusField, whenFull, whenPartial);
+        if (!kept.isEmpty()) {
+            band = band + " && (" + owned + " || !(" + kept + "))";
         }
         out.append("                if (")
            .append(band)
@@ -326,6 +338,72 @@ final class RollupAggregates {
            .append("\", null);\n");
         out.append("                    }\n");
         out.append("                }\n");
+    }
+
+    /**
+     * The condition under which the parent's current status is one the roll-up leaves alone, or
+     * {@code ""} when the roll-up may take over any status: a {@code statusKeeps} entry, or - when the
+     * parent's lifecycle decides - a status no declared edge leads from into the status this sum moves
+     * it to. A status is compared by its number, so a {@code long} key compares as an {@code int} one.
+     *
+     * @param rollup the roll-up descriptor
+     * @param statusField the parent status property
+     * @param whenFull the full-band seed id, or empty
+     * @param whenPartial the partial-band seed id, or empty
+     * @return the Java condition, or empty
+     */
+    private static String keptStatus(Map<String, Object> rollup, String statusField, String whenFull, String whenPartial) {
+        List<String> terms = new ArrayList<>();
+        for (String kept : seeds(rollup, "statusKeeps")) {
+            terms.add(statusIs(statusField, kept));
+        }
+        if ("true".equals(String.valueOf(rollup.get("statusFollowsLifecycle")))) {
+            String intoFull = anyStatus(statusField, seeds(rollup, "statusDisplacesFull"));
+            String intoPartial = anyStatus(statusField, seeds(rollup, "statusDisplacesPartial"));
+            String displaceable;
+            if (whenPartial.isEmpty()) {
+                displaceable = intoFull;
+            } else if (whenFull.isEmpty()) {
+                displaceable = intoPartial;
+            } else {
+                displaceable = "(sum.compareTo(capacity) >= 0 ? " + intoFull + " : " + intoPartial + ")";
+            }
+            terms.add("!" + displaceable);
+        }
+        if (terms.isEmpty()) {
+            return "";
+        }
+        return "parent." + statusField + " != null && (" + String.join(" || ", terms) + ")";
+    }
+
+    /** Whether the parent's status is one of the seeds - {@code false} for none. */
+    private static String anyStatus(String statusField, List<String> seeds) {
+        if (seeds.isEmpty()) {
+            return "false";
+        }
+        return "(" + seeds.stream()
+                          .map(seed -> statusIs(statusField, seed))
+                          .collect(Collectors.joining(" || "))
+                + ")";
+    }
+
+    private static String statusIs(String statusField, String seed) {
+        return "parent." + statusField + ".longValue() == " + seed + "L";
+    }
+
+    /** The seed ids a descriptor key lists, or none. */
+    private static List<String> seeds(Map<String, Object> rollup, String key) {
+        List<String> seeds = new ArrayList<>();
+        if (rollup.get(key) instanceof List<?> list) {
+            for (Object seed : list) {
+                if (seed != null && !seed.toString()
+                                         .isBlank()) {
+                    seeds.add(seed.toString()
+                                  .trim());
+                }
+            }
+        }
+        return seeds;
     }
 
     /**

@@ -6548,7 +6548,14 @@ the only allocation deleted, amended to 0, re-parented away - restores it, so th
 (or ISSUED, if it was paid from there) again instead of PAID with nothing paid. A parent that already
 held `statusWhenPartial` when the sum first moved displaced nothing; at zero its `statusWhenFull` falls
 back to `statusWhenPartial`, so a full status never outlives its sum. Only a status the
-roll-up itself set is ever relinquished; a manual void or cancel stays. Either seed may be left out:
+roll-up itself set is ever relinquished. A positive sum takes the status over from any status the
+roll-up may move from, so name the ones it must leave alone - a void, a cancel - in `statusKeeps:
+[<seed id>, ...]` (seed ids, never the two seeds above): a voided invoice then stays voided when a
+payment is deleted or arrives, whether a transition or a process step voided it, while `paid` and
+`balance` keep following the payments. With a `lifecycle:` on the parent that has an edge into
+`statusWhenFull` or `statusWhenPartial`, the roll-up moves only along such an edge and needs no list;
+a lifecycle with no edge into those two restricts nothing, so it does not protect a void either.
+Generate warns about a transition into a status the roll-up would take over. Either seed may be left out:
 naming only `statusWhenFull` (or only `statusWhenPartial`) makes the roll-up own just that band, and a
 sum outside it gives the status back as a zero sum does; naming neither is refused. Declare no
 `statusWhenEmpty` - there is none, the remembered status is always the right one:
@@ -6557,7 +6564,8 @@ rollups:
   # Invoice.paid = sum of its payment allocations; balance = total − paid; Status -> PAID / PARTIAL.
   - { name: invoicePaid, entity: SalesInvoiceCustomerPayment, via: SalesInvoice, field: paid,
       op: sum, of: amount,
-      capacity: total, balance: balance, status: Status, statusWhenFull: 7, statusWhenPartial: 6 }
+      capacity: total, balance: balance, status: Status, statusWhenFull: 7, statusWhenPartial: 6,
+      statusKeeps: [9] }   # 9 = VOIDED: a payment change never un-voids the invoice
 ```
 
 **Latest child value (`op: latest`).** Keeps `field` equal to the `of` value of the **most-recent**
@@ -6711,9 +6719,9 @@ with no capacity has no balance (null, not minus the sum). It needs `capacity:`,
 **Rules:** `via` must be a to-one (`manyToOne` / `oneToOne`) relation of the child entity; `field`
 must be an existing field on the parent (**integer** for `count`, **numeric** for `sum`). For the sum
 extras: `capacity`/`balance` are numeric parent fields, `status` a to-one relation of the parent, and
-`statusWhenFull`/`statusWhenPartial` its target seed ids. With a `lifecycle:` on the parent, the
-moves the roll-up makes - into its two statuses AND back to whatever they displaced - must be declared
-edges, or the generated repository refuses the recompute.
+`statusWhenFull`/`statusWhenPartial` its target seed ids; `statusKeeps` lists other seed ids of it and
+never one of those two. A `lifecycle:` on the parent does not refuse the roll-up's own writes, but it
+decides which statuses the roll-up may move the parent out of (above).
 
 **When it recomputes.** Every roll-up - `count`, `sum` and `latest` alike - recomputes on the child's
 create, update **and** delete. The update pass is what keeps a count right when an ordinary edit moves

@@ -12,6 +12,7 @@ package org.eclipse.dirigible.components.ide.template.service.model;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
@@ -119,6 +120,60 @@ class RollupAggregatesTest {
                                     + "                            derived.put(\"Status\", parent.Status);\n"
                                     + "                        }\n" + "                    } else {")
                             .doesNotContain("LOG.warn(");
+    }
+
+    @Test
+    void aKeptStatusIsNeverTakenOverByAPositiveSum() {
+        Map<String, Object> rollup = sumRollup("Total", "Balance", "Status");
+        rollup.put("statusWhenFull", "2");
+        rollup.put("statusWhenPartial", "1");
+        rollup.put("statusKeeps", List.of("5", "8"));
+
+        String rendered = RollupAggregates.render(rollup, "totals", "Criteria.create()");
+
+        String owned = "java.util.Objects.equals(parent.Status, 2) || java.util.Objects.equals(parent.Status, 1)";
+        assertThat(rendered).as("a voided or cancelled parent keeps its status while the sum moves (#9883)")
+                            .contains("if (sum.signum() > 0 && (" + owned + " || !(parent.Status != null && ("
+                                    + "parent.Status.longValue() == 5L || parent.Status.longValue() == 8L)))) {");
+    }
+
+    @Test
+    void aLifecycleLetsTheRollupMoveOnlyAlongAnEdgeIntoTheStatusTheSumPicks() {
+        Map<String, Object> rollup = sumRollup("Total", "Balance", "Status");
+        rollup.put("statusWhenFull", "2");
+        rollup.put("statusWhenPartial", "1");
+        rollup.put("statusFollowsLifecycle", true);
+        rollup.put("statusDisplacesFull", List.of("3", "6"));
+        rollup.put("statusDisplacesPartial", List.of("3"));
+
+        String rendered = RollupAggregates.render(rollup, "totals", "Criteria.create()");
+
+        assertThat(rendered).as("Overdue (6) has an edge into Paid only, so a partial sum leaves it (#9883)")
+                            .contains(" || !(parent.Status != null && (!(sum.compareTo(capacity) >= 0"
+                                    + " ? (parent.Status.longValue() == 3L || parent.Status.longValue() == 6L)"
+                                    + " : (parent.Status.longValue() == 3L)))))) {");
+    }
+
+    @Test
+    void aLifecycleWithNoEdgeIntoOneBandNeverMovesIntoIt() {
+        Map<String, Object> rollup = sumRollup("Total", "Balance", "Status");
+        rollup.put("statusWhenFull", "2");
+        rollup.put("statusWhenPartial", "1");
+        rollup.put("statusFollowsLifecycle", true);
+        rollup.put("statusDisplacesFull", List.of("3"));
+        rollup.put("statusDisplacesPartial", List.of());
+
+        assertThat(RollupAggregates.render(rollup, "totals", "Criteria.create()")).contains(
+                "(sum.compareTo(capacity) >= 0 ? (parent.Status.longValue() == 3L) : false)");
+    }
+
+    @Test
+    void aRollupThatKeepsNothingTakesOverAnyStatusAsBefore() {
+        Map<String, Object> rollup = sumRollup("Total", "Balance", "Status");
+        rollup.put("statusWhenFull", "2");
+        rollup.put("statusWhenPartial", "1");
+
+        assertThat(RollupAggregates.render(rollup, "totals", "Criteria.create()")).contains("                if (sum.signum() > 0) {\n");
     }
 
     @Test

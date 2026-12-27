@@ -95,6 +95,15 @@ public class RollupIntent {
     private Integer statusWhenFull;
     /** Seed id set on {@link #status} when the sum is positive but below the capacity. */
     private Integer statusWhenPartial;
+    /**
+     * Optional (requires {@link #status} and {@link #capacity}): the seed ids the roll-up leaves alone
+     * (#9883). A positive sum moves the parent into {@link #statusWhenFull} /
+     * {@link #statusWhenPartial} from any other status, so a voided invoice came back as partially paid
+     * when one of its payments was deleted; a status listed here stays while the sums move. A parent
+     * whose {@code lifecycle:} declares an edge into one of the roll-up's statuses needs no list: the
+     * roll-up then moves only along such an edge.
+     */
+    private List<Integer> statusKeeps;
 
     /**
      * Optional row filter: which of the child's rows this roll-up counts at all (issue #7542). Without
@@ -261,6 +270,14 @@ public class RollupIntent {
 
     public void setStatusWhenPartial(Integer statusWhenPartial) {
         this.statusWhenPartial = statusWhenPartial;
+    }
+
+    public List<Integer> getStatusKeeps() {
+        return statusKeeps == null ? List.of() : statusKeeps;
+    }
+
+    public void setStatusKeeps(List<Integer> statusKeeps) {
+        this.statusKeeps = statusKeeps;
     }
 
     public List<ScheduleConditionIntent> getWhere() {

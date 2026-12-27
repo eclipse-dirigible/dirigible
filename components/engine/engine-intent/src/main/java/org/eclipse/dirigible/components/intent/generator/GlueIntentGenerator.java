@@ -1075,6 +1075,20 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // on the parent by the EDM generator (EdmIntentGenerator.displacedStatusProperty) under the
             // same name.
             base.put("statusDisplacedField", withStatus ? IntentNaming.displacedStatusProperty(rollup.getStatus()) : "");
+            // The statuses the roll-up leaves alone (#9883): the authored statusKeeps, and - with a lifecycle
+            // on the parent - every status no edge leads from into the roll-up's own. Emitted only when
+            // either says something, so every other roll-up renders as before.
+            EntityIntent statusParent = crossModelChild ? byName.get(rollup.getParent()) : crossModelParent ? null : parent;
+            if (withStatus) {
+                putStatusRestrictions(base, rollup, statusParent);
+                RollupStatusSupport.advisories(model, statusParent, rollup)
+                                   .forEach(advisory -> {
+                                       LOGGER.warn(LoggedValue.of(advisory));
+                                       if (context != null) {
+                                           context.addAdvisory(advisory);
+                                       }
+                                   });
+            }
             // WHICH of the child's rows this roll-up counts at all (#7542): the neutral clauses appended
             // to the recompute's own foreign-key query, so a cancelled or voided row stops consuming the
             // parent's capacity instead of holding it for ever. The SAME clauses are stamped on the
@@ -7503,7 +7517,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             for (SetFieldSupport.Assignment assignment : setter.assignments()) {
                 List<String> owned =
                         assignment.relation() ? rollupOwnedStatuses(model, byName, setter.writtenEntity(), assignment.field()) : List.of();
-                if (!owned.isEmpty()) {
+                // ...unless every such roll-up leaves the status this step writes alone (#9883): a void the
+                // roll-up must not undo is the row's status at once, not the one restored at a zero sum.
+                if (!owned.isEmpty() && !rollupsLeaveAlone(model, byName, setter.writtenEntity(), assignment.field(), assignment.value())) {
                     entry.put("rollupStatus", assignment.field());
                     entry.put("rollupDisplacedStatus", IntentNaming.displacedStatusProperty(assignment.field()));
                     entry.put("rollupOwnedStatuses", String.join(", ", owned));
@@ -7568,6 +7584,25 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         return listeners;
     }
 
+    /** The statuses a roll-up's status move leaves alone - see {@link RollupStatusSupport}. */
+    private static void putStatusRestrictions(Map<String, Object> base, RollupIntent rollup, EntityIntent parent) {
+        List<String> keeps = seeds(rollup.getStatusKeeps());
+        if (!keeps.isEmpty()) {
+            base.put("statusKeeps", keeps);
+        }
+        if (RollupStatusSupport.followsLifecycle(parent, rollup)) {
+            base.put("statusFollowsLifecycle", true);
+            base.put("statusDisplacesFull", seeds(RollupStatusSupport.displaceableInto(parent, rollup, rollup.getStatusWhenFull())));
+            base.put("statusDisplacesPartial", seeds(RollupStatusSupport.displaceableInto(parent, rollup, rollup.getStatusWhenPartial())));
+        }
+    }
+
+    private static List<String> seeds(List<Integer> ids) {
+        return ids.stream()
+                  .map(String::valueOf)
+                  .toList();
+    }
+
     /**
      * The statuses capacity roll-ups set on one status relation of an entity - their
      * {@code statusWhenFull} / {@code statusWhenPartial} seed ids, which the roll-up owns while its sum
@@ -7584,6 +7619,37 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
     private static List<String> rollupOwnedStatuses(IntentModel model, Map<String, EntityIntent> byName, String entity,
             String statusProperty) {
         Set<String> owned = new LinkedHashSet<>();
+        for (RollupIntent rollup : rollupsDriving(model, byName, entity, statusProperty)) {
+            for (Integer status : java.util.Arrays.asList(rollup.getStatusWhenFull(), rollup.getStatusWhenPartial())) {
+                if (status != null) {
+                    owned.add(status.toString());
+                }
+            }
+        }
+        return new ArrayList<>(owned);
+    }
+
+    /**
+     * Whether every capacity roll-up driving the status relation leaves the written status alone - see
+     * {@link RollupStatusSupport#leavesAlone}. A value that is not a seed id leaves nothing alone.
+     */
+    private static boolean rollupsLeaveAlone(IntentModel model, Map<String, EntityIntent> byName, String entity, String statusProperty,
+            String value) {
+        Integer status;
+        try {
+            status = value == null ? null : Integer.valueOf(value.trim());
+        } catch (NumberFormatException notASeedId) {
+            return false;
+        }
+        List<RollupIntent> rollups = rollupsDriving(model, byName, entity, statusProperty);
+        return !rollups.isEmpty() && rollups.stream()
+                                            .allMatch(rollup -> RollupStatusSupport.leavesAlone(byName.get(entity), rollup, status));
+    }
+
+    /** The capacity roll-ups that set the given status relation of the entity. */
+    private static List<RollupIntent> rollupsDriving(IntentModel model, Map<String, EntityIntent> byName, String entity,
+            String statusProperty) {
+        List<RollupIntent> driving = new ArrayList<>();
         for (RollupIntent rollup : model.getRollups()) {
             if (!"sum".equals(rollup.getOp()) || rollup.getCapacity() == null || rollup.getCapacity()
                                                                                        .isBlank()
@@ -7599,16 +7665,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 parent = via == null || (via.getModel() != null && !via.getModel()
                                                                        .isBlank()) ? null : via.getTo();
             }
-            if (!entity.equals(parent)) {
-                continue;
-            }
-            for (Integer status : java.util.Arrays.asList(rollup.getStatusWhenFull(), rollup.getStatusWhenPartial())) {
-                if (status != null) {
-                    owned.add(status.toString());
-                }
+            if (entity.equals(parent)) {
+                driving.add(rollup);
             }
         }
-        return new ArrayList<>(owned);
+        return driving;
     }
 
     /** The keys one member write carries - a single-member setter's, or one entry of a set: map's. */
