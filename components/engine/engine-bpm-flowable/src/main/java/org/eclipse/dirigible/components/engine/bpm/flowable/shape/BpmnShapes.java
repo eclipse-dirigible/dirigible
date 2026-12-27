@@ -12,12 +12,17 @@ package org.eclipse.dirigible.components.engine.bpm.flowable.shape;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 import org.flowable.bpmn.model.Activity;
 import org.flowable.bpmn.model.AdhocSubProcess;
 import org.flowable.bpmn.model.BoundaryEvent;
 import org.flowable.bpmn.model.BpmnModel;
+import org.flowable.bpmn.model.CallActivity;
+import org.flowable.bpmn.model.CancelEventDefinition;
+import org.flowable.bpmn.model.CaseServiceTask;
 import org.flowable.bpmn.model.CompensateEventDefinition;
+import org.flowable.bpmn.model.EndEvent;
 import org.flowable.bpmn.model.Event;
 import org.flowable.bpmn.model.EventDefinition;
 import org.flowable.bpmn.model.EventGateway;
@@ -25,10 +30,15 @@ import org.flowable.bpmn.model.EventSubProcess;
 import org.flowable.bpmn.model.ExclusiveGateway;
 import org.flowable.bpmn.model.ExternalWorkerServiceTask;
 import org.flowable.bpmn.model.FlowElement;
+import org.flowable.bpmn.model.FlowElementsContainer;
 import org.flowable.bpmn.model.FlowNode;
 import org.flowable.bpmn.model.Process;
+import org.flowable.bpmn.model.ReceiveTask;
+import org.flowable.bpmn.model.ServiceTask;
 import org.flowable.bpmn.model.StartEvent;
 import org.flowable.bpmn.model.SubProcess;
+import org.flowable.bpmn.model.ThrowEvent;
+import org.flowable.bpmn.model.UserTask;
 
 /**
  * The shapes of a process the engine accepts and then runs differently from what the BPMN says. The
@@ -61,6 +71,7 @@ public final class BpmnShapes {
         List<Finding> findings = new ArrayList<>();
         for (Process process : model.getProcesses()) {
             checkExclusive(location, process, findings);
+            checkCompensation(location, process, findings);
         }
         return findings;
     }
@@ -127,6 +138,201 @@ public final class BpmnShapes {
 
     private static boolean compensatesBesideTheThrow(Activity activity) {
         return activity.isForCompensation() && (activity.isAsynchronous() || activity instanceof SubProcess);
+    }
+
+    // Compensation
+
+    private static void checkCompensation(String location, Process process, List<Finding> findings) {
+        checkHandlersOfSubProcesses(location, process, findings);
+        for (Event event : process.findFlowElementsOfType(Event.class, true)) {
+            if (throwsCompensation(event)) {
+                checkWaitingHandlers(location, process, event, findings);
+                checkNestedActivities(location, process, event, findings);
+                checkTellableApart(location, process, event, findings);
+            } else if (event instanceof EndEvent && firstDefinition(event) instanceof CancelEventDefinition) {
+                checkWaitingHandlers(location, process, event, findings);
+            }
+        }
+    }
+
+    private static void checkWaitingHandlers(String location, Process process, Event event, List<Finding> findings) {
+        for (Activity activity : compensatedBy(process, event)) {
+            findHandler(process, activity).filter(BpmnShapes::waits)
+                                          .ifPresent(handler -> findings.add(finding(location, handler,
+                                                  "it undoes [" + activity.getId() + "] and does not complete at once (a task, a message, "
+                                                          + "an asynchronous step or another process), and event [" + event.getId()
+                                                          + "] does not wait for it. " + consequence(event)
+                                                          + " Put the work into a subprocess with isForCompensation=\"true\" and associate "
+                                                          + "that one with the compensation event instead.")));
+        }
+    }
+
+    private static String consequence(Event event) {
+        return event instanceof EndEvent && isCompensation(event) ? "The end event therefore undoes nothing."
+                : "The engine loses the handler, or fails with a database constraint error, when the path of the event ends first.";
+    }
+
+    private static void checkTellableApart(String location, Process process, Event event, List<Finding> findings) {
+        if (!(event instanceof EndEvent endEvent)) {
+            return;
+        }
+        List<Activity> activities = notTellableApart(process, endEvent);
+        if (!activities.isEmpty()) {
+            String around = endEvent.getSubProcess()
+                                    .getId();
+            findings.add(finding(location, event, "it undoes nothing: it is in subprocess [" + around
+                    + "], and the engine does not keep for " + "which run of [" + around + "] " + ids(activities)
+                    + " was completed, so the work of another item could be undone. Put the steps with a handler directly into [" + around
+                    + "], or, if [" + around
+                    + "] runs once in an instance, throw the compensation with an intermediate event before a plain " + "end event."));
+        }
+    }
+
+    private static List<String> ids(List<Activity> activities) {
+        return activities.stream()
+                         .map(Activity::getId)
+                         .toList();
+    }
+
+    /** The engine undoes a subprocess by undoing what is in it, whatever handler it has of its own. */
+    private static void checkHandlersOfSubProcesses(String location, Process process, List<Finding> findings) {
+        for (SubProcess subProcess : process.findFlowElementsOfType(SubProcess.class, true)) {
+            findAssociatedHandler(process, subProcess).ifPresent(handler -> findings.add(finding(location, handler,
+                    "it never runs: it is the handler of subprocess [" + subProcess.getId()
+                            + "], and the engine undoes a subprocess by running the handlers of the activities in it. Associate a handler "
+                            + "with each activity of [" + subProcess.getId() + "] that has something to undo instead.")));
+        }
+    }
+
+    private static void checkNestedActivities(String location, Process process, Event event, List<Finding> findings) {
+        for (Activity activity : compensatedBy(process, event)) {
+            if (activity instanceof SubProcess outer) {
+                for (SubProcess inner : outer.findAllSubFlowElementInFlowMapOfType(SubProcess.class)) {
+                    List<String> skipped = activitiesOf(inner).filter(nested -> findHandler(process, nested).isPresent())
+                                                              .map(Activity::getId)
+                                                              .toList();
+                    if (!skipped.isEmpty()) {
+                        findings.add(finding(location, event,
+                                "it does not undo " + skipped + ": the engine compensates one subprocess level down, and " + skipped
+                                        + " is in [" + inner.getId() + "] inside [" + outer.getId() + "]. Throw the compensation inside ["
+                                        + outer.getId() + "], or name the subprocess in an event of its own: activityRef=\"" + inner.getId()
+                                        + "\"."));
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The activities an end event has to undo, when they can be undone at the end of its path.
+     *
+     * @param process the process
+     * @param endEvent the end event
+     * @return the activities, empty when the event throws no compensation, a handler would outlive the
+     *         path (the engine then fails the instance), or work of another item could be undone. The
+     *         last two are said by {@link #check}
+     */
+    static List<Activity> compensatedAtEnd(Process process, EndEvent endEvent) {
+        if (!isCompensation(endEvent)) {
+            return List.of();
+        }
+        List<Activity> activities = compensatedBy(process, endEvent);
+        boolean outlived = activities.stream()
+                                     .flatMap(activity -> findHandler(process, activity).stream())
+                                     .anyMatch(BpmnShapes::waits);
+        return outlived || !notTellableApart(process, endEvent).isEmpty() ? List.of() : activities;
+    }
+
+    /**
+     * The activities of an end event in a subprocess whose completions the engine keeps without telling
+     * which run of that subprocess they belong to: a subprocess in it, and what is in another
+     * subprocess.
+     */
+    private static List<Activity> notTellableApart(Process process, EndEvent endEvent) {
+        List<SubProcess> around = new ArrayList<>();
+        for (SubProcess outer = endEvent.getSubProcess(); outer != null; outer = outer.getSubProcess()) {
+            around.add(outer);
+        }
+        if (around.isEmpty()) {
+            return List.of();
+        }
+        return compensatedBy(process, endEvent).stream()
+                                               .filter(activity -> isUndone(process, activity))
+                                               .filter(activity -> activity.getSubProcess() != null)
+                                               .filter(activity -> activity instanceof SubProcess
+                                                       || !around.contains(activity.getSubProcess()))
+                                               .toList();
+    }
+
+    /** Whether the engine keeps anything to undo when the activity is completed. */
+    private static boolean isUndone(Process process, Activity activity) {
+        return activity instanceof SubProcess subProcess ? activitiesOf(subProcess).anyMatch(inner -> isUndone(process, inner))
+                : findHandler(process, activity).isPresent();
+    }
+
+    /** The activities an event compensates: the one it names, else those beside it. */
+    private static List<Activity> compensatedBy(Process process, Event event) {
+        String activityRef = firstDefinition(event) instanceof CompensateEventDefinition definition ? definition.getActivityRef() : null;
+        if (activityRef != null && !activityRef.isEmpty()) {
+            return process.getFlowElement(activityRef, true) instanceof Activity activity ? List.of(undoneBy(process, activity))
+                    : List.of();
+        }
+        return activitiesOf(event.getSubProcess() == null ? process : event.getSubProcess()).toList();
+    }
+
+    /** The engine also accepts the handler itself as the reference. */
+    private static Activity undoneBy(Process process, Activity activity) {
+        if (!activity.isForCompensation()) {
+            return activity;
+        }
+        return process.findAssociationsWithTargetRefRecursive(activity.getId())
+                      .stream()
+                      .map(association -> process.getFlowElement(association.getSourceRef(), true))
+                      .filter(BoundaryEvent.class::isInstance)
+                      .map(boundary -> ((BoundaryEvent) boundary).getAttachedToRef())
+                      .findFirst()
+                      .orElse(activity);
+    }
+
+    private static Stream<Activity> activitiesOf(FlowElementsContainer container) {
+        return container.getFlowElements()
+                        .stream()
+                        .filter(Activity.class::isInstance)
+                        .map(Activity.class::cast);
+    }
+
+    /** The handler the engine runs to undo the activity. */
+    private static Optional<Activity> findHandler(Process process, Activity activity) {
+        return activity instanceof SubProcess ? Optional.empty() : findAssociatedHandler(process, activity);
+    }
+
+    private static Optional<Activity> findAssociatedHandler(Process process, Activity activity) {
+        return activity.getBoundaryEvents()
+                       .stream()
+                       .filter(BpmnShapes::isCompensation)
+                       .flatMap(boundary -> process.findAssociationsWithSourceRefRecursive(boundary.getId())
+                                                   .stream())
+                       .map(association -> process.getFlowElement(association.getTargetRef(), true))
+                       .filter(target -> target instanceof Activity handler && handler.isForCompensation())
+                       .map(Activity.class::cast)
+                       .findFirst();
+    }
+
+    /**
+     * Whether a handler is still active when the transaction that started it ends. A subprocess as a
+     * handler may be: it is a scope of its own, which the engine keeps.
+     */
+    private static boolean waits(Activity handler) {
+        if (handler instanceof SubProcess) {
+            return false;
+        }
+        return handler.isAsynchronous() || handler instanceof UserTask || handler instanceof ReceiveTask || handler instanceof CallActivity
+                || handler instanceof ExternalWorkerServiceTask || handler instanceof CaseServiceTask
+                || handler instanceof ServiceTask task && task.isTriggerable();
+    }
+
+    private static boolean throwsCompensation(Event event) {
+        return isCompensation(event) && (event instanceof ThrowEvent || event instanceof EndEvent);
     }
 
     /**

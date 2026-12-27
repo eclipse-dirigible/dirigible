@@ -11,10 +11,13 @@ package org.eclipse.dirigible.components.engine.bpm.flowable.shape;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 
+import org.flowable.bpmn.model.Activity;
 import org.flowable.bpmn.model.BaseElement;
+import org.flowable.bpmn.model.EndEvent;
 import org.flowable.bpmn.model.FlowNode;
 import org.flowable.bpmn.model.Process;
 import org.flowable.engine.impl.bpmn.parser.BpmnParse;
@@ -37,6 +40,7 @@ public final class BpmnShapeCorrections {
      */
     public static void register(ProcessEngineConfigurationImpl configuration) {
         configuration.setPreBpmnParseHandlers(append(configuration.getPreBpmnParseHandlers(), new ProcessCorrection()));
+        configuration.setPostBpmnParseHandlers(append(configuration.getPostBpmnParseHandlers(), new CompensateEndEventCorrection()));
     }
 
     private static List<BpmnParseHandler> append(List<BpmnParseHandler> handlers, BpmnParseHandler handler) {
@@ -61,6 +65,8 @@ public final class BpmnShapeCorrections {
                 process.findFlowElementsOfType(FlowNode.class, true)
                        .forEach(ProcessCorrection::runExclusive);
             }
+            process.findFlowElementsOfType(Activity.class, true)
+                   .forEach(ProcessCorrection::moveCompensationLast);
         }
 
         /**
@@ -70,6 +76,34 @@ public final class BpmnShapeCorrections {
         private static void runExclusive(FlowNode node) {
             node.setNotExclusive(false);
             node.setAsynchronousLeaveNotExclusive(false);
+        }
+
+        /**
+         * The engine creates no execution for a compensation event and then pairs events and executions by
+         * position, so an event declared after it gets the wrong execution and no instance starts
+         * (flowable#4158).
+         */
+        private static void moveCompensationLast(Activity activity) {
+            activity.getBoundaryEvents()
+                    .sort(Comparator.comparing(BpmnShapes::isCompensation));
+        }
+    }
+
+    /** The engine reads a compensate end event as a plain one, which undoes nothing (#9903). */
+    private static final class CompensateEndEventCorrection implements BpmnParseHandler {
+
+        @Override
+        public Collection<Class<? extends BaseElement>> getHandledTypes() {
+            return Set.of(EndEvent.class);
+        }
+
+        @Override
+        public void parse(BpmnParse bpmnParse, BaseElement element) {
+            EndEvent endEvent = (EndEvent) element;
+            List<Activity> activities = BpmnShapes.compensatedAtEnd(bpmnParse.getCurrentProcess(), endEvent);
+            if (!activities.isEmpty()) {
+                endEvent.setBehavior(new CompensateEndEventActivityBehavior(activities));
+            }
         }
     }
 }

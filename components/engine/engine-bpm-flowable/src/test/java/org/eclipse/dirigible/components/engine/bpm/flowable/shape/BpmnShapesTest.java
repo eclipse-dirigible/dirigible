@@ -9,11 +9,20 @@
  */
 package org.eclipse.dirigible.components.engine.bpm.flowable.shape;
 
+import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.compensate;
+import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.eachItemOfSubProcess;
+import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.handlerStep;
+import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.handlerSubProcess;
+import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.handlerTask;
 import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.path;
 import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.service;
 import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.step;
-import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.twoPaths;
+import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.subProcess;
 import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.task;
+import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.twoPaths;
+import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.undo;
+import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.undoAtEnd;
+import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.undoneAtItsEnd;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -26,11 +35,14 @@ import org.eclipse.dirigible.components.engine.bpm.flowable.shape.BpmnShapes.Fin
 import org.flowable.bpmn.converter.BpmnXMLConverter;
 import org.flowable.common.engine.impl.util.io.InputStreamSource;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** What a developer is told about a definition, and what is left alone. */
 class BpmnShapesTest {
 
     private static final String LOCATION = "/orders/orders.bpmn";
+    private static final String BOOK = step("book") + compensate("book", "undoBook");
 
     @Test
     void aStepThatIsNotExclusiveBesideAnotherPath() {
@@ -67,6 +79,80 @@ class BpmnShapesTest {
         assertEquals(List.of(),
                 check(path(step + "<exclusiveGateway id=\"choice\"/>" + ShapeEngine.flow("choice", "start2") + "<userTask id=\"start2\"/>",
                         "only", "choice")));
+    }
+
+    @Test
+    void aHandlerThatWaits() {
+        Finding finding = only(path(BOOK + handlerTask("undoBook") + undo("undo"), "book", "undo"));
+
+        assertEquals("undoBook", finding.elementId());
+        assertNames(finding, LOCATION, "[undoBook]", "[book]", "[undo]", "subprocess with isForCompensation=\"true\"");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"<receiveTask id=\"undoBook\" isForCompensation=\"true\"/>",
+            "<callActivity id=\"undoBook\" calledElement=\"other\" isForCompensation=\"true\"/>",
+            "<serviceTask id=\"undoBook\" flowable:async=\"true\" flowable:class=\"x.Y\" isForCompensation=\"true\"/>",
+            "<serviceTask id=\"undoBook\" flowable:triggerable=\"true\" flowable:class=\"x.Y\" isForCompensation=\"true\"/>",
+            "<serviceTask id=\"undoBook\" flowable:type=\"external-worker\" flowable:topic=\"t\" isForCompensation=\"true\"/>"})
+    void everyKindOfHandlerThatWaits(String handler) {
+        assertEquals("undoBook", only(path(BOOK + handler + undo("undo"), "book", "undo")).elementId());
+    }
+
+    @Test
+    void aHandlerThatWaitsAtAnEndEvent() {
+        Finding finding = only("<startEvent id=\"start\"/>" + BOOK + handlerTask("undoBook") + undoAtEnd("end")
+                + ShapeEngine.flow("start", "book") + ShapeEngine.flow("book", "end"));
+
+        assertNames(finding, "[undoBook]", "[end]", "undoes nothing");
+    }
+
+    @Test
+    void anActivityTwoSubProcessesDown() {
+        String inner = subProcess("innerPart", BOOK + handlerStep("undoBook"), "book");
+
+        Finding finding = only(path(subProcess("outerPart", inner, "innerPart") + undo("undo"), "outerPart", "undo"));
+
+        assertEquals("undo", finding.elementId());
+        assertNames(finding, LOCATION, "[undo]", "[book]", "[innerPart]", "[outerPart]", "activityRef=\"innerPart\"");
+    }
+
+    @Test
+    void aSubProcessUndoneAtTheEndOfTheOneAroundIt() {
+        String inner = subProcess("innerPart", BOOK + handlerStep("undoBook"), "book");
+        String outer = undoneAtItsEnd(subProcess("outerPart", inner, "innerPart"), "outerPart");
+
+        for (String around : List.of(outer, eachItemOfSubProcess(outer, false))) {
+            Finding finding = only(path(around, "outerPart"));
+
+            assertEquals("outerPartEnd", finding.elementId());
+            assertNames(finding, LOCATION, "it undoes nothing", "[innerPart]", "[outerPart]", "intermediate event");
+        }
+    }
+
+    @Test
+    void aHandlerOfASubProcess() {
+        String part = subProcess("part", step("in"), "in") + compensate("part", "undoPart") + handlerTask("undoPart");
+
+        Finding finding = only(path(part + undo("undo"), "part", "undo"));
+
+        assertEquals("undoPart", finding.elementId());
+        assertNames(finding, LOCATION, "it never runs", "[part]");
+    }
+
+    @Test
+    void whatTheEngineRunsIsLeftAlone() {
+        String undone = BOOK + handlerStep("undoBook");
+        assertEquals(List.of(), check(path(undone + undo("undo"), "book", "undo")), "a handler that completes at once");
+        assertEquals(List.of(), check(path(subProcess("part", undone, "book") + undo("undo"), "part", "undo")), "one subprocess down");
+        assertEquals(List.of(), check(path(BOOK + handlerSubProcess("undoBook", task("call"), "call") + undo("undo"), "book", "undo")),
+                "a subprocess as the handler");
+        assertEquals(List.of(), check(path(subProcess("part", BOOK + handlerTask("undoBook"), "book") + undo("undo"), "part", "undo")),
+                "a handler that waits in a subprocess of its own");
+        assertEquals(List.of(),
+                check(path(eachItemOfSubProcess(undoneAtItsEnd(subProcess("part", undone, "book"), "part"), false), "part")),
+                "an item that undoes its own steps");
+        assertEquals(List.of(), check(path(BOOK + handlerTask("undoBook"), "book")), "nothing throws the compensation");
     }
 
     private static Finding only(String body) {

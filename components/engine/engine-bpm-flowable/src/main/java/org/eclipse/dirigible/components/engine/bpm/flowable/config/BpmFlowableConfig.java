@@ -121,7 +121,7 @@ public class BpmFlowableConfig {
         InstanceReleasingAsyncRunnable.register(config);
         // An item of a multi-instance step whose job failed stays open until it has run (#9900).
         MultiInstanceFailedJobCommandFactory.register(config);
-        // Runs the shapes the engine accepts and then runs wrongly as the BPMN says (#9899).
+        // Runs the shapes the engine accepts and then runs wrongly as the BPMN says (#9899, #9903).
         BpmnShapeCorrections.register(config);
         config.setApplicationContext(applicationContext);
 
