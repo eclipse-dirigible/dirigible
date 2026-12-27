@@ -345,6 +345,8 @@ document.addEventListener('alpine:init', () => {
      */
     subject(task) {
       const parts = (task && this.subjects[task.id]) || [];
+      // A shell tab that was open while the platform was upgraded hands an embedded page the line as text.
+      if (typeof parts === 'string') return parts;
       return parts.map((part) => this.subjectText(part)).join(' · ');
     },
 

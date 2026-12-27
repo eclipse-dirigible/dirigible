@@ -308,6 +308,8 @@ class LateTranslationsHarmoniaIT extends UserInterfaceIntegrationTest {
         browser.openPath(APP + "/inbox");
         String english = "New task: Issue / Invoice Issue · first · (draft)";
         assertEquals(english, poll(NOTIFICATION, english), "without the translations the task reads in English");
+        // The periodic reading of the inbox would name the task again and hide a text that was kept.
+        Selenide.executeJavaScript("clearInterval(Alpine.store('processTasks')._poll);");
         HeldRequests.release();
         String translated = "Нова задача: Издаване / Издаване на фактура · first · (чернова)";
         assertEquals(translated, poll(NOTIFICATION, translated), "the task must follow the translations without being read again");
