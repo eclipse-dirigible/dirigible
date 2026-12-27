@@ -1,0 +1,152 @@
+/*
+ * Copyright (c) 2010-2026 Eclipse Dirigible contributors
+ *
+ * All rights reserved. This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v2.0 which accompanies this distribution, and is available at
+ * http://www.eclipse.org/legal/epl-v20.html
+ *
+ * SPDX-FileCopyrightText: Eclipse Dirigible contributors SPDX-License-Identifier: EPL-2.0
+ */
+package org.eclipse.dirigible.integration.tests.api;
+
+import static io.restassured.RestAssured.given;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+
+import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
+import org.eclipse.dirigible.repository.api.IRepository;
+import org.eclipse.dirigible.repository.api.IRepositoryStructure;
+import org.eclipse.dirigible.tests.base.IntegrationTest;
+import org.eclipse.dirigible.tests.framework.restassured.RestAssuredExecutor;
+import org.flowable.engine.ProcessEngine;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.test.annotation.DirtiesContext;
+
+import io.restassured.http.ContentType;
+
+/**
+ * Hand-written processes, published with their client Java delegates and started over HTTP, end as
+ * BPMN describes them where the engine alone does not let them.
+ */
+// One Dirigible boot for the whole class: every method publishes its own process and removes it.
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+class BpmnRuntimeSemanticsIT extends IntegrationTest {
+
+    private static final String PROJECT = "bpmn-runtime-semantics-it";
+    private static final String PROJECT_PATH = IRepositoryStructure.PATH_REGISTRY_PUBLIC + "/" + PROJECT;
+
+    @Autowired
+    private IRepository repository;
+
+    @Autowired
+    private SynchronizationProcessor synchronizationProcessor;
+
+    @Autowired
+    private RestAssuredExecutor restAssuredExecutor;
+
+    @Autowired
+    private ProcessEngine processEngine;
+
+    /**
+     * An error event subprocess that raises the error it handles: the scope around it catches it
+     * (#9901).
+     */
+    @Test
+    void an_error_raised_by_its_own_handler_goes_to_the_scope_around() {
+        publish("ErrorAgain", ERROR_AGAIN, "steps/RaiseBad.java", RAISE_BAD);
+
+        String instanceId = startProcess("ErrorAgain");
+
+        assertThat(activities(instanceId)).containsExactly("decide");
+        assertThat(processEngine.getHistoryService()
+                                .createHistoricActivityInstanceQuery()
+                                .processInstanceId(instanceId)
+                                .activityId("repair")
+                                .count()).describedAs("the handler ran once")
+                                         .isEqualTo(1);
+    }
+
+    @AfterEach
+    void cleanup() {
+        if (repository.hasCollection(PROJECT_PATH)) {
+            repository.removeCollection(PROJECT_PATH);
+            synchronizationProcessor.forceProcessSynchronizers();
+        }
+    }
+
+    private void publish(String processKey, String bpmn, String... delegate) {
+        if (delegate.length > 0) {
+            write(delegate[0], delegate[1], "text/x-java");
+        }
+        write(processKey + ".bpmn", bpmn, "application/xml");
+        synchronizationProcessor.forceProcessSynchronizers();
+    }
+
+    private void write(String path, String content, String contentType) {
+        repository.createResource(PROJECT_PATH + "/" + path, content.getBytes(StandardCharsets.UTF_8), false, contentType, true);
+    }
+
+    private String startProcess(String processKey) {
+        String body = "{\"processDefinitionKey\":\"" + processKey + "\",\"businessKey\":\"" + PROJECT + "\",\"parameters\":\"{}\"}";
+        return restAssuredExecutor.executeWithResult(() -> given().contentType(ContentType.JSON)
+                                                                  .body(body)
+                                                                  .when()
+                                                                  .post("/services/bpm/bpm-processes/instance")
+                                                                  .then()
+                                                                  .statusCode(200)
+                                                                  .extract()
+                                                                  .asString());
+    }
+
+    private List<String> activities(String instanceId) {
+        return processEngine.getRuntimeService()
+                            .getActiveActivityIds(instanceId);
+    }
+
+    private static final String RAISE_BAD = """
+            package steps;
+
+            public class RaiseBad implements org.flowable.engine.delegate.JavaDelegate {
+                @Override
+                public void execute(org.flowable.engine.delegate.DelegateExecution execution) {
+                    throw new org.flowable.engine.delegate.BpmnError("bad");
+                }
+            }
+            """;
+
+    private static final String ERROR_AGAIN = """
+            <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:flowable="http://flowable.org/bpmn"
+                targetNamespace="http://www.flowable.org/processdef">
+              <error id="bad" errorCode="bad"/>
+              <process id="ErrorAgain" name="ErrorAgain" isExecutable="true">
+                <startEvent id="start"/>
+                <subProcess id="part">
+                  <startEvent id="partStart"/>
+                  <serviceTask id="work" flowable:class="steps.RaiseBad"/>
+                  <endEvent id="partEnd"/>
+                  <sequenceFlow id="partStart_work" sourceRef="partStart" targetRef="work"/>
+                  <sequenceFlow id="work_partEnd" sourceRef="work" targetRef="partEnd"/>
+                  <subProcess id="handler" triggeredByEvent="true">
+                    <startEvent id="caught"><errorEventDefinition errorRef="bad"/></startEvent>
+                    <serviceTask id="repair" flowable:class="steps.RaiseBad"/>
+                    <endEvent id="repaired"/>
+                    <sequenceFlow id="caught_repair" sourceRef="caught" targetRef="repair"/>
+                    <sequenceFlow id="repair_repaired" sourceRef="repair" targetRef="repaired"/>
+                  </subProcess>
+                </subProcess>
+                <boundaryEvent id="outer" attachedToRef="part"><errorEventDefinition errorRef="bad"/></boundaryEvent>
+                <userTask id="decide" name="decide" flowable:candidateGroups="ADMINISTRATOR"/>
+                <endEvent id="end"/>
+                <sequenceFlow id="start_part" sourceRef="start" targetRef="part"/>
+                <sequenceFlow id="part_end" sourceRef="part" targetRef="end"/>
+                <sequenceFlow id="outer_decide" sourceRef="outer" targetRef="decide"/>
+                <sequenceFlow id="decide_end" sourceRef="decide" targetRef="end"/>
+              </process>
+            </definitions>
+            """;
+
+}
