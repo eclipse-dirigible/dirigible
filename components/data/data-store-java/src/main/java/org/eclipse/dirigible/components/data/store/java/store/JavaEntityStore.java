@@ -170,9 +170,9 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                                                       .openSession(),
                 new EventOutbox.Collector(outbox), after, given);
         UNIT_OF_WORK.set(unit);
+        R result;
+        EventOutbox.Batch batch;
         try {
-            R result;
-            EventOutbox.Batch batch;
             try {
                 result = work.get();
                 requireNoSwallowedFailure(unit.transaction);
@@ -188,12 +188,14 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
                 requireNoConcurrentWrite(ex);
                 throw ex;
             }
-            batch.dispatch();
-            return result;
         } finally {
             UNIT_OF_WORK.remove();
             unit.session.close();
         }
+        // Only now: the hand-off may wait for the broker, and does so only on a thread that has no unit
+        // open and so no pooled connection (#9829).
+        batch.dispatch();
+        return result;
     }
 
     /**
@@ -523,6 +525,16 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      */
     @Override
     public boolean isInUnitOfWork() {
+        return isUnitOpenOnThread();
+    }
+
+    /**
+     * {@link #isInUnitOfWork()} for the outbox, which the store is built on and so cannot ask it: a
+     * thread with an open unit holds the unit's pooled connection.
+     *
+     * @return {@code true} while a unit of work is open on this thread
+     */
+    public static boolean isUnitOpenOnThread() {
         return UNIT_OF_WORK.get() != null;
     }
 
