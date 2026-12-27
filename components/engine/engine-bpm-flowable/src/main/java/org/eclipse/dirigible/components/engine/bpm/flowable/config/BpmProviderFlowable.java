@@ -1631,10 +1631,14 @@ public class BpmProviderFlowable implements BpmProvider {
         // retrying one - an asynchronous task behind a loop or a fan-in - which would take a further
         // per-activity execution query to tell apart.
         Map<String, Integer> pendingJobs = countByElementId(getPendingJobs(processInstanceId));
-        Map<String, Integer> deadLetterJobs = countByElementId(processEngine.getManagementService()
-                                                                            .createDeadLetterJobQuery()
-                                                                            .processInstanceId(processInstanceId)
-                                                                            .list());
+        List<Job> deadLetterJobs = processEngine.getManagementService()
+                                                .createDeadLetterJobQuery()
+                                                .processInstanceId(processInstanceId)
+                                                .list();
+        // An item of a multi-instance step stays active when its job is dead-lettered (#9900): it is
+        // counted as failed only.
+        failedYetActive(processInstanceId, deadLetterJobs).forEach(
+                activityId -> activeExecutions.computeIfPresent(activityId, (id, tokens) -> tokens > 1 ? tokens - 1 : null));
 
         Map<String, ActivityStatusData> statuses = new HashMap<>();
         activeExecutions.forEach((activityId, tokens) -> statusOf(statuses, activityId).positive = tokens);
@@ -1642,11 +1646,24 @@ public class BpmProviderFlowable implements BpmProvider {
             ActivityStatusData status = statusOf(statuses, activityId);
             status.positive = Math.max(status.positive, jobs);
         });
-        deadLetterJobs.forEach((activityId, jobs) -> statusOf(statuses, activityId).negative = jobs);
+        countByElementId(deadLetterJobs).forEach((activityId, jobs) -> statusOf(statuses, activityId).negative = jobs);
         activeExecutions.keySet()
                         .forEach(activityId -> countAnswers(processInstance, activityId, statusOf(statuses, activityId)));
 
         return statuses;
+    }
+
+    private List<String> failedYetActive(String processInstanceId, List<Job> deadLetterJobs) {
+        if (deadLetterJobs.isEmpty()) {
+            return List.of();
+        }
+        Set<String> failedExecutionIds = deadLetterJobs.stream()
+                                                       .map(Job::getExecutionId)
+                                                       .collect(Collectors.toSet());
+        return activeExecutions(Set.of(processInstanceId)).stream()
+                                                          .filter(execution -> failedExecutionIds.contains(execution.getId()))
+                                                          .map(Execution::getActivityId)
+                                                          .toList();
     }
 
     /**

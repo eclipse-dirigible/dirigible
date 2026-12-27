@@ -118,6 +118,8 @@ public class BpmFlowableConfig {
         applyJobLockTimes(config);
         // A job always releases its process instance, also when the instance changed under it (#9710).
         InstanceReleasingAsyncRunnable.register(config);
+        // An item of a multi-instance step whose job failed stays open until it has run (#9900).
+        MultiInstanceFailedJobCommandFactory.register(config);
         config.setApplicationContext(applicationContext);
 
         config.setProcessDiagramGenerator(new DirigibleProcessDiagramGenerator());
