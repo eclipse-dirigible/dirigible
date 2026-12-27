@@ -155,6 +155,30 @@ class BpmnShapesTest {
         assertEquals(List.of(), check(path(BOOK + handlerTask("undoBook"), "book")), "nothing throws the compensation");
     }
 
+    @Test
+    void aReceiveTaskThatNamesAnUndeclaredMessage() {
+        Finding finding = only(receive("messageRef=\"paid\""));
+
+        assertEquals("wait", finding.elementId());
+        assertNames(finding, LOCATION, "[wait]", "[paid]", "<message id=\"paid\"");
+        assertTrue(finding.line() > 0, "the line of the element in its file");
+    }
+
+    @Test
+    void aReceiveTaskWithADeclaredMessageOrNoneIsLeftAlone() {
+        assertEquals(List.of(), check(receive("")));
+        for (String messageRef : List.of("paid", "tns:paid")) {
+            String declared = ShapeEngine.definition(receive("messageRef=\"" + messageRef + "\""))
+                                         .replaceFirst("<process ",
+                                                 "<message id=\"paid\" name=\"Paid\"/><process xmlns:tns=\"http://www.flowable.org/processdef\" ");
+            assertEquals(List.of(), checkFile(declared), messageRef);
+        }
+    }
+
+    private static String receive(String attributes) {
+        return path("<receiveTask id=\"wait\" " + attributes + "/>", "wait");
+    }
+
     private static Finding only(String body) {
         List<Finding> findings = check(body);
         assertEquals(1, findings.size(), findings.toString());
@@ -162,8 +186,11 @@ class BpmnShapesTest {
     }
 
     private static List<Finding> check(String body) {
-        InputStreamSource source = new InputStreamSource(new ByteArrayInputStream(ShapeEngine.definition(body)
-                                                                                             .getBytes(StandardCharsets.UTF_8)));
+        return checkFile(ShapeEngine.definition(body));
+    }
+
+    private static List<Finding> checkFile(String xml) {
+        InputStreamSource source = new InputStreamSource(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
         return BpmnShapes.check(LOCATION, new BpmnXMLConverter().convertToBpmnModel(source, true, true));
     }
 

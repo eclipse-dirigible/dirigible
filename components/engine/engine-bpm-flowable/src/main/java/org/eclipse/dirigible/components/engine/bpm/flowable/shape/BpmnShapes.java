@@ -72,6 +72,7 @@ public final class BpmnShapes {
         for (Process process : model.getProcesses()) {
             checkExclusive(location, process, findings);
             checkCompensation(location, process, findings);
+            checkReceivedMessages(location, model, process, findings);
         }
         return findings;
     }
@@ -138,6 +139,25 @@ public final class BpmnShapes {
 
     private static boolean compensatesBesideTheThrow(Activity activity) {
         return activity.isForCompensation() && (activity.isAsynchronous() || activity instanceof SubProcess);
+    }
+
+    // Messages
+
+    /** The engine refuses a catch event with the same mistake and says nothing about a receive task. */
+    private static void checkReceivedMessages(String location, BpmnModel model, Process process, List<Finding> findings) {
+        for (ReceiveTask task : process.findFlowElementsOfType(ReceiveTask.class, true)) {
+            String messageRef = task.getAttributeValue(null, "messageRef");
+            if (messageRef != null && !messageRef.isBlank() && !model.containsMessageId(localPart(messageRef))) {
+                findings.add(finding(location, task,
+                        "it waits for message [" + messageRef
+                                + "], which the file does not declare. Declare it beside the process, <message id=\""
+                                + localPart(messageRef) + "\" name=\"...\"/>, or correct the messageRef."));
+            }
+        }
+    }
+
+    private static String localPart(String reference) {
+        return reference.substring(reference.indexOf(':') + 1);
     }
 
     // Compensation

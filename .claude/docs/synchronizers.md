@@ -46,6 +46,7 @@ This does **not** retire `RegistryMutationTracker`: a pass is now scheduled whil
   - A compensation thrown two or more subprocess levels above the activity (flowable#2722).
   - A compensate end event in a subprocess that would have to undo another subprocess (above).
   - A handler associated with a subprocess: it never runs, the engine undoes a subprocess by running the handlers of the activities in it.
+  - A receive task whose `messageRef` names no `<message>` of the file; the engine refuses only a catch event with that mistake (#9904).
 - **The entries are derived from the stored artefacts** in `finishing()`: on the first pass after a start, then after every change of a `.bpmn`. An entry that still applies is not written again, so its status stays.
 - **An instance left open** (by an earlier version, or by two paths that no exclusive step separates, such as two user tasks or two call activities completed together) has `nothingToWaitFor` in the instance listing and a badge on the Processes page: it, or a subprocess in it, has no execution below it. It is shown, never ended, and only when it is certain, because an operator may delete an instance for it. Not looked at, although some may be stuck: a subprocess that is an item of a multi-instance (a finished item keeps its execution, without a path, until the last one is done), an asynchronous or ad-hoc one, and a called process with `flowable:completeAsync` (the job that ends it is the caller's).
 
