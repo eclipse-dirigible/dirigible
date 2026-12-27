@@ -75,6 +75,27 @@
             "collection": "taskRows"
         },
         {
+            "location": "/template-application-events-java/events/RowFlowRows.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{handler}}.java",
+            "engine": "velocity",
+            "collection": "rowFlows"
+        },
+        {
+            "location": "/template-application-events-java/events/RowFlowOpen.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{openHandler}}.java",
+            "engine": "velocity",
+            "collection": "rowFlows"
+        },
+        {
+            "location": "/template-application-events-java/events/RowFlowDeleted.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{deletedHandler}}.java",
+            "engine": "velocity",
+            "collection": "rowFlows"
+        },
+        {
             "location": "/template-application-events-java/events/TimerLoader.java.template",
             "action": "generate",
             "rename": "gen/events/{{javaGenFolderName}}/{{handler}}.java",

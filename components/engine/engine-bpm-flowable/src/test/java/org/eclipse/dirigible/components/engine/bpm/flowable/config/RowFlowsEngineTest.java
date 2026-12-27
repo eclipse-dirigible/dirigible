@@ -1,0 +1,551 @@
+/*
+ * Copyright (c) 2010-2026 Eclipse Dirigible contributors
+ *
+ * All rights reserved. This program and the accompanying materials are made available under the
+ * terms of the Eclipse Public License v2.0 which accompanies this distribution, and is available at
+ * http://www.eclipse.org/legal/epl-v20.html
+ *
+ * SPDX-FileCopyrightText: Eclipse Dirigible contributors SPDX-License-Identifier: EPL-2.0
+ */
+package org.eclipse.dirigible.components.engine.bpm.flowable.config;
+
+import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import org.eclipse.dirigible.components.api.security.UserFacade;
+import org.eclipse.dirigible.components.base.callable.CallableResultAndException;
+import org.eclipse.dirigible.components.base.context.OriginatingUser;
+import org.eclipse.dirigible.components.base.spring.BeanProvider;
+import org.eclipse.dirigible.components.base.tenant.Tenant;
+import org.eclipse.dirigible.components.base.tenant.TenantConfigurationScope;
+import org.eclipse.dirigible.components.base.tenant.TenantContext;
+import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.ResilientActivityBehaviorFactory;
+import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.ResilientClassDelegateFactory;
+import org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService;
+import org.eclipse.dirigible.components.engine.bpm.flowable.service.PrincipalType;
+import org.eclipse.dirigible.repository.api.IRepository;
+import org.flowable.engine.ProcessEngine;
+import org.flowable.engine.delegate.DelegateExecution;
+import org.flowable.engine.delegate.JavaDelegate;
+import org.flowable.engine.impl.bpmn.parser.factory.DefaultListenerFactory;
+import org.flowable.engine.impl.cfg.StandaloneInMemProcessEngineConfiguration;
+import org.flowable.engine.runtime.ProcessInstance;
+import org.flowable.job.api.Job;
+import org.flowable.task.api.Task;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
+import org.springframework.beans.factory.NoSuchBeanDefinitionException;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.ApplicationContext;
+
+/**
+ * A flow run once per row (issue #9891) against a REAL Flowable engine (in-memory, async executor
+ * on), in the shape the intent generator emits: what one row's variables, failure, retry, error
+ * route and deletion do to the others, and how the step ends.
+ */
+class RowFlowsEngineTest {
+
+    private static final String TENANT_ID = "row-flows-tenant";
+    private static final Duration PATIENCE = Duration.ofSeconds(20);
+    private static final ThreadLocal<String> CURRENT_TENANT = new ThreadLocal<>();
+
+    private static volatile List<Integer> rows = List.of();
+    /** The rows whose work fails. */
+    private static final Set<Integer> FAILING = ConcurrentHashMap.newKeySet();
+    /** The rows that are deleted before their flow starts. */
+    private static final Set<Integer> GONE = ConcurrentHashMap.newKeySet();
+    /** The rows worked on, each with the tenant scope its delegate ran in. */
+    private static final List<String> WORKED = new CopyOnWriteArrayList<>();
+    /** The result each instance went on with. */
+    private static final List<String> DECIDED = new CopyOnWriteArrayList<>();
+
+    private static ProcessEngine engine;
+    private static BpmProviderFlowable provider;
+    private static BpmService bpmService;
+
+    /** Stands for the generated delegate before the step. */
+    public static class PublishRows implements JavaDelegate {
+
+        @Override
+        public void execute(DelegateExecution execution) {
+            RowFlows.publish(execution, "lines", rows);
+        }
+    }
+
+    /** Stands for the generated first delegate of a row's flow. */
+    public static class EnterRow implements JavaDelegate {
+
+        @Override
+        public void execute(DelegateExecution execution) {
+            int row = RowFlows.rowOf(execution, "lines")
+                              .intValue();
+            Map<String, Object> record = new HashMap<>();
+            record.put("Id", GONE.contains(row) ? null : row);
+            record.put("__entityId", String.valueOf(row));
+            RowFlows.enter(execution, record, List.of("note"));
+        }
+    }
+
+    /** Stands for the author's work on a row. */
+    public static class Work implements JavaDelegate {
+
+        @Override
+        public void execute(DelegateExecution execution) {
+            int row = (Integer) execution.getVariable("Id");
+            if (FAILING.contains(row)) {
+                throw new IllegalStateException("row " + row + " is out of stock");
+            }
+            execution.setVariable("note", "note of " + row);
+            WORKED.add(row + "@" + CURRENT_TENANT.get());
+        }
+    }
+
+    /** Stands for the step after the rows. */
+    public static class Decided implements JavaDelegate {
+
+        @Override
+        public void execute(DelegateExecution execution) {
+            DECIDED.add(execution.getVariable("linesResult") + "/" + execution.getVariable("Id") + "/" + execution.getVariable("note"));
+        }
+    }
+
+    private static String process(String key, String retry, boolean confirm, boolean onError) {
+        return """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:flowable="http://flowable.org/bpmn" targetNamespace="http://www.flowable.org/processdef">
+                  <error id="err" errorCode="INTENT_STEP_FAILED"></error>
+                  <process id="%1$s" name="Lines" isExecutable="true">
+                    <startEvent id="start"></startEvent>
+                    <serviceTask id="linesRows" flowable:async="true" flowable:class="%2$s"></serviceTask>
+                    <subProcess id="lines">
+                      <multiInstanceLoopCharacteristics isSequential="false" flowable:collection="${linesRows}" flowable:elementVariable="linesRow"></multiInstanceLoopCharacteristics>
+                      <startEvent id="linesStart"></startEvent>
+                      <serviceTask id="linesOpen" flowable:async="true" flowable:class="%3$s"></serviceTask>
+                      <exclusiveGateway id="linesFound" default="g2"></exclusiveGateway>
+                      <serviceTask id="reserve" flowable:async="true" flowable:class="%4$s">
+                        <extensionElements>%6$s</extensionElements>
+                      </serviceTask>
+                      %8$s
+                      <userTask id="ask" flowable:assignee="ask-${Id}">
+                        <extensionElements>
+                          <flowable:property name="taskActions" value="again"></flowable:property>
+                          <flowable:property name="taskWrites" value="Quantity"></flowable:property>
+                        </extensionElements>
+                      </userTask>
+                      <exclusiveGateway id="confirmed" default="c2"></exclusiveGateway>
+                      <userTask id="confirm" flowable:assignee="confirm-${Id}">
+                        <extensionElements>
+                          <flowable:property name="taskActions" value="ok"></flowable:property>
+                          <flowable:property name="taskWrites" value=""></flowable:property>
+                          <flowable:property name="taskSeparateFrom" value="ask,confirm"></flowable:property>
+                        </extensionElements>
+                      </userTask>
+                      <serviceTask id="linesDone" flowable:async="true" flowable:expression="${RowFlows.completed(execution, 'lines')}"></serviceTask>
+                      <endEvent id="linesEnd"></endEvent>
+                      <sequenceFlow id="r1" sourceRef="linesStart" targetRef="linesOpen"></sequenceFlow>
+                      <sequenceFlow id="r2" sourceRef="linesOpen" targetRef="linesFound"></sequenceFlow>
+                      <sequenceFlow id="g1" sourceRef="linesFound" targetRef="linesEnd"><conditionExpression><![CDATA[${Id == null}]]></conditionExpression></sequenceFlow>
+                      <sequenceFlow id="g2" sourceRef="linesFound" targetRef="reserve"></sequenceFlow>
+                      <sequenceFlow id="r3" sourceRef="reserve" targetRef="confirmed"></sequenceFlow>
+                      <sequenceFlow id="r4" sourceRef="ask" targetRef="reserve"></sequenceFlow>
+                      <sequenceFlow id="c1" sourceRef="confirmed" targetRef="confirm"><conditionExpression><![CDATA[${%7$s}]]></conditionExpression></sequenceFlow>
+                      <sequenceFlow id="c2" sourceRef="confirmed" targetRef="linesDone"></sequenceFlow>
+                      <sequenceFlow id="c3" sourceRef="confirm" targetRef="linesDone"></sequenceFlow>
+                      <sequenceFlow id="c4" sourceRef="linesDone" targetRef="linesEnd"></sequenceFlow>
+                    </subProcess>
+                    <serviceTask id="decided" flowable:async="true" flowable:class="%5$s"></serviceTask>
+                    <userTask id="activate" name="Activate">
+                      <extensionElements>
+                        <flowable:property name="taskSeparateFrom" value="confirm"></flowable:property>
+                      </extensionElements>
+                    </userTask>
+                    <endEvent id="end"></endEvent>
+                    <sequenceFlow id="f1" sourceRef="start" targetRef="linesRows"></sequenceFlow>
+                    <sequenceFlow id="f2" sourceRef="linesRows" targetRef="lines"></sequenceFlow>
+                    <sequenceFlow id="f3" sourceRef="lines" targetRef="decided"></sequenceFlow>
+                    <sequenceFlow id="f4" sourceRef="decided" targetRef="activate"></sequenceFlow>
+                    <sequenceFlow id="f5" sourceRef="activate" targetRef="end"></sequenceFlow>
+                  </process>
+                </definitions>
+                """.formatted(
+                key, PublishRows.class.getName(), EnterRow.class.getName(), Work.class.getName(), Decided.class.getName(),
+                "<flowable:failedJobRetryTimeCycle>" + retry + "</flowable:failedJobRetryTimeCycle>", confirm,
+                onError ? """
+                        <boundaryEvent id="reserveFailed" attachedToRef="reserve" cancelActivity="true"><errorEventDefinition errorRef="err"></errorEventDefinition></boundaryEvent>
+                        <sequenceFlow id="b1" sourceRef="reserveFailed" targetRef="ask"></sequenceFlow>
+                        """
+                        : "");
+    }
+
+    @BeforeAll
+    @SuppressWarnings("unchecked")
+    static void startEngine() {
+        new BeanProvider().setApplicationContext(platformContext());
+        StandaloneInMemProcessEngineConfiguration configuration = new StandaloneInMemProcessEngineConfiguration();
+        configuration.setJdbcUrl("jdbc:h2:mem:row-flows-test;DB_CLOSE_DELAY=1000;LOCK_TIMEOUT=10000");
+        configuration.setCustomPreVariableTypes(List.of(new SimpleCollectionVariableType()));
+        configuration.setCustomJobHandlers(List.of(new RowWithdrawalJobHandler()));
+        configuration.setBeans(Map.of(RowFlows.BEAN_NAME, new RowFlows()));
+        ResilientClassDelegateFactory classDelegateFactory = new ResilientClassDelegateFactory();
+        configuration.setActivityBehaviorFactory(new ResilientActivityBehaviorFactory(classDelegateFactory));
+        configuration.setListenerFactory(new DefaultListenerFactory(classDelegateFactory));
+        TaskCompletionLock.register(configuration);
+        TaskRowsAnswers.register(configuration);
+        configuration.setAsyncExecutorActivate(true);
+        configuration.getAsyncExecutorConfiguration()
+                     .setDefaultAsyncJobAcquireWaitTime(Duration.ofMillis(100));
+        configuration.getAsyncExecutorConfiguration()
+                     .setDefaultTimerJobAcquireWaitTime(Duration.ofMillis(100));
+        engine = configuration.buildProcessEngine();
+        deploy("plain", process("plain", "R1/PT1S", false, false));
+        deploy("routed", process("routed", "R2/PT1S", false, true));
+        deploy("perPerson", process("perPerson", "R1/PT1S", true, false));
+
+        Tenant tenant = mock(Tenant.class);
+        when(tenant.getId()).thenReturn(TENANT_ID);
+        TenantContext tenantContext = mock(TenantContext.class);
+        when(tenantContext.getCurrentTenant()).thenReturn(tenant);
+        provider = new BpmProviderFlowable(mock(IRepository.class), tenantContext, mock(FlowableArtefactsValidator.class), engine);
+        bpmService = new BpmService(mock(ObjectProvider.class), provider, mock(ObjectProvider.class));
+    }
+
+    @AfterAll
+    static void stopEngine() {
+        if (engine != null) {
+            engine.close();
+        }
+        new BeanProvider().setApplicationContext(null);
+    }
+
+    @BeforeEach
+    void reset() {
+        FAILING.clear();
+        GONE.clear();
+        WORKED.clear();
+        DECIDED.clear();
+    }
+
+    @Test
+    void everyRowRunsItsOwnFlowInTheTenantAndLeavesTheDocumentsVariablesAlone() {
+        ProcessInstance instance = start("plain", 1, 2, 3, 4, 5);
+
+        awaitTask(instance, "activate");
+        List<String> worked = new ArrayList<>(WORKED);
+        Collections.sort(worked);
+        assertEquals(List.of("1@" + TENANT_ID, "2@" + TENANT_ID, "3@" + TENANT_ID, "4@" + TENANT_ID, "5@" + TENANT_ID), worked);
+        assertEquals(List.of("complete/7/null"), DECIDED, "the document's key is untouched and no row's note reached it");
+    }
+
+    @Test
+    void noRowsPassAtOnce() {
+        ProcessInstance instance = start("plain");
+
+        awaitTask(instance, "activate");
+        assertEquals(List.of("exhausted/7/null"), DECIDED);
+        assertTrue(WORKED.isEmpty());
+    }
+
+    @Test
+    void aFailedRowIsOneFailedJobAndHoldsUpNobodyElse() {
+        FAILING.add(2);
+        ProcessInstance instance = start("plain", 1, 2, 3);
+
+        Job failed = await().atMost(PATIENCE)
+                            .until(() -> deadLetter(instance), jobs -> jobs.size() == 1)
+                            .get(0);
+        await().atMost(PATIENCE)
+               .until(() -> WORKED.size() == 2);
+        assertEquals("reserve", failed.getElementId());
+        assertTrue(DECIDED.isEmpty(), "the step waits for its failed row");
+
+        FAILING.clear();
+        engine.getManagementService()
+              .moveDeadLetterJobToExecutableJob(failed.getId(), 1);
+
+        awaitTask(instance, "activate");
+        assertEquals(3, WORKED.size());
+        assertEquals(List.of("complete/7/null"), DECIDED);
+    }
+
+    @Test
+    void retriedThenAskedAndBack() {
+        FAILING.addAll(List.of(2, 3));
+        ProcessInstance instance = start("routed", 1, 2, 3);
+
+        await().atMost(PATIENCE)
+               .until(() -> tasks(instance), tasks -> tasks.size() == 2);
+        assertEquals(List.of("ask-2", "ask-3"), assignees(instance));
+        assertEquals("row 2 is out of stock", engine.getTaskService()
+                                                    .getVariable(taskOf(instance, "ask-2"), "__errorMessage"));
+        assertEquals("row 3 is out of stock", engine.getTaskService()
+                                                    .getVariable(taskOf(instance, "ask-3"), "__errorMessage"));
+        FAILING.remove(2);
+        complete(taskOf(instance, "ask-2"), "ann", Map.of("action", "again", "Quantity", 5));
+        await().atMost(PATIENCE)
+               .until(() -> WORKED.size() == 2);
+        assertNull(engine.getTaskService()
+                         .getVariable(taskOf(instance, "ask-3"), "Quantity"),
+                "one row's answer is not the other's");
+        assertFalse(engine.getRuntimeService()
+                          .hasVariable(instance.getId(), "action"));
+        FAILING.clear();
+        complete(taskOf(instance, "ask-3"), "ann", Map.of("action", "again"));
+
+        awaitTask(instance, "activate");
+        assertTrue(deadLetter(instance).isEmpty());
+        assertEquals(List.of("complete/7/null"), DECIDED);
+    }
+
+    @Test
+    void aDeletedRowEndsItsFlowWhereverItStands() {
+        FAILING.addAll(List.of(2, 3));
+        ProcessInstance instance = start("routed", 1, 2, 3);
+        await().atMost(PATIENCE)
+               .until(() -> tasks(instance), tasks -> tasks.size() == 2);
+
+        assertTrue(provider.withdrawRowFlow(instance.getId(), "lines", 2));
+        await().atMost(PATIENCE)
+               .until(() -> assignees(instance), List.of("ask-3")::equals);
+        assertFalse(provider.withdrawRowFlow(instance.getId(), "lines", 9), "a row added later has no flow");
+        assertTrue(provider.withdrawRowFlow(instance.getId(), "lines", 3));
+
+        awaitTask(instance, "activate");
+        assertFalse(provider.withdrawRowFlow(instance.getId(), "lines", 3), "the step is over");
+        assertEquals(List.of("complete/7/null"), DECIDED, "the first row went through");
+    }
+
+    @Test
+    void aDeletedRowWithAFailedJobEndsToo() {
+        FAILING.add(1);
+        ProcessInstance instance = start("plain", 1);
+        await().atMost(PATIENCE)
+               .until(() -> deadLetter(instance), jobs -> jobs.size() == 1);
+
+        assertTrue(provider.withdrawRowFlow(instance.getId(), "lines", 1));
+
+        awaitTask(instance, "activate");
+        assertTrue(deadLetter(instance).isEmpty());
+        assertEquals(List.of("exhausted/7/null"), DECIDED);
+    }
+
+    @Test
+    void aRowGoneBeforeItsFlowStartsIsPassedOver() {
+        GONE.addAll(List.of(1, 2));
+        ProcessInstance instance = start("plain", 1, 2);
+
+        awaitTask(instance, "activate");
+        assertTrue(WORKED.isEmpty());
+        assertEquals(List.of("exhausted/7/null"), DECIDED);
+    }
+
+    /** The Inbox names a row's task by the row, from the variables it lists the task with. */
+    @Test
+    void theInboxListsARowsTaskWithTheRowsLocators() {
+        ProcessInstance instance = start("perPerson", 1, 2);
+        await().atMost(PATIENCE)
+               .until(() -> tasks(instance), tasks -> tasks.size() == 2);
+
+        for (int row = 1; row <= 2; row++) {
+            try (MockedStatic<UserFacade> user = mockStatic(UserFacade.class)) {
+                user.when(UserFacade::getUserRoles)
+                    .thenReturn(List.of("clerk"));
+                user.when(UserFacade::getName)
+                    .thenReturn("confirm-" + row);
+                List<Task> page = provider.getTaskService()
+                                          .findTasksWithProcessVariables(PrincipalType.ASSIGNEE, 0, 10);
+                List<Task> ofInstance = provider.getTaskService()
+                                                .findTasksWithProcessVariables(instance.getId(), PrincipalType.ASSIGNEE);
+                for (List<Task> listing : List.of(page, ofInstance)) {
+                    Map<String, Object> variables = listing.stream()
+                                                           .filter(task -> instance.getId()
+                                                                                   .equals(task.getProcessInstanceId()))
+                                                           .findFirst()
+                                                           .orElseThrow()
+                                                           .getProcessVariables();
+                    assertEquals(String.valueOf(row), variables.get("__entityId"));
+                    assertEquals(List.of("1", "2"), variables.get("linesRows"), "what the row does not name itself stays the document's");
+                }
+            }
+        }
+    }
+
+    @Test
+    void separationIsPerRowInsideAndOverAllRowsAfter() {
+        ProcessInstance instance = start("perPerson", 1, 2);
+        await().atMost(PATIENCE)
+               .until(() -> tasks(instance), tasks -> tasks.size() == 2);
+        complete(taskOf(instance, "confirm-1"), "ann", Map.of("action", "ok"));
+        assertTrue(provider.getSeparation(taskOf(instance, "confirm-2"), "ann")
+                           .isEmpty(),
+                "answering one row does not keep a person off another");
+        complete(taskOf(instance, "confirm-2"), "bob", Map.of("action", "ok"));
+
+        String activate = awaitTask(instance, "activate").getId();
+        assertTrue(provider.getSeparation(activate, "ann")
+                           .isPresent());
+        assertTrue(provider.getSeparation(activate, "bob")
+                           .isPresent());
+        assertTrue(provider.getSeparation(activate, "cid")
+                           .isEmpty());
+    }
+
+    /** All rows are answered at the same moment: the step still ends, once. */
+    @Test
+    void rowsEndingTogetherEndTheStepOnce() throws Exception {
+        int people = 6;
+        ProcessInstance instance = start("perPerson", 1, 2, 3, 4, 5, 6);
+        await().atMost(PATIENCE)
+               .until(() -> tasks(instance), tasks -> tasks.size() == people);
+        ExecutorService threads = Executors.newFixedThreadPool(people);
+        CountDownLatch together = new CountDownLatch(1);
+        try {
+            List<Future<?>> answers = new ArrayList<>();
+            for (int row = 1; row <= people; row++) {
+                String task = taskOf(instance, "confirm-" + row);
+                String user = "user" + row;
+                answers.add(threads.submit(() -> {
+                    together.await();
+                    complete(task, user, Map.of("action", "ok"));
+                    return null;
+                }));
+            }
+            together.countDown();
+            for (Future<?> answer : answers) {
+                answer.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            threads.shutdownNow();
+        }
+
+        String activate = awaitTask(instance, "activate").getId();
+        assertEquals(List.of("complete/7/null"), DECIDED);
+        for (int row = 1; row <= people; row++) {
+            assertTrue(provider.getSeparation(activate, "user" + row)
+                               .isPresent(),
+                    "nobody who answered is lost");
+        }
+        engine.getTaskService()
+              .complete(activate);
+        assertEquals(0, engine.getRuntimeService()
+                              .createExecutionQuery()
+                              .processInstanceId(instance.getId())
+                              .count());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static ApplicationContext platformContext() {
+        TenantContext tenantContext = mock(TenantContext.class);
+        when(tenantContext.execute(anyString(), any(CallableResultAndException.class))).thenAnswer(invocation -> {
+            String previous = CURRENT_TENANT.get();
+            CURRENT_TENANT.set(invocation.getArgument(0));
+            try {
+                return invocation.<CallableResultAndException<Object, Throwable>>getArgument(1)
+                                 .call();
+            } finally {
+                CURRENT_TENANT.set(previous);
+            }
+        });
+        TenantConfigurationScope configurationScope = mock(TenantConfigurationScope.class);
+        when(configurationScope.executeWithTenantOverrides(any(CallableResultAndException.class))).thenAnswer(
+                invocation -> invocation.<CallableResultAndException<Object, Throwable>>getArgument(0)
+                                        .call());
+        ApplicationContext context = mock(ApplicationContext.class);
+        when(context.getBean(any(Class.class))).thenAnswer(invocation -> {
+            Class<?> type = invocation.getArgument(0);
+            if (type == TenantContext.class) {
+                return tenantContext;
+            }
+            if (type == TenantConfigurationScope.class) {
+                return configurationScope;
+            }
+            throw new NoSuchBeanDefinitionException(type);
+        });
+        return context;
+    }
+
+    private static ProcessInstance start(String key, Integer... published) {
+        rows = List.of(published);
+        return engine.getRuntimeService()
+                     .startProcessInstanceByKeyAndTenantId(key, Map.of("Id", 7, "__entityId", "7"), TENANT_ID);
+    }
+
+    private static Task awaitTask(ProcessInstance instance, String step) {
+        return await().atMost(PATIENCE)
+                      .until(() -> engine.getTaskService()
+                                         .createTaskQuery()
+                                         .processInstanceId(instance.getId())
+                                         .taskDefinitionKey(step)
+                                         .singleResult(),
+                              task -> task != null);
+    }
+
+    private static List<Task> tasks(ProcessInstance instance) {
+        return engine.getTaskService()
+                     .createTaskQuery()
+                     .processInstanceId(instance.getId())
+                     .list();
+    }
+
+    private static List<String> assignees(ProcessInstance instance) {
+        return tasks(instance).stream()
+                              .map(Task::getAssignee)
+                              .sorted()
+                              .toList();
+    }
+
+    private static String taskOf(ProcessInstance instance, String login) {
+        return engine.getTaskService()
+                     .createTaskQuery()
+                     .processInstanceId(instance.getId())
+                     .taskAssignee(login)
+                     .singleResult()
+                     .getId();
+    }
+
+    private static List<Job> deadLetter(ProcessInstance instance) {
+        return engine.getManagementService()
+                     .createDeadLetterJobQuery()
+                     .processInstanceId(instance.getId())
+                     .list();
+    }
+
+    private static void complete(String task, String login, Map<String, Object> variables) {
+        try (OriginatingUser.Binding user = OriginatingUser.bind(login)) {
+            bpmService.completeTask(task, variables);
+        }
+    }
+
+    private static void deploy(String key, String xml) {
+        engine.getRepositoryService()
+              .createDeployment()
+              .tenantId(TENANT_ID)
+              .addString(key + ".bpmn20.xml", xml)
+              .deploy();
+    }
+}

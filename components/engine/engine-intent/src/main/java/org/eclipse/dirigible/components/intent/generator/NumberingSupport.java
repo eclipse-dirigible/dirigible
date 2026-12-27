@@ -140,7 +140,7 @@ final class NumberingSupport {
         }
         String statusProperty = IntentNaming.pascalCase(status.getName());
         String stampClass = entity.getName() + "NumberStamp";
-        for (ProcessIntent process : model.getProcesses()) {
+        for (ProcessIntent process : RowFlowSupport.scopes(model)) {
             if (!entity.getName()
                        .equals(TriggerSupport.triggerEntity(process))) {
                 continue;

@@ -81,9 +81,9 @@ public enum DirigibleConfig {
                                                                                                          .subgroup("process")), //
 
     /**
-     * The most rows a process step that asks a task per row of a related entity - an intent's
-     * {@code forEach} - may have. A step with more fails with a message naming this key instead of
-     * filling the Inbox.
+     * The most rows a process step that asks a task, or runs a chain of steps, per row of a related
+     * entity - an intent's {@code forEach} - may have. A step with more fails with a message naming
+     * this key instead of filling the Inbox.
      */
     BPM_FOR_EACH_MAX_ROWS("DIRIGIBLE_BPM_FOR_EACH_MAX_ROWS", "500", meta().type(ConfigType.INT)
                                                                           .subgroup("process")), //

@@ -50,7 +50,7 @@ class GlueGenerator {
     private static final String REPORT_PERSPECTIVE = "Reports";
 
     /** The names of the collections this generator handles. */
-    private static final List<String> COLLECTIONS = List.of("triggers", "resolvers", "fieldLoaders", "assignees", "taskRows",
+    private static final List<String> COLLECTIONS = List.of("triggers", "resolvers", "fieldLoaders", "assignees", "taskRows", "rowFlows",
             "timerLoaders", "waits", "taskEnds", "aborts", "deleteAborts", "setters", "claimListeners", "stampListeners", "writers",
             "notifications", "schedules", "scheduleDelegates", "scheduleContinuations", "integrations", "inbound", "inboundMessages",
             "inboundFiles", "imports", "captures", "outbound", "exports", "stepEvents", "rollups", "expansions", "expansionCleanups",
@@ -100,6 +100,9 @@ class GlueGenerator {
             case "assignees" -> each(collection, source, content, model, parameters, GlueGenerator::bindAssignee);
             // Rendered by two templates: the delegate reading the rows and the listener withdrawing one.
             case "taskRows" -> each(collection, source, content, model, parameters, GlueGenerator::bindTaskRows);
+            // Rendered by three templates: the delegates reading the rows and opening a row's chain, and the
+            // listener ending the chain of a deleted row.
+            case "rowFlows" -> each(collection, source, content, model, parameters, GlueGenerator::bindRowFlow);
             case "timerLoaders" -> each(collection, source, content, model, parameters, GlueGenerator::bindTimerLoader);
             case "waits" -> each(collection, source, content, model, parameters, GlueGenerator::bindWait);
             case "taskEnds" -> each(collection, source, content, model, parameters, GlueGenerator::bindTaskEnd);
@@ -369,6 +372,29 @@ class GlueGenerator {
         context.put("javaOwnerPerspective", sanitize(item, "ownerPerspective"));
         context.put("javaRowPerspective", sanitize(item, "rowPerspective"));
         context.put("hops", assigneeHops(item.get("hops"), parameters));
+    }
+
+    /**
+     * Binds a chain of steps run once per row (#9891): the row is named to its steps as a trigger names
+     * the record to those of the process.
+     *
+     * @param item the descriptor
+     * @param context the template context
+     * @param parameters the generation parameters
+     */
+    private static void bindRowFlow(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
+        copy(context, item, "process", "step", "variablePrefix", "handler", "openHandler", "deletedHandler", "ownerEntity",
+                "ownerPerspective", "ownerKeyProperty", "ownerKeyAccessor", "rowEntity", "rowPerspective", "rowKeyProperty",
+                "rowKeyAccessor", "rowFkProperty", "subjectFields", "personalFkProperty", "personalIdentityProperty", "written");
+        context.put("javaOwnerPerspective", sanitize(item, "ownerPerspective"));
+        context.put("javaRowPerspective", sanitize(item, "rowPerspective"));
+        if (truthy(item, "personalFkProperty")) {
+            context.put("personalIdentityRepositoryClass", personalIdentityRepositoryClass(item, parameters));
+        } else {
+            context.remove("personalIdentityRepositoryClass");
+        }
+        context.put("relationLinks", relationLinks(item.get("relationLinks"), parameters));
+        context.put("itemLinks", itemLinks(item.get("itemLinks"), parameters));
     }
 
     /**

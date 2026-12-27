@@ -151,8 +151,8 @@ public final class ProcessResolverSupport {
         Map<String, EntityIntent> byName = IntentEntities.byName(model);
         Map<String, String> compositionParents = IntentEntities.compositionParents(model);
         Map<String, FormIntent> formsByName = formsByName(model);
-        Set<String> seen = new LinkedHashSet<>();
-        for (ProcessIntent process : model.getProcesses()) {
+        for (ProcessIntent process : RowFlowSupport.scopes(model)) {
+            Set<String> seen = new LinkedHashSet<>();
             String triggerEntity = TriggerSupport.triggerEntity(process);
             EntityIntent owner = triggerEntity == null ? null : byName.get(triggerEntity);
             if (owner == null) {

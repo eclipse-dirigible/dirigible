@@ -44,10 +44,12 @@ import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.IResource;
 import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.Process;
+import org.flowable.bpmn.model.SubProcess;
 import org.flowable.bpmn.model.UserTask;
 import org.flowable.common.engine.api.FlowableObjectNotFoundException;
 import org.flowable.common.engine.api.FlowableOptimisticLockingException;
 import org.flowable.common.engine.impl.history.HistoryLevel;
+import org.flowable.common.engine.impl.interceptor.CommandContext;
 import org.flowable.engine.ManagementService;
 import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.ProcessEngineConfiguration;
@@ -56,6 +58,8 @@ import org.flowable.engine.RuntimeService;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.history.HistoricProcessInstance;
 import org.flowable.engine.history.HistoricProcessInstanceQuery;
+import org.flowable.engine.impl.persistence.entity.ExecutionEntity;
+import org.flowable.engine.impl.util.CommandContextUtil;
 import org.flowable.engine.repository.Deployment;
 import org.flowable.engine.repository.ProcessDefinition;
 import org.flowable.engine.repository.ProcessDefinitionQuery;
@@ -563,6 +567,20 @@ public class BpmProviderFlowable implements BpmProvider {
     }
 
     /**
+     * Sets a variable the execution carries itself, over one of the same name in its scope.
+     *
+     * @param executionId the execution id
+     * @param variableName the variable name
+     * @param value the variable value
+     * @throws IllegalArgumentException if the execution is not running in the current tenant
+     */
+    public void setVariableLocal(String executionId, String variableName, Object value) {
+        flowableArtefactsValidator.validateExecutionId(executionId);
+        processEngine.getRuntimeService()
+                     .setVariableLocal(executionId, variableName, value);
+    }
+
+    /**
      * Removes the variable.
      *
      * @param executionId the execution id
@@ -931,9 +949,9 @@ public class BpmProviderFlowable implements BpmProvider {
             return Optional.empty();
         }
         Map<String, Object> completers = processEngine.getRuntimeService()
-                                                      .getVariables(task.getProcessInstanceId(), separateFrom.stream()
-                                                                                                             .map(BpmProviderFlowable::separatedUserVariable)
-                                                                                                             .toList());
+                                                      .getVariables(task.getExecutionId(), separateFrom.stream()
+                                                                                                       .map(BpmProviderFlowable::separatedUserVariable)
+                                                                                                       .toList());
         // The owner is the stored identity value and a completer the login the platform recorded: both
         // are compared with the user in their canonical form, exactly.
         String login = LoginIdentity.canonical(user);
@@ -941,7 +959,7 @@ public class BpmProviderFlowable implements BpmProvider {
                       .stream()
                       .noneMatch(completer -> completer instanceof String name && LoginIdentity.canonical(name)
                                                                                                .equals(login))
-                && !answeredOneOf(task, separateFrom, user)) {
+                && !answeredOneOf(task, userTask, separateFrom, user)) {
             return Optional.empty();
         }
         // A document another model owns has no key in this module's catalog, so it is named by its text.
@@ -953,16 +971,43 @@ public class BpmProviderFlowable implements BpmProvider {
 
     /**
      * Whether the user gave one of the answers of the named tasks: a task asked once per row (#9891) is
-     * completed by several people, of whom {@link #COMPLETED_BY_PREFIX} holds only the last.
+     * completed by several people, of whom {@link #COMPLETED_BY_PREFIX} holds only the last, and a task
+     * of a flow run per row keeps its completer with the row.
      */
-    private boolean answeredOneOf(Task task, List<String> steps, String user) {
+    private boolean answeredOneOf(Task task, UserTask asked, List<String> steps, String user) {
         BpmnModel bpmnModel = processEngine.getRepositoryService()
                                            .getBpmnModel(task.getProcessDefinitionId());
         return steps.stream()
                     .map(bpmnModel::getFlowElement)
                     .filter(UserTask.class::isInstance)
                     .map(UserTask.class::cast)
-                    .anyMatch(userTask -> answered(task, userTask, user));
+                    .anyMatch(userTask -> answered(task, userTask, user) || completedForAnotherRow(task, asked, userTask, user));
+    }
+
+    /**
+     * Whether the user completed the task of a flow run per row (#9891), for any of the rows - asked by
+     * a task outside that flow. Inside it, a row's tasks are separated from those of the same row,
+     * which their own scope answers.
+     */
+    private boolean completedForAnotherRow(Task task, UserTask asked, UserTask completed, String user) {
+        SubProcess flow = completed.getSubProcess();
+        if (flow == null || (asked.getSubProcess() != null && flow.getId()
+                                                                  .equals(asked.getSubProcess()
+                                                                               .getId()))) {
+            return false;
+        }
+        RuntimeService runtimeService = processEngine.getRuntimeService();
+        Object ended = runtimeService.getVariable(task.getProcessInstanceId(), TaskRows.answersVariable(completed.getId()));
+        String login = LoginIdentity.canonical(user);
+        return TaskRows.answeredBy(ended, user) || runtimeService.createVariableInstanceQuery()
+                                                                 .processInstanceId(task.getProcessInstanceId())
+                                                                 .variableName(COMPLETED_BY_PREFIX + completed.getId())
+                                                                 .list()
+                                                                 .stream()
+                                                                 .map(VariableInstance::getValue)
+                                                                 .anyMatch(completer -> completer instanceof String name
+                                                                         && LoginIdentity.canonical(name)
+                                                                                         .equals(login));
     }
 
     private boolean answered(Task task, UserTask userTask, String user) {
@@ -1041,6 +1086,40 @@ public class BpmProviderFlowable implements BpmProvider {
                 }
             }
         }
+    }
+
+    /**
+     * Ends the flow a step runs for a deleted row (#9891), wherever it stands; the row counts as not
+     * answered and the other rows go on. It ends in a job of the instance, right after this call. A row
+     * the step runs no flow for - it was added later, the step was not reached or is over - leaves
+     * everything as it is.
+     *
+     * @param processInstanceId the process instance id
+     * @param step the step, as its variables are named
+     * @param rowId the deleted row's id
+     * @return true when the row has a flow to end
+     * @throws IllegalArgumentException if the instance is not running in the current tenant
+     */
+    public boolean withdrawRowFlow(String processInstanceId, String step, Object rowId) {
+        flowableArtefactsValidator.validateProcessInstanceId(processInstanceId);
+        return processEngine.getManagementService()
+                            .executeCommand(commandContext -> endRowFlow(processInstanceId, step, String.valueOf(rowId), commandContext));
+    }
+
+    private boolean endRowFlow(String processInstanceId, String step, String rowId, CommandContext commandContext) {
+        Optional<ExecutionEntity> row = processEngine.getRuntimeService()
+                                                     .createVariableInstanceQuery()
+                                                     .processInstanceId(processInstanceId)
+                                                     .variableName(step + RowFlows.ROW_SUFFIX)
+                                                     .list()
+                                                     .stream()
+                                                     .filter(variable -> rowId.equals(String.valueOf(variable.getValue())))
+                                                     .map(variable -> CommandContextUtil.getExecutionEntityManager(commandContext)
+                                                                                        .findById(variable.getExecutionId()))
+                                                     .filter(Objects::nonNull)
+                                                     .findFirst();
+        row.ifPresent(execution -> RowWithdrawalJobHandler.schedule(execution, commandContext));
+        return row.isPresent();
     }
 
     private boolean withdraw(String processInstanceId, String taskDefinitionKey, String rowId) {
@@ -1169,6 +1248,12 @@ public class BpmProviderFlowable implements BpmProvider {
                        .map(element -> element.getAttributeValue(null, "value"))
                        .filter(Objects::nonNull)
                        .findFirst();
+    }
+
+    /** The variables a completion of the user task may write besides its action. */
+    static List<String> writesOf(UserTask userTask) {
+        return property(userTask, TASK_WRITES_PROPERTY).map(BpmProviderFlowable::items)
+                                                       .orElse(List.of());
     }
 
     private static List<String> items(String value) {

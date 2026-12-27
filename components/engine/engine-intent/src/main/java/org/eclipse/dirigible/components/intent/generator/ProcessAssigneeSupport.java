@@ -319,7 +319,7 @@ public final class ProcessAssigneeSupport {
         Map<String, String> compositionParents = IntentEntities.compositionParents(model);
         Set<String> settingEntities = IntentEntities.settingEntities(byName.values());
         Set<String> seen = new LinkedHashSet<>();
-        for (ProcessIntent process : model.getProcesses()) {
+        for (ProcessIntent process : RowFlowSupport.scopes(model)) {
             String triggerEntity = TriggerSupport.triggerEntity(process);
             EntityIntent owner = triggerEntity == null ? null : byName.get(triggerEntity);
             if (owner == null) {

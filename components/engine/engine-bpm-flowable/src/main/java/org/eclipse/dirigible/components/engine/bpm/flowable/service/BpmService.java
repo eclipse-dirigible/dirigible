@@ -517,6 +517,17 @@ public class BpmService {
     }
 
     /**
+     * Sets a variable the execution carries itself, over one of the same name in its scope.
+     *
+     * @param executionId the execution id
+     * @param variableName the variable name
+     * @param value the variable value
+     */
+    public void setVariableLocal(String executionId, String variableName, Object value) {
+        bpmProviderFlowable.setVariableLocal(executionId, variableName, value);
+    }
+
+    /**
      * Remove variable from the execution context.
      *
      * @param executionId the execution id

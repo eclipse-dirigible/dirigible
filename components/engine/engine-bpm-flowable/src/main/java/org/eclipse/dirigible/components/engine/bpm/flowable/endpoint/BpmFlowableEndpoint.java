@@ -529,7 +529,8 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
     }
 
     /**
-     * Retries the instance's failed step, passing it over when it is to be skipped. The skip mark is
+     * Retries the instance's failed steps - several when parallel branches, or the flows of several
+     * rows (#9891), failed - or passes one of them over when it is to be skipped. The skip mark is
      * written only once there is a dead-letter job to retry, so a refused action changes nothing - a
      * refused skip used to leave the mark behind and the next step of the instance was silently passed
      * over (dirigible #8963). A plain retry clears the mark, so the step it retries runs even on an
@@ -546,11 +547,15 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
             throw Refusal.conflict("application-core:refusals.bpm.nothingToRetry", "This process instance has no failed step to retry.");
         }
         if (skipStep) {
-            setProcessInstanceVariable(processInstanceId, DIRIGIBLE_BPM_INTERNAL_SKIP_STEP, SKIP.getActionName());
+            // On the failed step's own execution: on the instance, another step running beside it - of a
+            // parallel branch, or of another row's flow (#9891) - would take the mark and be passed over.
+            Job job = jobs.get(0);
+            bpmService.setVariableLocal(job.getExecutionId(), DIRIGIBLE_BPM_INTERNAL_SKIP_STEP, SKIP.getActionName());
+            bpmService.retryDeadLetterJob(job, 1);
         } else {
             bpmService.removeVariable(processInstanceId, DIRIGIBLE_BPM_INTERNAL_SKIP_STEP);
+            jobs.forEach(job -> bpmService.retryDeadLetterJob(job, 1));
         }
-        bpmService.retryDeadLetterJob(jobs.get(0), 1);
         return ResponseEntity.ok()
                              .build();
     }

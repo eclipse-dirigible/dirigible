@@ -48,6 +48,7 @@ import org.eclipse.dirigible.components.intent.generator.ProcessParallelSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessTimerSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessResilienceSupport;
 import org.eclipse.dirigible.components.intent.generator.ClaimSupport;
+import org.eclipse.dirigible.components.intent.generator.RowFlowSupport;
 import org.eclipse.dirigible.components.intent.generator.SetFieldSupport;
 import org.eclipse.dirigible.components.intent.generator.CheckSupport;
 import org.eclipse.dirigible.components.intent.generator.CronSupport;
@@ -197,7 +198,8 @@ public final class IntentParser {
     private static final Set<String> FIELD_FUNCTIONS = Set.of("documenttitle");
     /** Implemented relation {@code function} values (lower-cased). */
     private static final Set<String> RELATION_FUNCTIONS = Set.of("entitystatus");
-    private static final Set<String> STEP_KINDS = Set.of("userTask", "serviceTask", "decision", "script", "wait", "parallel", "end");
+    private static final Set<String> STEP_KINDS =
+            Set.of("userTask", "serviceTask", "decision", "script", "wait", "parallel", "end", RowFlowSupport.KIND);
     /**
      * The args each step kind reads - the vocabulary {@code validateStepArgs} enforces. AUTHORED, not
      * reflected: {@code args} is a map, so nothing can derive it. Every entry mirrors what the parser,
@@ -218,8 +220,8 @@ public final class IntentParser {
             Set.of("setField", "clearField", "setRelationField", "set", "value", "call", "delegate", "fields", "javaHandler", "notify",
                     "next"),
             "decision", Set.of("if", "then", "else", "next"), "wait",
-            Set.of("after", "onCreate", "onUpdate", "onTransition", "via", "when", "next"), "parallel", Set.of("branches", "next"), "end",
-            Set.of("next"));
+            Set.of("after", "onCreate", "onUpdate", "onTransition", "via", "when", "next"), "parallel", Set.of("branches", "next"),
+            RowFlowSupport.KIND, Set.of(RowFlowSupport.ROWS, RowFlowSupport.STEP, TaskForEachSupport.VIA, "next"), "end", Set.of("next"));
     /** Every arg the DSL knows, on any kind - anything else is a typo, not a misplacement. */
     private static final Set<String> KNOWN_STEP_ARGS = STEP_ARGS_BY_KIND.values()
                                                                         .stream()
@@ -4413,7 +4415,7 @@ public final class IntentParser {
                     + "] - only a userTask or a serviceTask has a moment to observe");
             return null;
         }
-        String triggerEntity = TriggerSupport.triggerEntity(process);
+        String triggerEntity = StepEventSupport.stepEntity(model, process, binding.step());
         if (triggerEntity == null) {
             issues.add(subject + " " + kind + " references process [" + binding.process()
                     + "], which has no trigger entity - a step event is about the record the process runs on");
@@ -11363,24 +11365,39 @@ public final class IntentParser {
                 }
                 validateStepArgs(process, step, issues);
             }
-            validateDecisionTargets(process, issues);
-            validateSetFieldSteps(process, triggerEntity, byName, model, issues);
-            validateWaitSteps(process, triggerEntity, byName, issues);
-            validateUserTaskTimers(process, triggerEntity, byName, issues);
-            validateUserTaskEnds(process, triggerEntity, byName, issues);
-            validateStepResilience(process, issues);
             validateProcessVars(process, issues);
-            validateAbortOn(process, triggerEntity, byName, issues);
-            validateWhenDeleted(process, triggerEntity, byName, issues);
-            validateParallelSteps(process, issues);
-            validateTaskFormActions(process, model, issues);
-            validateTaskAssigneePaths(process, triggerEntity, byName, model, issues);
             validateTaskCandidateGroupLists(process, issues);
-            validateTaskSeparation(process, model, issues);
-            validateTaskClaim(process, triggerEntity, byName, issues);
-            validateTaskStamp(process, triggerEntity, byName, issues);
-            validateTaskForEach(process, triggerEntity, byName, model, issues);
+            List<String> rowFlowIssues = RowFlowValidator.validate(process, model, byName);
+            issues.addAll(rowFlowIssues);
+            if (!rowFlowIssues.isEmpty()) {
+                continue; // which steps are about a row is not settled, so what they may name is not either
+            }
+            // A chain run once per row (#9891) is held to the rules of a process on the row entity.
+            List<ProcessIntent> scopes = RowFlowSupport.scopes(process, byName);
+            validateTaskSeparation(process, scopes, model, issues);
+            ProcessIntent document = scopes.get(0);
+            validateAbortOn(document, triggerEntity, byName, issues);
+            validateWhenDeleted(document, triggerEntity, byName, issues);
+            for (ProcessIntent scope : scopes) {
+                validateProcessScope(scope, triggerEntityName(scope), byName, model, issues);
+            }
         }
+    }
+
+    private static void validateProcessScope(ProcessIntent process, String triggerEntity, Map<String, EntityIntent> byName,
+            IntentModel model, List<String> issues) {
+        validateDecisionTargets(process, issues);
+        validateSetFieldSteps(process, triggerEntity, byName, model, issues);
+        validateWaitSteps(process, triggerEntity, byName, issues);
+        validateUserTaskTimers(process, triggerEntity, byName, issues);
+        validateUserTaskEnds(process, triggerEntity, byName, issues);
+        validateStepResilience(process, issues);
+        validateParallelSteps(process, issues);
+        validateTaskFormActions(process, model, issues);
+        validateTaskAssigneePaths(process, triggerEntity, byName, model, issues);
+        validateTaskClaim(process, triggerEntity, byName, issues);
+        validateTaskStamp(process, triggerEntity, byName, issues);
+        validateTaskForEach(process, triggerEntity, byName, model, issues);
     }
 
     /**
@@ -11392,7 +11409,7 @@ public final class IntentParser {
      * record is for, kept off its approval when no task before it was theirs (issue #8560) - and is
      * refused when the trigger entity has no personal relation to resolve that owner from.
      */
-    private static void validateTaskSeparation(ProcessIntent process, IntentModel model, List<String> issues) {
+    private static void validateTaskSeparation(ProcessIntent process, List<ProcessIntent> scopes, IntentModel model, List<String> issues) {
         Set<String> userTasks = new HashSet<>();
         for (StepIntent step : process.getSteps()) {
             if ((step.getKind() == null || "userTask".equals(step.getKind())) && step.getName() != null) {
@@ -11416,7 +11433,11 @@ public final class IntentParser {
                 String other = String.valueOf(name)
                                      .trim();
                 if (SEPARATE_FROM_PERSONAL.equals(other)) {
-                    if (!triggerHasPersonalOwner(process, model)) {
+                    ProcessIntent owning = scopes.stream()
+                                                 .filter(scope -> StepEventSupport.step(scope, step.getName()) != null)
+                                                 .findFirst()
+                                                 .orElse(process);
+                    if (!triggerHasPersonalOwner(owning, model)) {
                         issues.add(subject + " separateFrom names [" + SEPARATE_FROM_PERSONAL
                                 + "] but the trigger entity has no personal relation to resolve the owner from");
                     }
@@ -11629,7 +11650,7 @@ public final class IntentParser {
                             + " claim cannot move it");
                 }
             }
-            FormIntent form = formOf(step, model);
+            FormIntent form = RowFlowSupport.formOf(step, model);
             if (form != null && form.getEditable() != null && !form.getEditable()
                                                                    .isEmpty()) {
                 issues.add(subject + " declares forEach but its form [" + form.getName() + "] has editable fields " + form.getEditable()
@@ -11643,16 +11664,6 @@ public final class IntentParser {
     private static boolean isBetween(Object value, int least, int most) {
         Integer number = TaskForEachSupport.wholeNumber(value);
         return number != null && number >= least && number <= most;
-    }
-
-    private static FormIntent formOf(StepIntent step, IntentModel model) {
-        String name = TaskForEachSupport.text(step, "form");
-        return name == null ? null
-                : model.getForms()
-                       .stream()
-                       .filter(form -> name.equals(form.getName()))
-                       .findFirst()
-                       .orElse(null);
     }
 
     /**
@@ -13647,7 +13658,7 @@ public final class IntentParser {
      */
     private static Map<String, Set<String>> taskFormTriggers(IntentModel model) {
         Map<String, Set<String>> triggers = new HashMap<>();
-        for (ProcessIntent process : model.getProcesses()) {
+        for (ProcessIntent process : RowFlowSupport.scopes(model)) {
             String triggerEntity = triggerEntityName(process);
             for (StepIntent step : process.getSteps()) {
                 if (!"userTask".equals(step.getKind())) {
@@ -16033,7 +16044,7 @@ public final class IntentParser {
     private static void validateStatusWritesAgainstLifecycle(IntentModel model, EntityIntent entity, RelationIntent status,
             Map<Integer, Set<Integer>> edges, Set<Integer> reachable, Map<Integer, String> statuses, List<String> issues) {
         Map<String, EntityIntent> byName = IntentEntities.byName(model);
-        for (ProcessIntent process : model.getProcesses()) {
+        for (ProcessIntent process : RowFlowSupport.scopes(model)) {
             EntityIntent trigger = byName.get(triggerEntityName(process));
             if (trigger == null) {
                 continue;

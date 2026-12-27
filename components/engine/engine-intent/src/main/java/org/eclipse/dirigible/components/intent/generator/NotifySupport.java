@@ -367,7 +367,7 @@ public final class NotifySupport {
     public static List<Sender> senders(IntentModel model) {
         List<Sender> senders = new ArrayList<>();
         Map<String, EntityIntent> byName = IntentEntities.byName(model);
-        for (ProcessIntent process : model.getProcesses()) {
+        for (ProcessIntent process : RowFlowSupport.scopes(model)) {
             String triggerEntity = TriggerSupport.triggerEntity(process);
             EntityIntent owner = triggerEntity == null ? null : byName.get(triggerEntity);
             if (owner == null || process.getName() == null) {
