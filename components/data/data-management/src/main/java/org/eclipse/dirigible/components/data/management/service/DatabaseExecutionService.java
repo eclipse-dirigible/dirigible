@@ -10,20 +10,23 @@
 package org.eclipse.dirigible.components.data.management.service;
 
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.OutputStream;
-import java.io.PipedOutputStream;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.StringTokenizer;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
-import org.apache.commons.lang3.StringUtils;
-import org.eclipse.dirigible.commons.api.helpers.GsonHelper;
 import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.data.sources.domain.DataSource;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
@@ -32,6 +35,7 @@ import org.eclipse.dirigible.components.database.DirigibleDataSource;
 import org.eclipse.dirigible.components.database.helpers.DatabaseQueryHelper;
 import org.eclipse.dirigible.components.database.helpers.DatabaseResultSetHelper;
 import org.eclipse.dirigible.components.database.helpers.DatabaseQueryHelper.RequestExecutionCallback;
+import org.eclipse.dirigible.components.database.sql.SqlScript;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,14 +52,11 @@ public class DatabaseExecutionService {
     /** The Constant logger. */
     private static final Logger logger = LoggerFactory.getLogger(DatabaseExecutionService.class);
 
-    /** The Constant CREATE_PROCEDURE. */
-    private static final String CREATE_PROCEDURE = "CREATE PROCEDURE";
-
-    /** The Constant SCRIPT_DELIMITER. */
-    private static final String SCRIPT_DELIMITER = ";";
-
-    /** The Constant PROCEDURE_DELIMITER. */
-    private static final String PROCEDURE_DELIMITER = "--";
+    /** Runs one statement of a script on a connection. */
+    @FunctionalInterface
+    private interface StatementRunner {
+        void run(Connection connection, String statement, RequestExecutionCallback callback);
+    }
 
     /** The limited. */
     private final boolean LIMITED = true;
@@ -140,7 +141,8 @@ public class DatabaseExecutionService {
     }
 
     /**
-     * Execute.
+     * Executes statements of any kind. The answer is the rows of each statement that gives some, and,
+     * where a statement gives none, the number of rows changed by all such statements together.
      *
      * @param datasource the datasource
      * @param sql the sql
@@ -149,9 +151,25 @@ public class DatabaseExecutionService {
      * @param output the output
      */
     public void execute(String datasource, String sql, boolean isJson, boolean isCsv, OutputStream output) {
-        javax.sql.DataSource dataSource = datasourceManager.getDataSource(datasource);
-        if (dataSource != null) {
+        DirigibleDataSource dataSource = datasourceManager.getDataSource(datasource);
+        if (dataSource == null) {
+            return;
+        }
+        if (dataSource.getDatabaseSystem()
+                      .isMongoDB()) {
+            // its driver runs queries and updates only
             executeStatement(dataSource, sql, true, isJson, isCsv, true, output);
+            return;
+        }
+        Long changed = run(dataSource, split(sql), isJson, isCsv, true, output, DatabaseQueryHelper::executeAnyStatement);
+        if (changed != null) {
+            try {
+                output.write(changed.toString()
+                                    .getBytes(StandardCharsets.UTF_8));
+                output.flush();
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
         }
     }
 
@@ -168,121 +186,16 @@ public class DatabaseExecutionService {
      */
     public void executeStatement(javax.sql.DataSource dataSource, String sql, boolean isQuery, boolean isJson, boolean isCsv,
             boolean limited, OutputStream output) {
-
-        if ((sql == null) || (sql.length() == 0)) {
-            return;
-        }
-
-        List<String> errors = new ArrayList<String>();
-
-        StringTokenizer tokenizer = new StringTokenizer(sql, getDelimiter(sql));
-        while (tokenizer.hasMoreTokens()) {
-            String line = tokenizer.nextToken();
-            if ("".equals(line.trim())) {
-                continue;
-            }
-
-            try (Connection connection = dataSource.getConnection()) {
-                DatabaseQueryHelper.executeSingleStatement(connection, line, isQuery, new RequestExecutionCallback() {
-                    @Override
-                    public void updateDone(int recordsCount) {}
-
-                    @Override
-                    public void queryDone(ResultSet rs) {
-                        try {
-                            if (isJson) {
-                                DatabaseResultSetHelper.toJson(rs, limited, true, output);
-                            } else if (isCsv) {
-                                DatabaseResultSetHelper.toCsv(rs, limited, false, output);
-                            } else {
-                                DatabaseResultSetHelper.print(rs, limited, output);
-                            }
-                        } catch (Exception e) {
-                            if (logger.isWarnEnabled()) {
-                                logger.warn(e.getMessage(), e);
-                            }
-                            errors.add(e.getMessage());
-                        }
-                    }
-
-                    @Override
-                    public void error(Throwable t) {
-                        if (logger.isWarnEnabled()) {
-                            logger.warn(t.getMessage(), t);
-                        }
-                        errors.add(t.getMessage());
-                    }
-                });
-            } catch (SQLException e) {
-                if (logger.isWarnEnabled()) {
-                    logger.warn(e.getMessage(), e);
-                }
-                errors.add(reasonOf(e));
-            }
-        }
-
-        if (!errors.isEmpty()) {
-            throw statementFailed(errors);
-        }
+        List<SqlScript.Statement> statements = isQuery ? splitQueries(sql) : split(sql);
+        run(dataSource, statements, isJson, isCsv, limited, output,
+                (connection, statement, callback) -> DatabaseQueryHelper.executeSingleStatement(connection, statement, isQuery, callback));
     }
 
     public void executeStatement(DirigibleDataSource dataSource, String sql, Optional<JsonElement> parameters, boolean isQuery,
             boolean isJson, boolean isCsv, boolean limited, OutputStream output) {
-        if ((sql == null) || (sql.length() == 0)) {
-            return;
-        }
-
-        List<String> errors = new ArrayList<String>();
-
-        StringTokenizer tokenizer = new StringTokenizer(sql, getDelimiter(sql));
-        while (tokenizer.hasMoreTokens()) {
-            String line = tokenizer.nextToken();
-            if ("".equals(line.trim())) {
-                continue;
-            }
-
-            try (Connection connection = dataSource.getConnection()) {
-                DatabaseQueryHelper.executeSingleStatement(connection, line, isQuery, parameters, new RequestExecutionCallback() {
-                    @Override
-                    public void updateDone(int recordsCount) {}
-
-                    @Override
-                    public void queryDone(ResultSet rs) {
-                        try {
-                            if (isJson) {
-                                DatabaseResultSetHelper.toJson(rs, limited, true, output);
-                            } else if (isCsv) {
-                                DatabaseResultSetHelper.toCsv(rs, limited, false, output);
-                            } else {
-                                DatabaseResultSetHelper.print(rs, limited, output);
-                            }
-                        } catch (Exception e) {
-                            if (logger.isWarnEnabled()) {
-                                logger.warn(e.getMessage(), e);
-                            }
-                            errors.add(e.getMessage());
-                        }
-                    }
-
-                    @Override
-                    public void error(Throwable t) {
-                        if (logger.isWarnEnabled()) {
-                            logger.warn(t.getMessage(), t);
-                        }
-                        errors.add(t.getMessage());
-                    }
-                });
-            } catch (SQLException e) {
-                if (logger.isWarnEnabled()) {
-                    logger.warn(e.getMessage(), e);
-                }
-                errors.add(reasonOf(e));
-            }
-        }
-
-        if (!errors.isEmpty()) {
-            throw statementFailed(errors);
-        }
+        List<SqlScript.Statement> statements = isQuery ? splitQueries(sql) : split(sql);
+        run(dataSource, statements, isJson, isCsv, limited, output, (connection, statement,
+                callback) -> DatabaseQueryHelper.executeSingleStatement(connection, statement, isQuery, parameters, callback));
     }
 
     /**
@@ -295,63 +208,111 @@ public class DatabaseExecutionService {
      * @param output the output
      */
     private void executeProcedure(javax.sql.DataSource dataSource, String sql, boolean isJson, boolean isCsv, OutputStream output) {
+        run(dataSource, split(sql), isJson, isCsv, LIMITED, output, DatabaseQueryHelper::executeSingleProcedure);
+    }
 
-        if ((sql == null) || (sql.length() == 0)) {
-            return;
-        }
+    private static List<SqlScript.Statement> split(String sql) {
+        return sql == null ? List.of() : SqlScript.split(sql);
+    }
 
-        List<String> errors = new ArrayList<String>();
-
-        StringTokenizer tokenizer = new StringTokenizer(sql, getDelimiter(sql));
-        while (tokenizer.hasMoreTokens()) {
-            String line = tokenizer.nextToken();
-            if ("".equals(line.trim())) {
-                continue;
+    /**
+     * The statements of a script of queries. One that is by its own words not a query is refused before
+     * any of them is run: a driver may run it first and object after (#9888).
+     */
+    private static List<SqlScript.Statement> splitQueries(String sql) {
+        List<SqlScript.Statement> statements = split(sql);
+        for (int i = 0; i < statements.size(); i++) {
+            if (statements.get(i)
+                          .isChange()) {
+                throw Refusal.badRequest("application-core:refusals.dataManagement.notAQuery",
+                        "Statement {number} changes data or structure and is not a query. Nothing was run.", "number", i + 1);
             }
+        }
+        return statements;
+    }
+
+    /**
+     * Runs the statements one after the other, each committed by itself and each on its own connection.
+     * One that fails does not stop the next ones; the refusal at the end says which were applied.
+     *
+     * @return the number of rows changed by the statements that gave no result set, or null when there
+     *         was no such statement
+     */
+    private Long run(javax.sql.DataSource dataSource, List<SqlScript.Statement> statements, boolean isJson, boolean isCsv, boolean limited,
+            OutputStream output, StatementRunner runner) {
+
+        // Writing a result sends the response off as a success, and a failure of a later statement could
+        // no longer be told: the results of a script wait for its end. Only where their size is limited.
+        boolean held = limited && statements.size() > 1;
+        ByteArrayOutputStream results = new ByteArrayOutputStream();
+        OutputStream target = held ? results : output;
+
+        Map<Integer, List<String>> errors = new LinkedHashMap<>();
+        Long[] changed = {null};
+
+        for (int i = 0; i < statements.size(); i++) {
+            List<String> statementErrors = new ArrayList<>();
 
             try (Connection connection = dataSource.getConnection()) {
-                DatabaseQueryHelper.executeSingleProcedure(connection, line, new RequestExecutionCallback() {
-
-                    @Override
-                    public void updateDone(int recordsCount) {}
-
-                    @Override
-                    public void queryDone(ResultSet rs) {
-                        try {
-                            if (isJson) {
-                                DatabaseResultSetHelper.toJson(rs, LIMITED, true, output);
-                            } else if (isCsv) {
-                                DatabaseResultSetHelper.toCsv(rs, LIMITED, false, output);
-                            } else {
-                                DatabaseResultSetHelper.print(rs, LIMITED, output);
+                runner.run(connection, statements.get(i)
+                                                 .sql(),
+                        new RequestExecutionCallback() {
+                            @Override
+                            public void updateDone(int recordsCount) {
+                                changed[0] = (changed[0] == null ? 0 : changed[0]) + Math.max(recordsCount, 0);
                             }
-                        } catch (Exception e) {
-                            if (logger.isWarnEnabled()) {
-                                logger.warn(e.getMessage(), e);
-                            }
-                            errors.add(e.getMessage());
-                        }
-                    }
 
-                    @Override
-                    public void error(Throwable t) {
-                        if (logger.isWarnEnabled()) {
-                            logger.warn(t.getMessage(), t);
-                        }
-                        errors.add(t.getMessage());
-                    }
-                });
+                            @Override
+                            public void queryDone(ResultSet rs) {
+                                try {
+                                    if (isJson) {
+                                        DatabaseResultSetHelper.toJson(rs, limited, true, target);
+                                    } else if (isCsv) {
+                                        DatabaseResultSetHelper.toCsv(rs, limited, false, target);
+                                    } else {
+                                        DatabaseResultSetHelper.print(rs, limited, target);
+                                    }
+                                } catch (Exception e) {
+                                    if (logger.isWarnEnabled()) {
+                                        logger.warn(e.getMessage(), e);
+                                    }
+                                    statementErrors.add(e.getMessage());
+                                }
+                            }
+
+                            @Override
+                            public void error(Throwable t) {
+                                if (logger.isWarnEnabled()) {
+                                    logger.warn(t.getMessage(), t);
+                                }
+                                statementErrors.add(t.getMessage());
+                            }
+                        });
             } catch (SQLException e) {
                 if (logger.isWarnEnabled()) {
                     logger.warn(e.getMessage(), e);
                 }
-                errors.add(reasonOf(e));
+                statementErrors.add(reasonOf(e));
+            }
+
+            if (!statementErrors.isEmpty()) {
+                errors.put(i + 1, statementErrors);
             }
         }
 
         if (!errors.isEmpty()) {
-            throw statementFailed(errors);
+            throw failed(errors, statements.size());
         }
+
+        if (held) {
+            try {
+                results.writeTo(output);
+                output.flush();
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }
+        return changed[0];
     }
 
     /**
@@ -373,28 +334,38 @@ public class DatabaseExecutionService {
     }
 
     /**
-     * The refusal of a statement the database refused. The driver's own messages are what the developer
-     * who wrote the statement needs, so they are the sentence's reason, untranslated.
+     * The refusal of a script with statements the database refused. The driver's own messages are what
+     * the developer who wrote the statement needs, so they are the sentence's reason, untranslated. Of
+     * several statements it says which were applied and which were not: each is committed by itself.
      *
-     * @param errors the driver's messages, one per failed statement
+     * @param errors the driver's messages by the number of the failed statement, counted from one
+     * @param total the number of statements in the script
      * @return the refusal to throw
      */
-    private static Refusal statementFailed(List<String> errors) {
-        return Refusal.badRequest("application-core:refusals.dataManagement.statementFailed", "The statement failed: {reason}", "reason",
-                String.join("\n", errors));
-    }
-
-    /**
-     * Gets the delimiter.
-     *
-     * @param sql the sql
-     * @return the delimiter
-     */
-    private String getDelimiter(String sql) {
-        if (StringUtils.containsIgnoreCase(sql, CREATE_PROCEDURE)) {
-            return PROCEDURE_DELIMITER;
+    private static Refusal failed(Map<Integer, List<String>> errors, int total) {
+        String reason = errors.values()
+                              .stream()
+                              .flatMap(List::stream)
+                              .collect(Collectors.joining("\n"));
+        if (total == 1) {
+            return Refusal.badRequest("application-core:refusals.dataManagement.statementFailed", "The statement failed: {reason}",
+                    "reason", reason);
         }
-        return SCRIPT_DELIMITER;
+        if (errors.size() == total) {
+            return Refusal.badRequest("application-core:refusals.dataManagement.scriptNotApplied",
+                    "None of the {total} statements was applied: {reason}", "total", total, "reason", reason);
+        }
+        String applied = IntStream.rangeClosed(1, total)
+                                  .filter(number -> !errors.containsKey(number))
+                                  .mapToObj(String::valueOf)
+                                  .collect(Collectors.joining(", "));
+        String failed = errors.keySet()
+                              .stream()
+                              .map(String::valueOf)
+                              .collect(Collectors.joining(", "));
+        return Refusal.badRequest("application-core:refusals.dataManagement.scriptPartlyApplied",
+                "Of the {total} statements, these were applied: {applied}. These failed: {failed}. Reason: {reason}", "total", total,
+                "applied", applied, "failed", failed, "reason", reason);
     }
 
 }

@@ -6,7 +6,10 @@
       "scriptFailed": "SQL скриптът не беше изпълнен: {reason}"
     },
     "dataManagement": {
-      "statementFailed": "Заявката не беше изпълнена: {reason}"
+      "statementFailed": "Заявката не беше изпълнена: {reason}",
+      "notAQuery": "Заявка {number} променя данни или структура и не е за четене. Нищо не беше изпълнено.",
+      "scriptNotApplied": "Нито една от {total} заявки не беше приложена: {reason}",
+      "scriptPartlyApplied": "От {total} заявки са приложени: {applied}. Неуспешни са: {failed}. Причина: {reason}"
     },
     "request": {
       "invalidValue": "Въведената стойност не е валидна.",
