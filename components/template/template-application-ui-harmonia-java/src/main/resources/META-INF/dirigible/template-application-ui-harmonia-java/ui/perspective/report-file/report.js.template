@@ -106,11 +106,12 @@ document.addEventListener('alpine:init', () => {
 #if($chart)
     // Chart rendering (chart: ${chart} in the .report), drawn by the native x-h-chart-* directive in
     // the view (no external chart library). `view` toggles the chart/table surfaces; labels come from
-    // the grouping dimension column and one series per aggregate (measure). chartConfig is reactive -
-    // the directive redraws whenever it changes. `view` is the value of the view switch's group.
+    // the grouping dimension column and one series per aggregate (measure). `view` is the value of the
+    // view switch's group. `chartData` is what the last read answered - its rows, and whether they are
+    // the whole result - set in one step, so a read redraws the chart once.
     chartType: '${chart}',
     view: 'chart',      // 'chart' | 'table'
-    chartConfig: { labels: [], series: [] },
+    chartData: { rows: [], complete: true },
 #end
 
     init() {
@@ -437,19 +438,23 @@ document.addEventListener('alpine:init', () => {
         this.reloading = false;
       }
 #if($chart)
-      if (this.chartType && this.rows.length) this.chartConfig = this.buildChartConfig();
+      if (this.chartType && this.rows.length) this.chartData = { rows: this.rows, complete: this.count <= this.rows.length };
 #end
     },
 #if($chart)
 
-    // Build the native chart config from the aggregated rows: the grouping dimension (aggregate NONE)
-    // labels the axis, each aggregate column becomes a series. Recomputed on every load/filter.
-    buildChartConfig() {
+    // The native chart config of the aggregated rows: the grouping dimension (aggregate NONE) labels the
+    // axis, each aggregate column becomes a series. A getter, never kept in state: it holds translated
+    // texts, and read by the directive's expression it is evaluated again, and the chart redrawn once,
+    // when the rows change or when translations arrive after them (#9898).
+    get chartConfig() {
+      const rows = this.chartData.rows;
+      if (!rows.length) return { labels: [], series: [] };
       const category = this.reportColumns.find(c => c.agg === 'NONE') || this.reportColumns[0];
       let series = this.reportColumns.filter(c => c.agg && c.agg !== 'NONE');
       if (!series.length) series = this.reportColumns.filter(c => c !== category);
-      const labels = this.rows.map(r => this.axisLabel(category ? r[category.key] : '', category));
-      const data = series.map(c => ({ name: this.columnLabel(c.key), data: this.rows.map(r => Number(r[c.key]) || 0) }));
+      const labels = rows.map(r => this.axisLabel(category ? r[category.key] : '', category));
+      const data = series.map(c => ({ name: this.columnLabel(c.key), data: rows.map(r => Number(r[c.key]) || 0) }));
       // A circular chart slices the FIRST measure by the dimension, so the dimension values are named
       // by the legend alone - it stays on whatever the series count - and each legend entry carries
       // the slice's share of the measure total. Pie and doughnut additionally suppress the in-slice
@@ -469,7 +474,7 @@ document.addEventListener('alpine:init', () => {
     // when the fetched rows are only a window on the result (the dashboard tile fetches a few) - a
     // page-local share is not the report's, the same rule the table footer applies to its totals.
     shareLabels(labels, measure) {
-      if (this.count > this.rows.length) return labels;
+      if (!this.chartData.complete) return labels;
       const values = (measure && measure.data) || [];
       const total = values.reduce((sum, v) => sum + (v > 0 ? v : 0), 0);
       if (!(total > 0)) return labels;

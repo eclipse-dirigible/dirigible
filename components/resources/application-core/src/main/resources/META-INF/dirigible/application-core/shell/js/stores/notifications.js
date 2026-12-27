@@ -115,24 +115,29 @@ document.addEventListener('alpine:init', () => {
       tasks = tasks || [];
       const taskIds = new Set(tasks.map(t => 'task:' + t.id));
       const kept = this.items.filter(n => n.source !== 'task' || taskIds.has(n.id));
-      // A notification's text is baked in when it is created, so a kept item is re-titled here: the
-      // task catalogs load asynchronously and may well not have been there when it first arrived.
-      kept.forEach(n => { if (n.source === 'task' && n.task) Object.assign(n, this.taskItemText(n.task)); });
       const existing = new Set(kept.map(n => n.id));
       const added = [];
       tasks.forEach(t => {
         const id = 'task:' + t.id;
-        if (!existing.has(id)) {
-          added.push(Object.assign({
-            id,
-            source: 'task',
-            task: t,
-            variant: 'information',
-            unread: true,
-          }, this.taskItemText(t)));
-        }
+        if (!existing.has(id)) added.push(this.taskItem(id, t));
       });
       this.items = added.concat(kept);
+    },
+
+    // A task-derived item. Its title and description are getters, not texts: the shells' bells read
+    // `n.title` / `n.description` from their markup, so an item that arrived before the task catalogs, or
+    // before the record it is about was resolved, reads right the moment they are there (#9898).
+    taskItem(id, task) {
+      const text = () => this.taskItemText(task);
+      return {
+        id,
+        source: 'task',
+        task,
+        variant: 'information',
+        unread: true,
+        get title() { return text().title; },
+        get description() { return text().description; },
+      };
     },
 
     // What a task-derived notification reads, in the user's language — the names come from the
