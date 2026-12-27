@@ -29,7 +29,7 @@ class TranslatableEntitiesTest {
     void everyMultilingualEntityIsListedWithItsPluralLabelAndItsCoverageUrl() {
         Map<String, Object> parameters = parameters();
 
-        ModelTemplateAdapters.prepare(TEMPLATE, """
+        ModelTemplateAdapters.prepare(TEMPLATE, "application", """
                 {
                   "model": {
                     "entities": [
@@ -58,7 +58,7 @@ class TranslatableEntitiesTest {
     void anApplicationWithoutMultilingualEntitiesListsNone() {
         Map<String, Object> parameters = parameters();
 
-        ModelTemplateAdapters.prepare(TEMPLATE,
+        ModelTemplateAdapters.prepare(TEMPLATE, "application",
                 """
                         { "model": { "entities": [ { "name": "Invoice", "dataName": "FIN_INVOICE", "perspectiveName": "Invoice", "properties": [] } ] } }
                         """,

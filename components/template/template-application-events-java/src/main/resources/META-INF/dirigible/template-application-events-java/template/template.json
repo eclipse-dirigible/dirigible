@@ -2,6 +2,7 @@
     "name": "Application - Glue Code - Java",
     "description": "Process glue-code (Java listeners + decision resolvers) generated from the intent .glue file",
     "extension": "glue",
+    "model": "glue",
     "sources": [
         {
             "location": "/template-application-events-java/events/Trigger.java.template",

@@ -80,6 +80,59 @@ class HeadlessGenerateTest {
                                         .contains("length = 200");
     }
 
+    /** The templates a project lists under {@code further} (#9892), read from the project itself. */
+    @Test
+    void aFurtherTemplateOfTheProjectAddsToTheGeneratedCodeAndFollowsItsChange() throws IOException {
+        Path project = projectWithAFurtherTemplate();
+
+        Run written = run("--project", project.toString());
+        assertThat(written.exitCode()).as(written.output())
+                                      .isZero();
+        assertThat(project.resolve("gen/regen/notes/Ticket.txt")).hasContent("Ticket of REGEN_TICKET");
+        assertThat(project.resolve("gen/regen/data/ticket/TicketEntity.java")).as("the folder the application was generated into is kept")
+                                                                              .exists();
+        assertThat(Files.readString(project.resolve("regen.model.gen"))).as(
+                "the editors regenerate the model with the application template")
+                                                                        .contains("template-application-ui-harmonia-java");
+
+        Files.writeString(project.resolve("tpl/note.txt.template"), "Changed ${name}");
+        Run changed = run("--project", project.toString());
+        assertThat(changed.exitCode()).as(changed.output())
+                                      .isZero();
+        assertThat(project.resolve("gen/regen/notes/Ticket.txt")).hasContent("Changed Ticket");
+    }
+
+    @Test
+    void aFurtherTemplateThatFailsIsReportedByName() throws IOException {
+        Path project = projectWithAFurtherTemplate();
+        Files.writeString(project.resolve("tpl/template.json"), Files.readString(project.resolve("tpl/template.json"))
+                                                                     .replace("\"model\": \"entity\",", ""));
+
+        Run refused = run("--project", project.toString());
+
+        assertThat(refused.exitCode()).isEqualTo(HeadlessGenerate.EXIT_GENERATION_FAILED);
+        assertThat(refused.output()).contains(SAMPLE + "/tpl/template.js",
+                "[application, entity, entity-java, form, glue, mapping, mapping-source, report]");
+    }
+
+    private Path projectWithAFurtherTemplate() throws IOException {
+        Path project = sample();
+        Files.writeString(project.resolve("regen.settings"), """
+                {"generation": {"model": {
+                  "templateId": "template-application-ui-harmonia-java/template/template.js",
+                  "parameters": {"tablePrefix": "", "dataSource": "DefaultDB"},
+                  "further": [{"templateId": "%s/tpl/template.js"}]}}}
+                """.formatted(SAMPLE));
+        Files.createDirectories(project.resolve("tpl"));
+        Files.writeString(project.resolve("tpl/template.json"), """
+                {"name": "Own", "model": "entity", "parameters": [],
+                 "sources": [{"location": "/%s/tpl/note.txt.template", "action": "generate", "collection": "models",
+                              "rename": "gen/{{genFolderName}}/notes/{{name}}.txt", "engine": "velocity"}]}
+                """.formatted(SAMPLE));
+        Files.writeString(project.resolve("tpl/note.txt.template"), "${name} of ${dataName}");
+        return project;
+    }
+
     @Test
     void aFolderWithoutAnIntentIsRefused() throws IOException {
         Run report = run("--project", Files.createDirectories(workspace.resolve("empty"))

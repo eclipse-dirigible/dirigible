@@ -12,6 +12,7 @@ package org.eclipse.dirigible.components.ide.template.service.model;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -80,13 +81,13 @@ class ModelTemplateAdaptersTest {
                   "period": { "from": "fromDate", "to": "toDate", "default": "last30Days",
                               "presets": [ { "name": "last30Days", "from": "CURRENT_DATE-P29D", "to": "CURRENT_DATE" } ] } }
                 """;
-        Map<String, Object> model = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE, report, new java.util.HashMap<>())
+        Map<String, Object> model = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE, "report", report, new java.util.HashMap<>())
                                                          .model();
         String period = String.valueOf(model.get("periodJs"));
         assertTrue(period.contains("last30Days") && period.contains("CURRENT_DATE-P29D") && period.contains("fromDate"), period);
         assertEquals(Boolean.TRUE, model.get("hasMomentParameters"));
 
-        Map<String, Object> orphaned = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE,
+        Map<String, Object> orphaned = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE, "report",
                 report.replace("\"toDate\", \"type\"", "\"until\", \"type\""), new java.util.HashMap<>())
                                                             .model();
         assertNull(orphaned.get("periodJs"));
@@ -105,7 +106,7 @@ class ModelTemplateAdaptersTest {
                   "columns": [ { "alias": "Sum Residual", "type": "DECIMAL", "tId": "SumResidual", "label": "Owner's amount" },
                                { "alias": "Count", "type": "INTEGER" } ] }
                 """;
-        Map<String, Object> model = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE, report, new java.util.HashMap<>())
+        Map<String, Object> model = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE, "report", report, new java.util.HashMap<>())
                                                          .model();
         List<Map<String, Object>> columns = (List<Map<String, Object>>) model.get("columns");
         assertEquals("SumResidual", columns.get(0)
@@ -136,7 +137,7 @@ class ModelTemplateAdaptersTest {
                                { "alias": "Owner-Name", "type": "VARCHAR" }, { "alias": "class", "type": "BOOLEAN" },
                                { "alias": "2024", "type": "DATE" } ] }
                 """;
-        Map<String, Object> model = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE, report, new java.util.HashMap<>())
+        Map<String, Object> model = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE, "report", report, new java.util.HashMap<>())
                                                          .model();
 
         Map<String, Object> tool = ((List<Map<String, Object>>) model.get("tools")).get(0);
@@ -165,7 +166,7 @@ class ModelTemplateAdaptersTest {
         String report = """
                 { "name": "Assets", "query": "SELECT 1", "parameters": [], "columns": [ { "alias": "Count", "type": "INTEGER" } ] }
                 """;
-        Map<String, Object> model = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE, report, new java.util.HashMap<>())
+        Map<String, Object> model = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE, "report", report, new java.util.HashMap<>())
                                                          .model();
 
         assertFalse(((List<Map<String, Object>>) model.get("columns")).get(0)
@@ -188,7 +189,7 @@ class ModelTemplateAdaptersTest {
                   "drill": { "app": "assets", "route": "/Asset",
                              "columns": [ { "alias": "Owner's \\\\ amount", "property": "Owner", "by": "id" } ] } }
                 """;
-        Map<String, Object> model = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE, report, new java.util.HashMap<>())
+        Map<String, Object> model = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE, "report", report, new java.util.HashMap<>())
                                                          .model();
         List<Map<String, Object>> columns = (List<Map<String, Object>>) model.get("columns");
         assertEquals("Owner\\'s \\\\ amount", columns.get(0)
@@ -227,7 +228,7 @@ class ModelTemplateAdaptersTest {
         Map<String, Object> parameters = new java.util.HashMap<>();
         parameters.put("projectName", "shop");
         parameters.put("filePath", "Sales.report");
-        Map<String, Object> model = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE, report, parameters)
+        Map<String, Object> model = ModelTemplateAdapters.prepare(REPORT_FILE_TEMPLATE, "report", report, parameters)
                                                          .model();
 
         assertEquals("shop:Sales-report", model.get("catalogJava"));
@@ -244,5 +245,39 @@ class ModelTemplateAdaptersTest {
         assertEquals("Until", authored.get("labelJava"));
         assertEquals("periodEnd", authored.get("tIdJava"), "an authored id is kept");
         assertEquals(Boolean.TRUE, fromId.get("whole"));
+    }
+
+    @Test
+    void aTemplateIsPreparedAsItsDescriptorNamesWhateverItsId() {
+        Map<String, Object> model = ModelTemplateAdapters.prepare("probe/tpl/template.js", "entity", """
+                {"model": {"entities": [{"name": "Book", "dataName": "BOOK", "properties": []}]}}""",
+                new java.util.HashMap<>(Map.of("projectName", "probe", "filePath", "probe.model", "genFolderName", "probe")))
+                                                         .model();
+
+        assertEquals("Book", ModelValues.asMaps(model.get("entities"))
+                                        .get(0)
+                                        .get("name"));
+    }
+
+    @Test
+    void aTemplateNamingNoKnownPreparationIsRefusedWithTheKnownOnes() {
+        IllegalArgumentException missing = assertThrows(IllegalArgumentException.class,
+                () -> ModelTemplateAdapters.prepare("probe/tpl/template.js", null, "{}", new java.util.HashMap<>()));
+        IllegalArgumentException unknown = assertThrows(IllegalArgumentException.class,
+                () -> ModelTemplateAdapters.prepare("probe/tpl/template.js", "entities", "{}", new java.util.HashMap<>()));
+
+        String known = "[application, entity, entity-java, form, glue, mapping, mapping-source, report]";
+        assertTrue(missing.getMessage()
+                          .contains("probe/tpl/template.js")
+                && missing.getMessage()
+                          .contains("has no \"model\"")
+                && missing.getMessage()
+                          .contains(known),
+                missing.getMessage());
+        assertTrue(unknown.getMessage()
+                          .contains("[entities]")
+                && unknown.getMessage()
+                          .contains(known),
+                unknown.getMessage());
     }
 }

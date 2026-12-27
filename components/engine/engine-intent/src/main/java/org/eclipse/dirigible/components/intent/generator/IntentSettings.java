@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.eclipse.dirigible.components.intent.generator.ProcessResolverSupport.Resolver;
 import org.eclipse.dirigible.components.intent.model.FormIntent;
@@ -33,8 +34,8 @@ import com.google.gson.JsonParser;
  * <ul>
  * <li>{@code generation} - keyed by model type ({@code model} / {@code glue} / {@code form} /
  * {@code report}); each entry is the template id + parameters the Generate button replays to
- * produce code (the same templates/params used by hand today). Consumed in phase 2 (Generate
- * chaining).</li>
+ * produce code (the same templates/params used by hand today). Its optional {@code further} lists
+ * more templates, the project's own, to run on the same model files afterwards.</li>
  * <li>{@code overrides} - per category ({@code triggers} / {@code resolvers} / {@code forms}) a map
  * of artefact name to {@code {generate: true|false}}; {@code false} means the generator skips that
  * artefact so an existing hand-written one is used (the BPMN/DAO still reference it).</li>
@@ -56,6 +57,7 @@ public final class IntentSettings {
     public static final class Recipe {
         private String templateId;
         private Map<String, Object> parameters = new LinkedHashMap<>();
+        private List<Recipe> further;
 
         Recipe(String templateId, Map<String, Object> parameters) {
             this.templateId = templateId;
@@ -68,6 +70,17 @@ public final class IntentSettings {
 
         public Map<String, Object> getParameters() {
             return parameters == null ? Map.of() : parameters;
+        }
+
+        /**
+         * The templates run on the same model files after every built-in recipe, in order - the project's
+         * own ones (#9892). Never null; a {@code further} of a further template is not read.
+         */
+        public List<Recipe> getFurther() {
+            return further == null ? List.of()
+                    : further.stream()
+                             .filter(Objects::nonNull)
+                             .toList();
         }
     }
 
