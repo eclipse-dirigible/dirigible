@@ -2598,11 +2598,14 @@ one step that loops over the lines in a delegate: there, one failed line holds u
 
 - `rows` is an entity with one to-one relation to the trigger entity (`via: <relation>` when it has
   several), `step` the first step of the chain, `next` the step once every row is through.
-- The chain follows the rules of a `parallel` branch: every step routes explicitly, `join` ends the row,
-  and no step routes to `end`. It is entered only through the `forEach` step.
+- The chain follows the rules of a `parallel` branch: every step names its `next` (a decision its `then`
+  and `else`), `join` ends the row, and no step routes to `end`. It is entered only through the `forEach`
+  step.
 - Inside the chain everything is about the ROW: conditions, `setField` / `setRelationField` / `set`, the
   assignee walk, notify, `stamp`, a task's form (`forEntity` is the row's entity). The document is
-  `record.<field>`, in the setters and texts too: `if: "quantity > 10 && record.priority > 1"`.
+  `record.<field>`: in a condition (`if: "quantity > 10 && record.priority > 1"` - its fields only, not its
+  to-ones), as what a setter writes (`setField: record.state`), and in a notify's `to`, `subject` and `body`.
+  Never as a `value` or in `fields:` - those are literals, and it is refused there; copy with a `delegate`.
 - Branch afterwards on `<step>Result`: `complete` (at least one row went through) or `exhausted` (no rows,
   or all were deleted meanwhile). To act on how the rows ended, write it on each row.
 - The rows are read when the step is entered; rows added later are not run, a deleted row's steps end. A

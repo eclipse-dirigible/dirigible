@@ -245,6 +245,81 @@ class RowFlowIntentTest {
                 "setField names [record.outcome] but [outcome] is not a member of the document [Order]");
     }
 
+    /** A to-one of the document is no value a condition can compare, and the refusal says what is. */
+    @Test
+    void aConditionComparesFieldsOfTheDocumentOnly() {
+        String withStatus = YAML.replace("      - { name: state, type: string, length: 20 }\n",
+                "      - { name: state, type: string, length: 20 }\n    relations:\n"
+                        + "      - { name: Owner, kind: manyToOne, to: Employee }\n");
+        assertIssue(withStatus.replace("record.priority > 1", "record.Owner == 2"),
+                "step [big] if compares [record.Owner], a relation of [Order] - only its fields can be compared here");
+    }
+
+    /** Where a value is written as it stands, naming the document would write the name. */
+    @Test
+    void aValueOfTheDocumentIsRefusedWhereItWouldBeWrittenAsText() {
+        String at = "step [reserved], which step [lines] runs per row, ";
+        assertIssue(
+                YAML.replace(RESERVED,
+                        "- { name: reserved, kind: serviceTask, args: { setField: outcome, value: record.state, next: join } }"),
+                at + "value holds [record.state], which is not looked up there");
+        assertIssue(
+                YAML.replace(RESERVED,
+                        "- { name: reserved, kind: serviceTask, args: { setField: outcome, value: \"{record.state}\", next: join } }"),
+                at + "value holds [{record.state}], which is not looked up there");
+        assertIssue(YAML.replace(RESERVED, "- { name: reserved, kind: serviceTask, args: { set: { outcome: record.state }, next: join } }"),
+                at + "set.outcome holds [record.state]");
+        assertIssue(
+                YAML.replace(RESERVED,
+                        "- { name: reserved, kind: serviceTask, args: { delegate: custom.One, fields: { a: record.state }, next: join } }"),
+                at + "fields.a holds [record.state]");
+        assertIssue(YAML.replace("{ path: Keeper, fallback: keeper }", "{ path: Keeper, fallback: record.state }"),
+                "step [ask], which step [lines] runs per row, assignee.fallback holds [record.state]");
+        assertIssue(YAML.replace("{ path: Keeper, fallback: keeper }", "record.state"),
+                "step [ask], which step [lines] runs per row, assignee holds [record.state]");
+        IntentParser.parse(
+                YAML.replace(RESERVED, "- { name: reserved, kind: serviceTask, args: { set: { record.state: seen }, next: join } }"));
+    }
+
+    @Test
+    void aStepOfAChainSaysWhereItGoesOn() {
+        assertIssue(YAML.replace("onError: ask, next: big", "onError: ask"),
+                "step [reserve], which step [lines] runs per row, needs a `next`");
+        assertIssue(YAML.replace("then: reserve, else: skipped", "then: reserve"),
+                "step [asked], which step [lines] runs per row, needs an `else`");
+    }
+
+    /** Passed over, they would leave the chain without rows, or on the document. */
+    @Test
+    void theStepsPreparingTheRowsAreMarkedAsRequired() {
+        String bpmn = generated(YAML, "/Reservation.bpmn");
+
+        for (String step : List.of("reservationLinesRows", "linesOpen")) {
+            int start = bpmn.indexOf("<serviceTask id=\"" + step + "\"");
+            assertTrue(start >= 0, step + ": " + bpmn);
+            assertTrue(bpmn.substring(start, bpmn.indexOf("</serviceTask>", start))
+                           .contains("<flowable:property name=\"stepRequired\" value=\"true\">"),
+                    step + ": " + bpmn);
+        }
+        assertEquals(3, bpmn.split("stepRequired", -1).length, bpmn);
+    }
+
+    /**
+     * Beside the row's own way a chain ends in a job too, or two rows would each wait for the other.
+     */
+    @Test
+    void theChainOfATimeoutEndsInAJob() {
+        assertTrue(subProcess(generated(YAML, "/Reservation.bpmn")).contains("<endEvent id=\"linesEnd\"></endEvent>"));
+        String reminded =
+                YAML.replace("form: ResolveLine, next: asked", "form: ResolveLine, timeout: { after: PT1H, then: nag }, next: asked")
+                    .replace(RESERVED, RESERVED + "\n      - { name: nag, kind: serviceTask, args: { delegate: custom.Nag, next: join } }");
+
+        String chain = subProcess(generated(reminded, "/Reservation.bpmn"));
+
+        assertTrue(chain.contains("sourceRef=\"nag\" targetRef=\"linesEnd\""), chain);
+        assertTrue(chain.contains("<endEvent id=\"linesEnd\" flowable:async=\"true\"></endEvent>"), chain);
+    }
+
     @Test
     void aChainIsEnteredThroughItsStepOnly() {
         assertIssue(YAML.replace("value: empty, next: end", "value: empty, next: reserved"),

@@ -9,8 +9,6 @@
  */
 package org.eclipse.dirigible.components.engine.bpm.flowable.delegate;
 
-import static org.eclipse.dirigible.components.engine.bpm.flowable.dto.ActionData.Action.SKIP;
-import static org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService.DIRIGIBLE_BPM_INTERNAL_SKIP_STEP;
 
 import java.util.Map;
 import java.util.Optional;
@@ -137,13 +135,6 @@ public class DirigibleJavaCallDelegate implements JavaDelegate {
     }
 
     private void executeInternal(DelegateExecution execution) {
-        String action = (String) execution.getVariable(DIRIGIBLE_BPM_INTERNAL_SKIP_STEP);
-        if (SKIP.getActionName()
-                .equals(action)) {
-            execution.removeVariable(DIRIGIBLE_BPM_INTERNAL_SKIP_STEP);
-            return;
-        }
-
         if (handler == null) {
             throw new BpmnRuntimeException("Handler cannot be null at the Java call delegate.");
         }

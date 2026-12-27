@@ -278,7 +278,7 @@ processInstances.controller('BpmProcessInstancesView', ($scope, $http, Notificat
             console.error('Error making POST request:', error);
             Dialogs.showAlert({
                 title: 'Action failed',
-                message: `${actionName} operation failed.\n${error.data}`,
+                message: error.data?.message ?? `${actionName} operation failed.\n${error.data}`,
                 type: AlertTypes.Error,
                 preformatted: true,
             });

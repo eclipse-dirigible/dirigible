@@ -15,7 +15,6 @@ import static org.eclipse.dirigible.components.engine.bpm.flowable.dto.ActionDat
 import static org.eclipse.dirigible.components.engine.bpm.flowable.dto.TaskActionData.TaskAction.CLAIM;
 import static org.eclipse.dirigible.components.engine.bpm.flowable.dto.TaskActionData.TaskAction.COMPLETE;
 import static org.eclipse.dirigible.components.engine.bpm.flowable.dto.TaskActionData.TaskAction.UNCLAIM;
-import static org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService.DIRIGIBLE_BPM_INTERNAL_SKIP_STEP;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
@@ -506,10 +505,11 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
     }
 
     /**
-     * Execute action on active process instance variable.
+     * Acts on the failed steps of a process instance.
      *
      * @param id the process instance id
-     * @param actionData the action to be executed, possible values: RETRY
+     * @param actionData the action to be executed, possible values: RETRY, SKIP - and the dead-letter
+     *        job it acts on, when it is about one of several
      * @return the response entity
      */
     @PostMapping(value = "/bpm-processes/instance/{id}")
@@ -517,44 +517,14 @@ public class BpmFlowableEndpoint extends BaseEndpoint {
 
         if (RETRY.getActionName()
                  .equals(actionData.getAction())) {
-            return retryJob(id, false);
+            bpmService.retryFailedSteps(id, actionData.getJobId());
         } else if (SKIP.getActionName()
                        .equals(actionData.getAction())) {
-            return retryJob(id, true);
+            bpmService.skipFailedStep(id, actionData.getJobId());
         } else {
             throw Refusal.badRequest("application-core:refusals.bpm.unknownInstanceAction",
                     "A process instance can only be retried or have its failed step skipped.")
                          .about("action");
-        }
-    }
-
-    /**
-     * Retries the instance's failed steps - several when parallel branches, or the flows of several
-     * rows (#9891), failed - or passes one of them over when it is to be skipped. The skip mark is
-     * written only once there is a dead-letter job to retry, so a refused action changes nothing - a
-     * refused skip used to leave the mark behind and the next step of the instance was silently passed
-     * over (dirigible #8963). A plain retry clears the mark, so the step it retries runs even on an
-     * instance such a refused skip marked.
-     *
-     * @param processInstanceId the process instance id
-     * @param skipStep whether the retried step is passed over
-     * @return the response entity
-     */
-    private ResponseEntity<Void> retryJob(String processInstanceId, boolean skipStep) {
-        List<Job> jobs = bpmService.getDeadLetterJobs(processInstanceId);
-
-        if (jobs.isEmpty()) {
-            throw Refusal.conflict("application-core:refusals.bpm.nothingToRetry", "This process instance has no failed step to retry.");
-        }
-        if (skipStep) {
-            // On the failed step's own execution: on the instance, another step running beside it - of a
-            // parallel branch, or of another row's flow (#9891) - would take the mark and be passed over.
-            Job job = jobs.get(0);
-            bpmService.setVariableLocal(job.getExecutionId(), DIRIGIBLE_BPM_INTERNAL_SKIP_STEP, SKIP.getActionName());
-            bpmService.retryDeadLetterJob(job, 1);
-        } else {
-            bpmService.removeVariable(processInstanceId, DIRIGIBLE_BPM_INTERNAL_SKIP_STEP);
-            jobs.forEach(job -> bpmService.retryDeadLetterJob(job, 1));
         }
         return ResponseEntity.ok()
                              .build();

@@ -9,8 +9,6 @@
  */
 package org.eclipse.dirigible.components.engine.bpm.flowable.delegate;
 
-import static org.eclipse.dirigible.components.engine.bpm.flowable.dto.ActionData.Action.SKIP;
-import static org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService.DIRIGIBLE_BPM_INTERNAL_SKIP_STEP;
 import java.util.HashMap;
 import java.util.Map;
 import org.eclipse.dirigible.components.base.script.ScriptEngineUnavailableException;
@@ -23,6 +21,8 @@ import org.eclipse.dirigible.components.tracing.TracingFacade;
 import org.eclipse.dirigible.repository.api.RepositoryPath;
 import org.flowable.common.engine.impl.el.FixedValue;
 import org.flowable.engine.delegate.BpmnError;
+import org.flowable.engine.impl.persistence.entity.ExecutionEntity;
+import org.flowable.engine.impl.util.CommandContextUtil;
 import org.flowable.task.service.delegate.DelegateTask;
 import org.flowable.task.service.delegate.TaskListener;
 import org.springframework.beans.factory.ObjectProvider;
@@ -149,10 +149,9 @@ public class DirigibleTaskListener implements TaskListener {
     }
 
     private void executeInternal(DelegateTask task) {
-        String action = (String) task.getVariable(DIRIGIBLE_BPM_INTERNAL_SKIP_STEP);
-        if (SKIP.getActionName()
-                .equals(action)) {
-            task.removeVariable(DIRIGIBLE_BPM_INTERNAL_SKIP_STEP);
+        ExecutionEntity execution = CommandContextUtil.getExecutionEntityManager()
+                                                      .findById(task.getExecutionId());
+        if (execution != null && StepSkip.take(execution)) {
             return;
         }
 

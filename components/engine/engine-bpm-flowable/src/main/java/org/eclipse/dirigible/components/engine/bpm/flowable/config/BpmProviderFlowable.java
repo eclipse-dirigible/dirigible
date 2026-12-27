@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.apache.commons.io.IOUtils;
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
@@ -37,12 +38,14 @@ import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.engine.bpm.BpmProvider;
 import org.eclipse.dirigible.components.engine.bpm.flowable.TaskService;
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.EarlyMessages;
+import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.StepSkip;
 import org.eclipse.dirigible.components.engine.bpm.flowable.dto.ActivityStatusData;
 import org.eclipse.dirigible.components.engine.bpm.flowable.dto.ProcessLabelKeys;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.IResource;
 import org.flowable.bpmn.model.BpmnModel;
+import org.flowable.bpmn.model.FlowElement;
 import org.flowable.bpmn.model.Process;
 import org.flowable.bpmn.model.SubProcess;
 import org.flowable.bpmn.model.UserTask;
@@ -89,6 +92,11 @@ public class BpmProviderFlowable implements BpmProvider {
     /** The extension element carrying a process' declarations, and the task-label-catalog one. */
     private static final String TASK_LABEL_CATALOG_ELEMENT = "property";
     private static final String TASK_LABEL_CATALOG_PROPERTY = "taskLabelCatalog";
+    /**
+     * The property of a generated step that only prepares the steps after it, which need it to have
+     * run.
+     */
+    private static final String STEP_REQUIRED_PROPERTY = "stepRequired";
     /** The user-task property listing the actions its form completes the task with. */
     private static final String TASK_ACTIONS_PROPERTY = "taskActions";
     /**
@@ -567,20 +575,6 @@ public class BpmProviderFlowable implements BpmProvider {
     }
 
     /**
-     * Sets a variable the execution carries itself, over one of the same name in its scope.
-     *
-     * @param executionId the execution id
-     * @param variableName the variable name
-     * @param value the variable value
-     * @throws IllegalArgumentException if the execution is not running in the current tenant
-     */
-    public void setVariableLocal(String executionId, String variableName, Object value) {
-        flowableArtefactsValidator.validateExecutionId(executionId);
-        processEngine.getRuntimeService()
-                     .setVariableLocal(executionId, variableName, value);
-    }
-
-    /**
      * Removes the variable.
      *
      * @param executionId the execution id
@@ -996,18 +990,9 @@ public class BpmProviderFlowable implements BpmProvider {
                                                                                .getId()))) {
             return false;
         }
-        RuntimeService runtimeService = processEngine.getRuntimeService();
-        Object ended = runtimeService.getVariable(task.getProcessInstanceId(), TaskRows.answersVariable(completed.getId()));
-        String login = LoginIdentity.canonical(user);
-        return TaskRows.answeredBy(ended, user) || runtimeService.createVariableInstanceQuery()
-                                                                 .processInstanceId(task.getProcessInstanceId())
-                                                                 .variableName(COMPLETED_BY_PREFIX + completed.getId())
-                                                                 .list()
-                                                                 .stream()
-                                                                 .map(VariableInstance::getValue)
-                                                                 .anyMatch(completer -> completer instanceof String name
-                                                                         && LoginIdentity.canonical(name)
-                                                                                         .equals(login));
+        return TaskRows.answeredBy(processEngine.getRuntimeService()
+                                                .getVariable(task.getProcessInstanceId(), TaskRows.answersVariable(completed.getId())),
+                user);
     }
 
     private boolean answered(Task task, UserTask userTask, String user) {
@@ -1026,6 +1011,18 @@ public class BpmProviderFlowable implements BpmProvider {
      */
     public boolean isAskedPerRow(String taskId) {
         return property(userTaskOf(findTask(taskId)), TaskRows.ROWS_PROPERTY).isPresent();
+    }
+
+    /**
+     * Whether completing the task records an answer beside those of other rows (#9891), which people
+     * completing at the same moment do one after another.
+     *
+     * @param taskId the task id
+     * @return true for a task asked once per row, and for one of a flow run per row
+     */
+    public boolean isAnswerOfRow(String taskId) {
+        UserTask userTask = userTaskOf(findTask(taskId));
+        return userTask != null && (userTask.getSubProcess() != null || property(userTask, TaskRows.ROWS_PROPERTY).isPresent());
     }
 
     /**
@@ -1237,17 +1234,17 @@ public class BpmProviderFlowable implements BpmProvider {
         return bpmnModel != null && bpmnModel.getFlowElement(task.getTaskDefinitionKey()) instanceof UserTask userTask ? userTask : null;
     }
 
-    static Optional<String> property(UserTask userTask, String name) {
-        if (userTask == null) {
+    static Optional<String> property(FlowElement element, String name) {
+        if (element == null) {
             return Optional.empty();
         }
-        return userTask.getExtensionElements()
-                       .getOrDefault(TASK_LABEL_CATALOG_ELEMENT, List.of())
-                       .stream()
-                       .filter(element -> name.equals(element.getAttributeValue(null, "name")))
-                       .map(element -> element.getAttributeValue(null, "value"))
-                       .filter(Objects::nonNull)
-                       .findFirst();
+        return element.getExtensionElements()
+                      .getOrDefault(TASK_LABEL_CATALOG_ELEMENT, List.of())
+                      .stream()
+                      .filter(property -> name.equals(property.getAttributeValue(null, "name")))
+                      .map(property -> property.getAttributeValue(null, "value"))
+                      .filter(Objects::nonNull)
+                      .findFirst();
     }
 
     /** The variables a completion of the user task may write besides its action. */
@@ -1422,10 +1419,46 @@ public class BpmProviderFlowable implements BpmProvider {
      */
     private static final int PROCESS_INSTANCE_ID_CHUNK = 500;
 
-    public void retryDeadLetterJob(String jobId, int retries) {
-        flowableArtefactsValidator.validateDeadLetterJob(jobId);
-        processEngine.getManagementService()
-                     .moveDeadLetterJobToExecutableJob(jobId, retries);
+    /**
+     * Repeats a failed step: it runs again, whatever an earlier skip of it left behind.
+     *
+     * @param job the step's dead-letter job
+     */
+    public void retryDeadLetterJob(Job job) {
+        repeat(job, StepSkip::clear);
+    }
+
+    /**
+     * Passes over a failed step: its job is repeated, and the step leaves without running.
+     *
+     * @param job the step's dead-letter job
+     */
+    public void skipDeadLetterJob(Job job) {
+        repeat(job, StepSkip::mark);
+    }
+
+    private void repeat(Job job, Consumer<DelegateExecution> prepare) {
+        flowableArtefactsValidator.validateDeadLetterJob(job.getId());
+        ManagementService managementService = processEngine.getManagementService();
+        managementService.executeCommand(commandContext -> {
+            prepare.accept(CommandContextUtil.getExecutionEntityManager(commandContext)
+                                             .findById(job.getExecutionId()));
+            return managementService.moveDeadLetterJobToExecutableJob(job.getId(), 1);
+        });
+    }
+
+    /**
+     * Whether a failed step can be passed over. One that only prepares what follows it cannot: the
+     * steps after it would run on a record nobody chose for them.
+     *
+     * @param job the step's dead-letter job
+     * @return false when it can only be retried
+     */
+    public boolean isSkippable(Job job) {
+        FlowElement element = processEngine.getRepositoryService()
+                                           .getBpmnModel(job.getProcessDefinitionId())
+                                           .getFlowElement(job.getElementId());
+        return StepSkip.isSupported(element, job) && property(element, STEP_REQUIRED_PROPERTY).isEmpty();
     }
 
     public void addProcessInstanceVariable(String processInstanceId, String key, String value) {

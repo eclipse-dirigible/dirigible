@@ -138,6 +138,8 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
     private static final String END_ID = "end";
     /** The kind of the synthesized step ending a row's chain. */
     private static final String ROW_DONE = "rowDone";
+    /** The arg, and the BPMN property, of a synthesized step the steps after it cannot go without. */
+    private static final String STEP_REQUIRED = "stepRequired";
     /** A {@code call:} the {@code ${JSTask}} delegate runs - see {@link #isScriptHandler}. */
     private static final Pattern SCRIPT_HANDLER = Pattern.compile(".*\\.(?:m?js|ts)(?:/\\w*)?(?:/\\w*)?");
     private static final String JAVA_SOURCE_EXTENSION = ".java";
@@ -801,7 +803,7 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
      */
     private record Scope(ScopeInput input, List<StepIntent> steps, List<SequenceFlow> flows, List<String> effectiveSteps, String startId,
             String endId, List<BoundaryTimer> boundaryTimers, List<BoundaryMessage> boundaryMessages, List<BoundaryError> boundaryErrors,
-            TargetResolver targets, Set<String> synchronousNodes, StepIntent abortCleanup) {
+            TargetResolver targets, Set<String> synchronousNodes, StepIntent abortCleanup, boolean endsInJob) {
     }
 
     /**
@@ -901,7 +903,7 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         Set<String> extraTokenSources = extraTokenSources(process, boundaryTimers);
         flows = convergeOncePerBranch(flows, forks, regions, sourceSteps, extraTokenSources, steps, effectiveSteps);
         Scope scope = new Scope(input, steps, flows, effectiveSteps, startId, END_ID, boundaryTimers, boundaryMessages, boundaryErrors,
-                targets, synchronousNodes, abortThenStep);
+                targets, synchronousNodes, abortThenStep, false);
         return rowFlow == null ? scope : perRow(scope, rowFlow, sourceSteps, extraTokenSources, eventsPackage, takenIds);
     }
 
@@ -910,7 +912,9 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
      * of its own, so that it fails and is retried by itself; a delegate opens it - the record the steps
      * work on becomes the row - and a row that is gone by then goes straight to the end. The end of the
      * chain is a job of its own too: it counts the row as answered before the row's scope closes. A
-     * token running beside the row's own - the chain of a {@code timeout} - ends without counting.
+     * token running beside the row's own - the chain of a {@code timeout} - ends without counting, but
+     * in a job as well: two tokens ending in transactions of their own would each find the other still
+     * running, and nobody would end the step.
      */
     private static Scope perRow(Scope chain, StepIntent rowFlow, Map<String, String> sourceSteps, Set<String> extraTokenSources,
             String eventsPackage, Set<String> takenIds) {
@@ -919,7 +923,7 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         String prefix = TaskForEachSupport.variablePrefix(rowFlow.getName());
         String startId = freeId(prefix + "Start", takenIds);
         String endId = freeId(prefix + "End", takenIds);
-        StepIntent open = javaServiceTaskStep(freeId(prefix + "Open", takenIds),
+        StepIntent open = requiredServiceTaskStep(freeId(prefix + "Open", takenIds),
                 eventsPackage + "." + RowFlowSupport.openHandler(process.getName(), rowFlow.getName()));
         StepIntent found = new StepIntent();
         found.setName(freeId(prefix + "Found", takenIds));
@@ -934,6 +938,7 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         besideTheRow.addAll(RowFlowSupport.timeoutOnlySteps(process.getSteps(), process.getSteps()
                                                                                        .get(0)
                                                                                        .getName()));
+        boolean endsBesideTheRow = false;
         List<SequenceFlow> flows = new ArrayList<>();
         flows.add(flow(startId, open.getName()));
         flows.add(flow(open.getName(), found.getName()));
@@ -947,6 +952,7 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
             } else if (END_ID.equals(flow.target())) {
                 boolean beside = besideTheRow.contains(flow.source())
                         || besideTheRow.contains(sourceSteps.getOrDefault(flow.source(), flow.source()));
+                endsBesideTheRow |= beside;
                 String target = beside ? endId : done.getName();
                 String id = flow.id()
                                 .equals("flow_" + flow.source() + "_" + END_ID) ? "flow_" + flow.source() + "_" + target : flow.id();
@@ -971,7 +977,7 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         effectiveSteps.add(done.getName());
         effectiveSteps.add(endId);
         return new Scope(chain.input(), steps, flows, effectiveSteps, startId, endId, chain.boundaryTimers(), chain.boundaryMessages(),
-                chain.boundaryErrors(), chain.targets(), chain.synchronousNodes(), null);
+                chain.boundaryErrors(), chain.targets(), chain.synchronousNodes(), null, endsBesideTheRow);
     }
 
     private static SequenceFlow flow(String source, String target) {
@@ -1150,7 +1156,7 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         }
         sb.append("    <endEvent id=\"")
           .append(escapeXmlAttribute(scope.endId()))
-          .append("\"></endEvent>\n");
+          .append(scope.endsInJob() ? "\" flowable:async=\"true\"></endEvent>\n" : "\"></endEvent>\n");
     }
 
     /**
@@ -1447,7 +1453,7 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
             if (TaskForEachSupport.declaresForEach(step) || RowFlowSupport.isRowFlow(step)) {
                 // The rows are read, and the person each names resolved, when the step is entered (#9891).
                 String handler = TaskForEachSupport.rowsHandler(processName, step.getName());
-                result.add(javaServiceTaskStep(IntentNaming.camelCase(handler), eventsPackage + "." + handler));
+                result.add(requiredServiceTaskStep(IntentNaming.camelCase(handler), eventsPackage + "." + handler));
             } else if (step.getName() != null && ProcessAssigneeSupport.pathAssignee(step) != null) {
                 // Walk the trigger record's relations to the person this task belongs to and publish
                 // their login, at task ENTRY - so a relation an earlier step of this very process set is
@@ -1586,6 +1592,17 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         Map<String, Object> args = new LinkedHashMap<>();
         args.put("javaHandler", handlerFqn);
         step.setArgs(args);
+        return step;
+    }
+
+    /**
+     * A {@link #javaServiceTaskStep} that only prepares the steps after it. An operator can retry it
+     * but not pass it over: they would run without the rows, or on the document instead of the row.
+     */
+    private static StepIntent requiredServiceTaskStep(String name, String handlerFqn) {
+        StepIntent step = javaServiceTaskStep(name, handlerFqn);
+        step.getArgs()
+            .put(STEP_REQUIRED, true);
         return step;
     }
 
@@ -2190,6 +2207,12 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
                 sb.append("        <flowable:failedJobRetryTimeCycle>")
                   .append(escapeXmlAttribute(retryCycle))
                   .append("</flowable:failedJobRetryTimeCycle>\n");
+            }
+            if (step.getArgs() != null && step.getArgs()
+                                              .containsKey(STEP_REQUIRED)) {
+                sb.append("        <flowable:property name=\"")
+                  .append(STEP_REQUIRED)
+                  .append("\" value=\"true\"></flowable:property>\n");
             }
             appendClearVariableListeners(sb, clears);
             sb.append("      </extensionElements>\n");

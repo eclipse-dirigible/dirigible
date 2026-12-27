@@ -45,10 +45,12 @@ import org.springframework.stereotype.Component;
  * </ul>
  *
  * <p>
- * Every way a row's flow ends is an exclusive job - the last step of the chain, bound to
- * {@link #completed}, or the {@link RowWithdrawalJobHandler} of a deleted row - so the engine ends
- * the rows of one instance one after another: two rows ending at the same moment would otherwise
- * count each other as still running.
+ * Every token of a row's flow ends in an exclusive job - the last step of the row's own way, bound
+ * to {@link #completed}, the end event a timeout's chain leads to beside it, or the
+ * {@link RowWithdrawalJobHandler} of a deleted row - so the engine ends the rows of one instance
+ * one after another: two rows ending at the same moment would otherwise count each other as still
+ * running. Who completed a task is recorded when it is completed, not here: a row may be deleted
+ * afterwards, and a timeout's chain never comes past {@link #completed}.
  */
 @Component(RowFlows.BEAN_NAME)
 public class RowFlows {
@@ -130,15 +132,6 @@ public class RowFlows {
      * @param step the step, as its variables are named
      */
     public void completed(DelegateExecution execution, String step) {
-        for (UserTask task : userTasks(execution.getCurrentFlowElement()
-                                                .getSubProcess())) {
-            if (execution.getVariable(BpmProviderFlowable.COMPLETED_BY_PREFIX + task.getId()) instanceof String user) {
-                String variable = TaskRows.answersVariable(task.getId());
-                List<TaskRows.Answer> answers = TaskRows.answers(execution.getVariable(variable));
-                answers.add(new TaskRows.Answer(user, null, false));
-                execution.setVariable(variable, TaskRows.toJson(answers));
-            }
-        }
         execution.setVariable(TaskRows.resultVariable(step), TaskRows.COMPLETE);
     }
 

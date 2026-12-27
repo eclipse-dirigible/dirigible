@@ -64,6 +64,17 @@ final class RowFlowValidator {
      */
     private static final Pattern RECORD_MEMBER = Pattern.compile("(?:^\\s*+|\\{)" + RowFlowSupport.RECORD + "\\.([A-Za-z_][A-Za-z0-9_]*+)");
 
+    /** The same reference standing for a value: all of it, or a placeholder in it. */
+    private static final Pattern RECORD_VALUE = Pattern.compile(
+            "\\s*+" + RowFlowSupport.RECORD + "(?:\\.[A-Za-z_][A-Za-z0-9_]*+)++\\s*+|.*?\\{" + RowFlowSupport.RECORD + "\\..*+",
+            Pattern.DOTALL);
+
+    /**
+     * The args of a step whose texts are paths or are filled in when the step runs; a {@code record.}
+     * reference anywhere else stays the text it is. Of {@code set}, the keys are the paths.
+     */
+    private static final Set<String> RECORD_ARGS = Set.of("if", "setField", "clearField", "setRelationField", "notify");
+
     /** What the expression language itself puts into a condition. */
     private static final Set<String> EXPRESSION_WORDS =
             Set.of("true", "false", "null", "empty", "not", "and", "or", "eq", "ne", "lt", "gt", "le", "ge", "div", "mod", "instanceof");
@@ -122,7 +133,7 @@ final class RowFlowValidator {
             validateFirstStep(step, subject);
             validateNext(step, subject, regions.contains(step.getName()));
             for (String name : chain.getValue()) {
-                validateChainStep(stepsByName.get(name), step, rows, document);
+                validateChainStep(stepsByName.get(name), step, rows, document, regions.contains(name));
             }
             validateTimeoutChains(step);
             validatePublishedNames(step, subject, rows, document);
@@ -243,7 +254,7 @@ final class RowFlowValidator {
 
     // ----- the steps of a chain ---------------------------------------------------------------
 
-    private void validateChainStep(StepIntent step, StepIntent rowFlow, EntityIntent rows, EntityIntent document) {
+    private void validateChainStep(StepIntent step, StepIntent rowFlow, EntityIntent rows, EntityIntent document, boolean inBranch) {
         String subject = subject(step);
         String inside = ", which step [" + rowFlow.getName() + "] runs per row";
         String kind = step.getKind() == null ? "userTask" : step.getKind();
@@ -255,6 +266,9 @@ final class RowFlowValidator {
             if (END_TARGET.equalsIgnoreCase(target) || (next != null && END_TARGET.equalsIgnoreCase(next.getKind()))) {
                 issues.add(subject + inside + ", routes to `end` - one row cannot end the process; route to `join`, which ends the row");
             }
+        }
+        if (!inBranch) {
+            validateChainRouting(step, subject + inside, kind);
         }
         switch (kind) {
             case RowFlowSupport.KIND -> issues.add(
@@ -275,6 +289,48 @@ final class RowFlowValidator {
         }
         if (document != null) {
             validateRecordMembers(step, subject, document);
+        }
+        step.getArgs()
+            .forEach((arg, value) -> {
+                if (!RECORD_ARGS.contains(arg)) {
+                    validateValue(subject + inside, arg, value);
+                }
+            });
+    }
+
+    /**
+     * Where a step of a chain goes on is said on the step: left out, the row would end there, and the
+     * steps written after it would be the document's.
+     */
+    private void validateChainRouting(StepIntent step, String subject, String kind) {
+        String missing = null;
+        if ("decision".equals(kind)) {
+            missing = TaskForEachSupport.text(step, "else") == null ? "an `else`" : null;
+        } else if (!END_TARGET.equals(kind) && TaskForEachSupport.text(step, "next") == null) {
+            missing = "a `next`";
+        }
+        if (missing != null) {
+            issues.add(subject + ", needs " + missing + " - the row's next step, or `join`, which ends the row");
+        }
+    }
+
+    /**
+     * Most args are taken as they stand, so naming the document in one would write or address the name.
+     */
+    private void validateValue(String subject, String arg, Object value) {
+        if (value instanceof Map<?, ?> map) {
+            map.forEach((key, nested) -> {
+                if (!"assignee".equals(arg) || !"path".equals(key)) {
+                    validateValue(subject, arg + "." + key, nested);
+                }
+            });
+        } else if (value instanceof Collection<?> list) {
+            list.forEach(nested -> validateValue(subject, arg, nested));
+        } else if (value instanceof String text && RECORD_VALUE.matcher(text)
+                                                               .matches()) {
+            issues.add(subject + ", " + arg + " holds [" + text.trim()
+                    + "], which is not looked up there - only a condition, the path of a setter"
+                    + " or an assignee, and a notify read the document; let a `delegate` do it");
         }
     }
 
@@ -347,7 +403,10 @@ final class RowFlowValidator {
             }
             target = relation.isCrossModel() ? null : byName.get(relation.getTo());
         }
-        if (target != null && field(target, member) == null) {
+        if (target != null && toOne(target, member) != null) {
+            issues.add(subject + " if compares [" + name + "." + member + "], a relation of [" + target.getName()
+                    + "] - only its fields can be compared here");
+        } else if (target != null && field(target, member) == null) {
             issues.add(
                     subject + " if reads [" + name + "." + member + "] but [" + member + "] is not a field of [" + target.getName() + "]");
         }

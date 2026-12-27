@@ -13,6 +13,7 @@ import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -38,6 +39,7 @@ import java.util.concurrent.TimeUnit;
 import org.eclipse.dirigible.components.api.security.UserFacade;
 import org.eclipse.dirigible.components.base.callable.CallableResultAndException;
 import org.eclipse.dirigible.components.base.context.OriginatingUser;
+import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.base.spring.BeanProvider;
 import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantConfigurationScope;
@@ -80,6 +82,10 @@ class RowFlowsEngineTest {
     private static final Set<Integer> FAILING = ConcurrentHashMap.newKeySet();
     /** The rows that are deleted before their flow starts. */
     private static final Set<Integer> GONE = ConcurrentHashMap.newKeySet();
+    /**
+     * The preparing steps that fail: {@code rows} before the flows, {@code open} at the start of each.
+     */
+    private static final Set<String> UNPREPARED = ConcurrentHashMap.newKeySet();
     /** The rows worked on, each with the tenant scope its delegate ran in. */
     private static final List<String> WORKED = new CopyOnWriteArrayList<>();
     /** The result each instance went on with. */
@@ -94,7 +100,14 @@ class RowFlowsEngineTest {
 
         @Override
         public void execute(DelegateExecution execution) {
+            requirePrepared("rows");
             RowFlows.publish(execution, "lines", rows);
+        }
+    }
+
+    private static void requirePrepared(String step) {
+        if (UNPREPARED.contains(step)) {
+            throw new IllegalStateException("the " + step + " cannot be read");
         }
     }
 
@@ -103,6 +116,7 @@ class RowFlowsEngineTest {
 
         @Override
         public void execute(DelegateExecution execution) {
+            requirePrepared("open");
             int row = RowFlows.rowOf(execution, "lines")
                               .intValue();
             Map<String, Object> record = new HashMap<>();
@@ -135,18 +149,22 @@ class RowFlowsEngineTest {
         }
     }
 
-    private static String process(String key, String retry, boolean confirm, boolean onError) {
+    private static String process(String key, String retry, boolean confirm, boolean onError, boolean reminder) {
         return """
                 <?xml version="1.0" encoding="UTF-8"?>
                 <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:flowable="http://flowable.org/bpmn" targetNamespace="http://www.flowable.org/processdef">
                   <error id="err" errorCode="INTENT_STEP_FAILED"></error>
                   <process id="%1$s" name="Lines" isExecutable="true">
                     <startEvent id="start"></startEvent>
-                    <serviceTask id="linesRows" flowable:async="true" flowable:class="%2$s"></serviceTask>
+                    <serviceTask id="linesRows" flowable:async="true" flowable:class="%2$s">
+                      <extensionElements><flowable:failedJobRetryTimeCycle>R1/PT1S</flowable:failedJobRetryTimeCycle><flowable:property name="stepRequired" value="true"></flowable:property></extensionElements>
+                    </serviceTask>
                     <subProcess id="lines">
                       <multiInstanceLoopCharacteristics isSequential="false" flowable:collection="${linesRows}" flowable:elementVariable="linesRow"></multiInstanceLoopCharacteristics>
                       <startEvent id="linesStart"></startEvent>
-                      <serviceTask id="linesOpen" flowable:async="true" flowable:class="%3$s"></serviceTask>
+                      <serviceTask id="linesOpen" flowable:async="true" flowable:class="%3$s">
+                      <extensionElements><flowable:failedJobRetryTimeCycle>R1/PT1S</flowable:failedJobRetryTimeCycle><flowable:property name="stepRequired" value="true"></flowable:property></extensionElements>
+                      </serviceTask>
                       <exclusiveGateway id="linesFound" default="g2"></exclusiveGateway>
                       <serviceTask id="reserve" flowable:async="true" flowable:class="%4$s">
                         <extensionElements>%6$s</extensionElements>
@@ -166,8 +184,9 @@ class RowFlowsEngineTest {
                           <flowable:property name="taskSeparateFrom" value="ask,confirm"></flowable:property>
                         </extensionElements>
                       </userTask>
+                      %9$s
                       <serviceTask id="linesDone" flowable:async="true" flowable:expression="${RowFlows.completed(execution, 'lines')}"></serviceTask>
-                      <endEvent id="linesEnd"></endEvent>
+                      <endEvent id="linesEnd"%10$s></endEvent>
                       <sequenceFlow id="r1" sourceRef="linesStart" targetRef="linesOpen"></sequenceFlow>
                       <sequenceFlow id="r2" sourceRef="linesOpen" targetRef="linesFound"></sequenceFlow>
                       <sequenceFlow id="g1" sourceRef="linesFound" targetRef="linesEnd"><conditionExpression><![CDATA[${Id == null}]]></conditionExpression></sequenceFlow>
@@ -182,7 +201,7 @@ class RowFlowsEngineTest {
                     <serviceTask id="decided" flowable:async="true" flowable:class="%5$s"></serviceTask>
                     <userTask id="activate" name="Activate">
                       <extensionElements>
-                        <flowable:property name="taskSeparateFrom" value="confirm"></flowable:property>
+                        <flowable:property name="taskSeparateFrom" value="confirm,remind"></flowable:property>
                       </extensionElements>
                     </userTask>
                     <endEvent id="end"></endEvent>
@@ -200,7 +219,15 @@ class RowFlowsEngineTest {
                         <boundaryEvent id="reserveFailed" attachedToRef="reserve" cancelActivity="true"><errorEventDefinition errorRef="err"></errorEventDefinition></boundaryEvent>
                         <sequenceFlow id="b1" sourceRef="reserveFailed" targetRef="ask"></sequenceFlow>
                         """
-                        : "");
+                        : "",
+                reminder ? """
+                        <boundaryEvent id="confirmLate" attachedToRef="confirm" cancelActivity="false"><timerEventDefinition><timeDuration>PT0.1S</timeDuration></timerEventDefinition></boundaryEvent>
+                        <userTask id="remind" flowable:assignee="remind-${Id}"></userTask>
+                        <sequenceFlow id="t1" sourceRef="confirmLate" targetRef="remind"></sequenceFlow>
+                        <sequenceFlow id="t2" sourceRef="remind" targetRef="linesEnd"></sequenceFlow>
+                        """
+                        : "",
+                reminder ? " flowable:async=\"true\"" : "");
     }
 
     @BeforeAll
@@ -223,9 +250,10 @@ class RowFlowsEngineTest {
         configuration.getAsyncExecutorConfiguration()
                      .setDefaultTimerJobAcquireWaitTime(Duration.ofMillis(100));
         engine = configuration.buildProcessEngine();
-        deploy("plain", process("plain", "R1/PT1S", false, false));
-        deploy("routed", process("routed", "R2/PT1S", false, true));
-        deploy("perPerson", process("perPerson", "R1/PT1S", true, false));
+        deploy("plain", process("plain", "R1/PT1S", false, false, false));
+        deploy("routed", process("routed", "R2/PT1S", false, true, false));
+        deploy("reminded", process("reminded", "R1/PT1S", true, false, true));
+        deploy("perPerson", process("perPerson", "R1/PT1S", true, false, false));
 
         Tenant tenant = mock(Tenant.class);
         when(tenant.getId()).thenReturn(TENANT_ID);
@@ -247,6 +275,7 @@ class RowFlowsEngineTest {
     void reset() {
         FAILING.clear();
         GONE.clear();
+        UNPREPARED.clear();
         WORKED.clear();
         DECIDED.clear();
     }
@@ -415,6 +444,104 @@ class RowFlowsEngineTest {
                            .isEmpty());
     }
 
+    /** The user who acted last is the document's when a row starts, and from then on the row's own. */
+    @Test
+    void aRowStartsWithTheLastUserOfTheDocumentAndKeepsItsOwn() {
+        rows = List.of(1, 2);
+        ProcessInstance instance = engine.getRuntimeService()
+                                         .startProcessInstanceByKeyAndTenantId("perPerson",
+                                                 Map.of("Id", 7, BpmProviderFlowable.LAST_COMPLETED_BY, "sam"), TENANT_ID);
+        await().atMost(PATIENCE)
+               .until(() -> tasks(instance), tasks -> tasks.size() == 2);
+        assertEquals("sam", lastUser(taskOf(instance, "confirm-2")));
+
+        complete(taskOf(instance, "confirm-1"), "ann", Map.of("action", "ok"));
+
+        assertEquals("sam", lastUser(taskOf(instance, "confirm-2")), "one row's user is not the other's");
+        assertEquals("sam", engine.getRuntimeService()
+                                  .getVariable(instance.getId(), BpmProviderFlowable.LAST_COMPLETED_BY),
+                "nor the document's");
+    }
+
+    /** The chain of a timeout may end last, and past the end every row's own way goes through. */
+    @Test
+    void whoAnsweredBesideTheRowsOwnWayIsKeptApartToo() {
+        ProcessInstance instance = start("reminded", 1);
+        await().atMost(PATIENCE)
+               .until(() -> assignees(instance), List.of("confirm-1", "remind-1")::equals);
+        complete(taskOf(instance, "confirm-1"), "ann", Map.of("action", "ok"));
+        complete(taskOf(instance, "remind-1"), "bob", Map.of());
+
+        String activate = awaitTask(instance, "activate").getId();
+        assertTrue(provider.getSeparation(activate, "ann")
+                           .isPresent());
+        assertTrue(provider.getSeparation(activate, "bob")
+                           .isPresent());
+    }
+
+    @Test
+    void whoAnsweredForARowDeletedAfterwardsIsKeptApartToo() {
+        ProcessInstance instance = start("reminded", 1, 2);
+        await().atMost(PATIENCE)
+               .until(() -> tasks(instance), tasks -> tasks.size() == 4);
+        complete(taskOf(instance, "remind-1"), "ann", Map.of());
+        assertTrue(provider.withdrawRowFlow(instance.getId(), "lines", 1));
+        complete(taskOf(instance, "confirm-2"), "bob", Map.of("action", "ok"));
+        complete(taskOf(instance, "remind-2"), "bob", Map.of());
+
+        String activate = awaitTask(instance, "activate").getId();
+        assertTrue(provider.getSeparation(activate, "ann")
+                           .isPresent());
+    }
+
+    /** What is left of every row is the chain of its timeout, and those end at the same moment. */
+    @Test
+    void timeoutChainsEndingTogetherEndTheStepOnce() throws Exception {
+        for (int round = 0; round < 5; round++) {
+            DECIDED.clear();
+            ProcessInstance instance = start("reminded", 1, 2);
+            await().atMost(PATIENCE)
+                   .until(() -> tasks(instance), tasks -> tasks.size() == 4);
+            complete(taskOf(instance, "confirm-1"), "ann", Map.of("action", "ok"));
+            complete(taskOf(instance, "confirm-2"), "bob", Map.of("action", "ok"));
+            await().atMost(PATIENCE)
+                   .until(() -> engine.getManagementService()
+                                      .createJobQuery()
+                                      .processInstanceId(instance.getId())
+                                      .count() == 0);
+
+            completeTogether(Map.of(taskOf(instance, "remind-1"), "cid", taskOf(instance, "remind-2"), "dan"));
+
+            String activate = awaitTask(instance, "activate").getId();
+            assertEquals(List.of("complete/7/null"), DECIDED);
+            for (String user : List.of("ann", "bob", "cid", "dan")) {
+                assertTrue(provider.getSeparation(activate, user)
+                                   .isPresent(),
+                        user + " answered");
+            }
+        }
+    }
+
+    /** Passed over, the preparing steps would leave the flows on the document, or without rows. */
+    @Test
+    void thePreparingStepsCannotBeSkipped() {
+        for (String step : List.of("rows", "open")) {
+            WORKED.clear();
+            UNPREPARED.add(step);
+            ProcessInstance instance = start("plain", 1);
+            await().atMost(PATIENCE)
+                   .until(() -> deadLetter(instance), jobs -> jobs.size() == 1);
+
+            assertEquals("application-core:refusals.bpm.notSkippable",
+                    assertThrows(Refusal.class, () -> bpmService.skipFailedStep(instance.getId(), null)).getMessageKey());
+
+            UNPREPARED.clear();
+            bpmService.retryFailedSteps(instance.getId(), null);
+            awaitTask(instance, "activate");
+            assertEquals(List.of("1@" + TENANT_ID), WORKED);
+        }
+    }
+
     /** All rows are answered at the same moment: the step still ends, once. */
     @Test
     void rowsEndingTogetherEndTheStepOnce() throws Exception {
@@ -422,26 +549,12 @@ class RowFlowsEngineTest {
         ProcessInstance instance = start("perPerson", 1, 2, 3, 4, 5, 6);
         await().atMost(PATIENCE)
                .until(() -> tasks(instance), tasks -> tasks.size() == people);
-        ExecutorService threads = Executors.newFixedThreadPool(people);
-        CountDownLatch together = new CountDownLatch(1);
-        try {
-            List<Future<?>> answers = new ArrayList<>();
-            for (int row = 1; row <= people; row++) {
-                String task = taskOf(instance, "confirm-" + row);
-                String user = "user" + row;
-                answers.add(threads.submit(() -> {
-                    together.await();
-                    complete(task, user, Map.of("action", "ok"));
-                    return null;
-                }));
-            }
-            together.countDown();
-            for (Future<?> answer : answers) {
-                answer.get(30, TimeUnit.SECONDS);
-            }
-        } finally {
-            threads.shutdownNow();
+        Map<String, String> answers = new HashMap<>();
+        for (int row = 1; row <= people; row++) {
+            answers.put(taskOf(instance, "confirm-" + row), "user" + row);
         }
+
+        completeTogether(answers);
 
         String activate = awaitTask(instance, "activate").getId();
         assertEquals(List.of("complete/7/null"), DECIDED);
@@ -456,6 +569,31 @@ class RowFlowsEngineTest {
                               .createExecutionQuery()
                               .processInstanceId(instance.getId())
                               .count());
+    }
+
+    /** Completes each task by its user, all at the same moment. */
+    private static void completeTogether(Map<String, String> userByTask) throws Exception {
+        ExecutorService threads = Executors.newFixedThreadPool(userByTask.size());
+        CountDownLatch together = new CountDownLatch(1);
+        try {
+            List<Future<?>> answers = new ArrayList<>();
+            userByTask.forEach((task, user) -> answers.add(threads.submit(() -> {
+                together.await();
+                complete(task, user, Map.of("action", "ok"));
+                return null;
+            })));
+            together.countDown();
+            for (Future<?> answer : answers) {
+                answer.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            threads.shutdownNow();
+        }
+    }
+
+    private static Object lastUser(String task) {
+        return engine.getTaskService()
+                     .getVariable(task, BpmProviderFlowable.LAST_COMPLETED_BY);
     }
 
     @SuppressWarnings("unchecked")

@@ -29,6 +29,20 @@ ideBpmProcessJobsView.controller('IDEBpmProcessJobsViewController', ($scope, $ht
             });
     };
 
+    // Acts on this one failed step; the instances view's Retry repeats all of them.
+    $scope.act = (action, job) => {
+        $http.post('/services/bpm/bpm-processes/instance/' + $scope.currentProcessInstanceId, { action: action, jobId: job.id })
+            .then($scope.reload, (error) => {
+                console.error(error);
+                Dialogs.showAlert({
+                    title: 'Action failed',
+                    message: error.data?.message ?? `${action} operation failed.`,
+                    type: AlertTypes.Error,
+                });
+                $scope.reload();
+            });
+    };
+
     $scope.getRelativeTime = (dateTimeString) => {
         return formatRelativeTime(new Date(dateTimeString));
     };
