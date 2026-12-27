@@ -327,8 +327,8 @@ public final class ProcessAssigneeSupport {
             }
             for (StepIntent step : process.getSteps()) {
                 PathAssignee declared = pathAssignee(step);
-                if (declared == null || step.getName() == null) {
-                    continue;
+                if (declared == null || step.getName() == null || TaskForEachSupport.declaresForEach(step)) {
+                    continue; // a step asked per row walks off each row - see TaskForEachSupport
                 }
                 Walk walk = walk(declared.path(), owner, byName, compositionParents, settingEntities, crossModel);
                 if (!walk.resolved()) {

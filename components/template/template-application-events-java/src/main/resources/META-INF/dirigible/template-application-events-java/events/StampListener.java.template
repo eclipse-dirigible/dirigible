@@ -1,6 +1,9 @@
 package gen.events.${javaGenFolderName};
 
-#if($byRecord || !$stampsAt)
+#if($perRow)
+import org.eclipse.dirigible.sdk.bpm.TaskRows;
+#end
+#if($byRecord || (!$stampsAt && !$perRow))
 import org.eclipse.dirigible.sdk.log.Logger;
 import org.eclipse.dirigible.sdk.log.Logging;
 #end
@@ -10,7 +13,10 @@ import org.flowable.task.service.delegate.DelegateTask;
 import gen.${javaGenFolderName}.data.${javaPerspective}.${entity}Repository;
 
 /**
-#if($byLogin)
+#if($perRow)
+ * Writes an answer to the ${userTask} task of the ${process} process - asked once per ${entity} - on
+ * the ${entity} rows it was given for#if($outcome): the chosen action (into ${entity}.${outcomeField})#end#if($byLogin), who answered (into ${entity}.${byField})#elseif($byRecord), who answered (into ${entity}.${byFkProperty})#end#if($stampsAt), when (into ${entity}.${atField})#end -
+#elseif($byLogin)
  * Stamps who completed the ${userTask} task of the ${process} process (their login, into
  * ${entity}.${byField})#if($stampsAt) and when (into ${entity}.${atField})#end on the ${entity} it decided -
 #elseif($byRecord)
@@ -36,7 +42,7 @@ public class ${className} implements TaskListener {
     /** The variable the platform records the user of a completion in, for this task. */
     private static final String COMPLETED_BY = "__completedBy_${userTask}";
 #end
-#if($byRecord || !$stampsAt)
+#if($byRecord || (!$stampsAt && !$perRow))
 
     private static final Logger LOG = Logging.getLogger("gen.events.${javaGenFolderName}.${className}");
 #end
@@ -45,10 +51,18 @@ public class ${className} implements TaskListener {
 
     @Override
     public void notify(DelegateTask task) {
+#if($perRow)
+        if (TaskRows.isWithdrawn(task)) {
+            // The rows were deleted while the task waited: it ends without an answer.
+            return;
+        }
+        java.util.List<Long> key = TaskRows.keys(task, "${rowsOf}");
+#else
         Object key = task.getVariable("${keyProperty}");
         if (!(key instanceof Number)) {
             return;
         }
+#end
         java.util.Map<String, Object> values = new java.util.LinkedHashMap<>();
 #if($byLogin)
         String completedBy = completedBy(task);
@@ -70,16 +84,31 @@ public class ${className} implements TaskListener {
                     "${process}", task.getTaskDefinitionKey(), completedBy, key);
         }
 #end
+#if($outcome)
+        values.put("${outcomeField}", task.getVariable("action"));
+#end
 #if($stampsAt)
         values.put("${atField}", java.time.Instant.now());
-#else
+#elseif(!$perRow)
         if (values.isEmpty()) {
             LOG.warn("Process [{}] task [{}]: the completer is not known - ${entity} [{}] left as it is", "${process}",
                     task.getTaskDefinitionKey(), key);
             return;
         }
 #end
+#if($perRow)
+        boolean found = false;
+        for (Long row : key) {
+            found |= values.isEmpty() ? repository.findById(row.${keyAccessor}()) != null
+                    : repository.updateAuthored(row.${keyAccessor}(), values) > 0;
+        }
+        if (!found) {
+            // Deleted between the task being opened and this answer: it is not counted.
+            TaskRows.markWithdrawn(task);
+        }
+#else
         repository.updateAuthored(((Number) key).${keyAccessor}(), values);
+#end
     }
 #if($byLogin || $byRecord)
 

@@ -32,7 +32,7 @@ The engine itself (architecture, generators, the assistants, glue) is described 
 | [`intent-dsl/schedules.md`](intent-dsl/schedules.md) | `schedules:`, `generate.unique:`, `batch:`, `children[].where` / `onRefused`, `delegate:`, the cron expression |
 | [`intent-dsl/process-steps.md`](intent-dsl/process-steps.md) | `decision`, `setField`, `clearField`, `setRelationField`, `set:`, `delegate`, `wait`, `parallel`, `retry:` / `onError:`, resolvers |
 | [`intent-dsl/process-triggers.md`](intent-dsl/process-triggers.md) | `trigger:`, the `ProcessId` stamp, `abortOn:`, `whenDeleted:`, the business key |
-| [`intent-dsl/user-tasks.md`](intent-dsl/user-tasks.md) | `assignee:`, candidates, `onClaim` / `onUnclaim`, `stamp: { by, at }`, `timeout:` / `expire:`, `endOn:`, `forms[]`, `editable` |
+| [`intent-dsl/user-tasks.md`](intent-dsl/user-tasks.md) | `assignee:`, candidates, `onClaim` / `onUnclaim`, `stamp: { by, at }`, `forEach:` / `completeWhen:`, `timeout:` / `expire:`, `endOn:`, `forms[]`, `editable` |
 | [`intent-dsl/notify.md`](intent-dsl/notify.md) | `notify:`, `attach:`, `outcome:` / `onNotifyFailed`, `cc:` / `bcc:`, `mailLayouts:`, links in a mail, the language of a mail |
 | [`intent-dsl/events.md`](intent-dsl/events.md) | the glue event axis (`onStepReached`, `onStepCompleted`), `phases:` / `onPhase`, `webhooks:` |
 | [`intent-dsl/reports.md`](intent-dsl/reports.md) | `reports[]`: `parameters`, `scope:` and `stage:`, `measures`, `drill`, `period`, `orderBy`, `having` / `notExists`, cross-model columns |

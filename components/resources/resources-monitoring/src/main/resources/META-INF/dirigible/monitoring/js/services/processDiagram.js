@@ -87,7 +87,10 @@ window.MonitoringProcessDiagram = (() => {
     return response.text();
   };
 
-  /** One badge per activity: how many tokens passed (positive) and how many failed there (negative). */
+  /**
+   * One badge per activity: how many tokens passed (positive) and how many failed there (negative). A
+   * step asked once per row shows how many of the people asked have answered instead: 2/3.
+   */
   const badgesFor = (counters) => {
     const badges = [];
     if (counters.negative) {
@@ -101,7 +104,7 @@ window.MonitoringProcessDiagram = (() => {
     if (counters.positive) {
       badges.push({
         position: 'bottom-left',
-        label: String(counters.positive),
+        label: counters.asked ? `${counters.answered}/${counters.asked}` : String(counters.positive),
         style: { font: { color: 'var(--positive-foreground)', size: 14 }, fill: { color: 'var(--positive)' },
           stroke: { color: 'var(--positive)' } },
       });
@@ -118,7 +121,7 @@ window.MonitoringProcessDiagram = (() => {
      *
      * @param {HTMLElement} container the element to render into (must be in the document)
      * @param {string} processDefinitionId the definition to draw
-     * @param {object} activities per-activity { positive, negative } counters, may be empty
+     * @param {object} activities per-activity { positive, negative, answered, asked } counters, may be empty
      */
     async render(container, processDefinitionId, activities) {
       await loadLibrary();

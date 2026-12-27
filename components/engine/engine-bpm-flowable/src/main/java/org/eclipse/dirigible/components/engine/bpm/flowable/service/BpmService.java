@@ -581,6 +581,7 @@ public class BpmService {
 
     public void claimTask(String taskId, String userId) {
         refuseSeparated(taskId, Optional.empty());
+        refuseAnswered(taskId);
         bpmProviderFlowable.getTaskService()
                            .claimTask(taskId, userId);
     }
@@ -653,10 +654,35 @@ public class BpmService {
      * SDK's {@code Tasks.complete} (issue #9691). A completion without a user (a job, a system step) is
      * neither separated nor held to the claim, which is about a person, and records no completer.
      *
+     * <p>
+     * A task asked once per row (issue #9891) is one of several answered at the same time: an answer
+     * that met another one being recorded is repeated against the new state, while its task still
+     * waits, and one person answers a step once.
+     *
      * @param taskId the task id
      * @param variables the completion's variables, as the caller sent them
      */
     public void completeTask(String taskId, Map<String, Object> variables) {
+        if (!bpmProviderFlowable.isAskedPerRow(taskId)) {
+            completeOnce(taskId, variables, false);
+            return;
+        }
+        for (int attempt = 1;; attempt++) {
+            try {
+                refuseAnswered(taskId);
+                completeOnce(taskId, variables, true);
+                return;
+            } catch (RuntimeException e) {
+                if (!bpmProviderFlowable.isWorthRepeating(taskId, e, attempt)) {
+                    throw e;
+                }
+                LOGGER.debug("Task [{}] was completed while another answer was being recorded - repeating", LogSanitizer.sanitize(taskId),
+                        e);
+            }
+        }
+    }
+
+    private void completeOnce(String taskId, Map<String, Object> variables, boolean askedPerRow) {
         Object action = variables == null ? null : variables.get(ACTION_VARIABLE);
         refuseSeparated(taskId, Optional.of(action == null ? "" : action.toString()));
         Optional<String> user = UserFacade.findName();
@@ -672,8 +698,24 @@ public class BpmService {
             writable.put(BpmProviderFlowable.LAST_COMPLETED_LANGUAGE, UserFacade.findLanguage()
                                                                                 .orElse(null));
         }
+        if (askedPerRow) {
+            // The variables are the instance's, so without these an answer that names no action, or no
+            // user, would be counted with those of the answer before it.
+            writable = writable == null ? new HashMap<>() : writable;
+            writable.putIfAbsent(ACTION_VARIABLE, null);
+            writable.putIfAbsent(BpmProviderFlowable.COMPLETED_BY_PREFIX + key, null);
+        }
         bpmProviderFlowable.getTaskService()
                            .completeTask(taskId, writable);
+    }
+
+    /** A 409 when the current user already gave one of the answers the task's step counts (#9891). */
+    private void refuseAnswered(String taskId) {
+        if (bpmProviderFlowable.hasAnsweredStepOf(taskId, UserFacade.findName()
+                                                                    .orElse(null))) {
+            throw Refusal.conflict("application-core:refusals.bpm.answeredAlready",
+                    "You have already answered this request - someone else has to answer this task.");
+        }
     }
 
     /** A 409 when the task completes only claimed and nobody has claimed it (issue #8461). */

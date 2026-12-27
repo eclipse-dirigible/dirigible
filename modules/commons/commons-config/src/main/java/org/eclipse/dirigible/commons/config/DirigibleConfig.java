@@ -80,6 +80,14 @@ public enum DirigibleConfig {
     FLOWABLE_TIMER_JOB_LOCK_TIME_SECONDS("DIRIGIBLE_FLOWABLE_TIMER_JOB_LOCK_TIME_SECONDS", "3600", meta().type(ConfigType.INT)
                                                                                                          .subgroup("process")), //
 
+    /**
+     * The most rows a process step that asks a task per row of a related entity - an intent's
+     * {@code forEach} - may have. A step with more fails with a message naming this key instead of
+     * filling the Inbox.
+     */
+    BPM_FOR_EACH_MAX_ROWS("DIRIGIBLE_BPM_FOR_EACH_MAX_ROWS", "500", meta().type(ConfigType.INT)
+                                                                          .subgroup("process")), //
+
     FLOWABLE_MAIL_SERVER_HOST("DIRIGIBLE_FLOWABLE_MAIL_SERVER_HOST", null, meta().subgroup("process")), //
     FLOWABLE_MAIL_SERVER_PORT("DIRIGIBLE_FLOWABLE_MAIL_SERVER_PORT", "587", meta().subgroup("process")), //
     FLOWABLE_MAIL_SERVER_USERNAME("DIRIGIBLE_FLOWABLE_MAIL_SERVER_USERNAME", null, meta().subgroup("process")), //

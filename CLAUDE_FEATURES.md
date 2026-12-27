@@ -706,6 +706,7 @@ Notable env-vars (non-exhaustive — full list lives in the source):
 | `DIRIGIBLE_JAVA_LSP_MAX_INSTANCES` | `8` | Most JDT.LS processes one instance runs. |
 | `DIRIGIBLE_MAIL_*` | — | SMTP defaults for the Mail API. |
 | `DIRIGIBLE_FLOWABLE_*` | — | Flowable engine datasource + mail settings. |
+| `DIRIGIBLE_BPM_FOR_EACH_MAX_ROWS` | `500` | Most rows an intent `userTask` with `forEach` may ask; a step with more fails naming the key. |
 | `DIRIGIBLE_MS_SHAREPOINT_*` | — | SharePoint CMS credentials (only with the SharePoint add-on on the classpath). |
 | `DIRIGIBLE_CMS_INTERNAL_ROOT_FOLDER` | — | Internal CMIS root. |
 | `DIRIGIBLE_SYNCHRONIZER_FREQUENCY` | — | Reconciliation cadence. |

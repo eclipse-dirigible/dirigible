@@ -164,6 +164,10 @@ public class BpmFlowableConfig {
         // concurrent completion of the same task fails before its service steps write anything (#8547).
         TaskCompletionLock.register(config);
 
+        // The answers of a task asked once per row are counted together, under a lock of their own that
+        // is taken before the task's (#9891).
+        TaskRowsAnswers.register(config);
+
         // A completion's steps write the application's records as one unit, so a step refusing further
         // on takes back the writes made before it - the task form's editable fields among them (#8962).
         TaskCompletionUnitOfWork.register(config, recordsUnitOfWork::getIfAvailable);
