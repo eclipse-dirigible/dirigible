@@ -15,6 +15,7 @@ import static org.hamcrest.Matchers.both;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.lessThan;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -68,6 +69,10 @@ import tools.jackson.databind.ObjectMapper;
  * the shell's report widgets ask for 1 or 5 rows and were handed every match;</li>
  * <li>{@code POST /count}, counted in the database.</li>
  * </ul>
+ * The pages have an order whether or not the entity declares one, with the key at its end, so an
+ * edited row stays on its page (dirigible #9890) - PostgreSQL is what moves it otherwise, H2 does
+ * not.
+ * <p>
  * Without a page the lists stay whole, as before - and a whole list is one statement however many
  * rows it has, and gzipped for a client that accepts it (dirigible #9484: an unpaged read of 10 900
  * rows was 10.5 MB on the wire).
@@ -79,6 +84,8 @@ class GeneratedListPagingIT extends IntegrationTest {
     private static final String PROJECT = "list-paging";
     private static final String ORDERS = "/services/java/" + PROJECT + "/gen/paging/api/order/OrderController";
     private static final String ITEMS = "/services/java/" + PROJECT + "/gen/paging/api/order/OrderItemController";
+    private static final String PARTIES = "/services/java/" + PROJECT + "/gen/paging/api/party/PartyController";
+    private static final String TICKETS = "/services/java/" + PROJECT + "/gen/paging/api/ticket/TicketController";
     private static final long TIMEOUT_SECONDS = 90;
     private static final int LINES = 7;
     /** Orders written straight into the table, enough for a list well past the 2 KB gzip threshold. */
@@ -100,6 +107,18 @@ class GeneratedListPagingIT extends IntegrationTest {
                   - { name: quantity, type: integer }
                 relations:
                   - { name: Order, kind: manyToOne, to: Order, composition: true }
+
+              - name: Party
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, length: 40 }
+
+              - name: Ticket
+                orderBy: [{ field: priority, dir: desc }]
+                fields:
+                  - { name: id,       type: integer, primaryKey: true, generated: true }
+                  - { name: name,     type: string, length: 40 }
+                  - { name: priority, type: integer }
             """;
 
     @Autowired
@@ -183,6 +202,42 @@ class GeneratedListPagingIT extends IntegrationTest {
         seedOrders();
         assertEquals(fewRows, statementsOfWholeOrderList(), "the whole list is read in the same statements however many rows it has");
         assertWholeOrderListIsGzipped(2 + SEEDED);
+    }
+
+    @Test
+    void anEditedRowStaysOnItsPage() throws Exception {
+        writeIntent();
+        generateProject();
+        publishProject();
+        synchronizationProcessor.forceProcessSynchronizers();
+
+        assertAll(
+                // no declared order: by key
+                () -> assertAnEditMovesNoRow(PARTIES, "{\"Name\":\"party\"}", "\"Name\":\"edited\""),
+                // a declared order whose values are all equal: the key decides
+                () -> assertAnEditMovesNoRow(TICKETS, "{\"Name\":\"ticket\",\"Priority\":1}", "\"Name\":\"edited\",\"Priority\":1"));
+    }
+
+    private void assertAnEditMovesNoRow(String controller, String body, String edited) {
+        List<Integer> created = new ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            created.add(create(controller, body));
+        }
+        assertEquals(created.subList(0, 3), ids(get(controller + "?$limit=3")));
+
+        int third = created.get(2);
+        restAssuredExecutor.execute(() -> given().when()
+                                                 .contentType(ContentType.JSON)
+                                                 .body("{\"Id\":" + third + "," + edited + "}")
+                                                 .put(controller + "/" + third)
+                                                 .then()
+                                                 .statusCode(200),
+                TIMEOUT_SECONDS);
+
+        assertEquals(created.subList(3, 6), ids(get(controller + "?$limit=3&$offset=3")), "the second page after an edit on the first");
+        assertEquals(created.subList(0, 3), ids(get(controller + "?$limit=3")), "the edited row is still where it was");
+        assertEquals(created.subList(3, 6), ids(post(controller + "/search", "{\"$limit\":3,\"$offset\":3}")),
+                "the search pages in the same order");
     }
 
     private Map<String, Integer> statementsOfWholeOrderList() throws Exception {
@@ -272,11 +327,15 @@ class GeneratedListPagingIT extends IntegrationTest {
     }
 
     private int createOrder() {
+        return create(ORDERS, "{\"Note\":\"paging\"}");
+    }
+
+    private int create(String controller, String body) {
         AtomicReference<Integer> id = new AtomicReference<>();
         restAssuredExecutor.execute(() -> id.set(given().when()
                                                         .contentType(ContentType.JSON)
-                                                        .body("{\"Note\":\"paging\"}")
-                                                        .post(ORDERS)
+                                                        .body(body)
+                                                        .post(controller)
                                                         .then()
                                                         .statusCode(200)
                                                         .extract()
@@ -286,17 +345,7 @@ class GeneratedListPagingIT extends IntegrationTest {
     }
 
     private int createLine(int order, int quantity) {
-        AtomicReference<Integer> id = new AtomicReference<>();
-        restAssuredExecutor.execute(() -> id.set(given().when()
-                                                        .contentType(ContentType.JSON)
-                                                        .body("{\"Order\":" + order + ",\"Quantity\":" + quantity + "}")
-                                                        .post(ITEMS)
-                                                        .then()
-                                                        .statusCode(200)
-                                                        .extract()
-                                                        .path("Id")),
-                TIMEOUT_SECONDS);
-        return id.get();
+        return create(ITEMS, "{\"Order\":" + order + ",\"Quantity\":" + quantity + "}");
     }
 
     private void generateProject() {
