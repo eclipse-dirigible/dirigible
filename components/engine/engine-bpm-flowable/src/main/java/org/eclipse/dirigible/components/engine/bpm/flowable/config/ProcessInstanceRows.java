@@ -26,7 +26,8 @@ import org.flowable.common.engine.impl.interceptor.CommandContext;
 /**
  * The rows that tell whether a process instance is at work: a running exclusive step holds the row
  * of its instance (the engine clears the instance's lock time as the step begins), a completion of
- * a user task that of the task ({@link TaskCompletionLock}), both until they end.
+ * a user task that of the task ({@link TaskCompletionLock}), a message to a receive task that of
+ * the execution at the task, all until they end.
  *
  * <p>
  * {@link #lock} does not wait for a row: it takes all of them or fails. So it adds no deadlock,
@@ -77,15 +78,17 @@ final class ProcessInstanceRows {
     }
 
     /**
-     * Locks the rows of process instances and of their user tasks until the command ends.
+     * Locks the rows of process instances, of all their executions and of their user tasks until the
+     * command ends. The executions are among them because a message holds the row of the receive task
+     * it continues, and not that of the instance ({@code ReceiveTaskMessages}).
      *
      * @param commandContext the running command
      * @param instanceIds the process instances
-     * @return the suspension state of each instance that is still there
+     * @return the suspension state of each instance and execution that is still there, by its id
      * @throws HeldException when another transaction holds one of them; the command has to be given up
      */
     static Map<String, Integer> lock(CommandContext commandContext, Collection<String> instanceIds) {
-        Map<String, Integer> states = lock(commandContext, EXECUTIONS, "ID_", instanceIds);
+        Map<String, Integer> states = lock(commandContext, EXECUTIONS, "PROC_INST_ID_", instanceIds);
         lock(commandContext, TASKS, "PROC_INST_ID_", instanceIds);
         return states;
     }

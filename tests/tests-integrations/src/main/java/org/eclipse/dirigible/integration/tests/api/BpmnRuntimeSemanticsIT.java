@@ -11,12 +11,18 @@ package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 
+import org.eclipse.dirigible.components.api.bpm.BpmFacade;
+import org.eclipse.dirigible.components.base.tenant.DefaultTenant;
+import org.eclipse.dirigible.components.base.tenant.Tenant;
+import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
@@ -52,6 +58,13 @@ class BpmnRuntimeSemanticsIT extends IntegrationTest {
 
     @Autowired
     private ProcessEngine processEngine;
+
+    @Autowired
+    private TenantContext tenantContext;
+
+    @Autowired
+    @DefaultTenant
+    private Tenant defaultTenant;
 
     /**
      * An error event subprocess that raises the error it handles: the scope around it catches it
@@ -110,6 +123,43 @@ class BpmnRuntimeSemanticsIT extends IntegrationTest {
                             .activityId("reminded")
                             .finished()
                             .count();
+    }
+
+    /** A receive task takes the message it names, as a catch event does (#9904). */
+    @Test
+    void a_receive_task_and_a_catch_event_take_the_message_alike() {
+        for (String wait : List.of("<receiveTask id=\"wait\" messageRef=\"answer\"/>",
+                "<intermediateCatchEvent id=\"wait\"><messageEventDefinition messageRef=\"answer\"/></intermediateCatchEvent>")) {
+            publish("Receive", RECEIVE.formatted(wait));
+            String instanceId = startProcess("Receive");
+            assertThat(activities(instanceId)).containsExactly("wait");
+
+            assertThatThrownBy(() -> correlate(instanceId, "question")).isInstanceOf(IllegalArgumentException.class)
+                                                                       .hasMessageContaining("is not waiting on a message event");
+            correlate(instanceId, "answer");
+
+            assertThat(processEngine.getHistoryService()
+                                    .createHistoricProcessInstanceQuery()
+                                    .processInstanceId(instanceId)
+                                    .finished()
+                                    .count()).describedAs(wait)
+                                             .isEqualTo(1);
+            assertThat(processEngine.getHistoryService()
+                                    .createHistoricVariableInstanceQuery()
+                                    .processInstanceId(instanceId)
+                                    .variableName("reply")
+                                    .singleResult()
+                                    .getValue()).isEqualTo("yes");
+            cleanup();
+        }
+    }
+
+    /** What the SDK's {@code Process.correlateMessageEvent} calls. */
+    private void correlate(String instanceId, String messageName) {
+        tenantContext.execute(defaultTenant, () -> {
+            BpmFacade.correlateMessageEvent(instanceId, messageName, Map.of("reply", "yes"));
+            return null;
+        });
     }
 
     @AfterEach
@@ -231,4 +281,17 @@ class BpmnRuntimeSemanticsIT extends IntegrationTest {
             </definitions>
             """;
 
+    private static final String RECEIVE = """
+            <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:flowable="http://flowable.org/bpmn"
+                targetNamespace="http://www.flowable.org/processdef">
+              <message id="answer" name="answer"/>
+              <process id="Receive" name="Receive" isExecutable="true">
+                <startEvent id="start"/>
+                %s
+                <endEvent id="end"/>
+                <sequenceFlow id="start_wait" sourceRef="start" targetRef="wait"/>
+                <sequenceFlow id="wait_end" sourceRef="wait" targetRef="end"/>
+              </process>
+            </definitions>
+            """;
 }
