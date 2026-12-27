@@ -2442,7 +2442,11 @@ join` above); `join` means nothing outside a branch, and no step may be named `j
 never route to `end`: the join would wait forever for a token that ended. A step may belong to only one
 branch, and only its fork may route into a branch - in particular a branch converges on `join`, never
 on the fork's own `next` directly. A top-level fork needs a `next` (a declared step or `end`); a
-**nested** fork may omit it, and then joins into its own enclosing join.
+**nested** fork may omit it, and then joins into its own enclosing join. A `timeout` inside a branch
+does not withdraw its task, so its `then` chain runs beside the branch: it ends where it reaches the
+join without counting as the branch's arrival, and it must never route back into a step the branch
+runs anyway (that step would run twice). A reminder chain that waits for a person keeps the process
+open until that task is done, even after the rest of the flow ended.
 
 **Business key on the trigger.** By default a started process instance's BPM business key is the
 record's primary key (a bare number in the Processes admin view). Name a more readable trigger-entity

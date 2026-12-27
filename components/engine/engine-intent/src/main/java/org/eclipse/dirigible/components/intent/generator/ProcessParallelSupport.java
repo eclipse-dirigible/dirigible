@@ -171,8 +171,53 @@ public final class ProcessParallelSupport {
      * targets - they belong to the fork's own branches, not to the chain the fork sits on.
      */
     public static List<String> routingTargets(StepIntent step) {
+        return routingTargets(step, true);
+    }
+
+    /**
+     * The steps of the branch regions that only the {@code then} chain of a non-cancelling
+     * {@code timeout} reaches (#9882). The timer leaves its task waiting, so its chain is a SECOND
+     * token in the branch: it must not count as the branch arriving at the join, which waits for one
+     * token per branch.
+     *
+     * @param steps the authored steps
+     * @return the region steps no branch reaches without passing a {@code timeout}, in walk order
+     */
+    public static Set<String> timeoutOnlySteps(List<StepIntent> steps) {
+        Set<String> only = new LinkedHashSet<>(regions(steps).steps());
+        only.removeAll(branchTokenSteps(steps));
+        return only;
+    }
+
+    /**
+     * The region steps the branch's own token reaches: walked from every branch head through every
+     * routing target except the {@code then} of a {@code timeout}, which runs beside the task instead
+     * of after it.
+     *
+     * @param steps the authored steps
+     * @return the steps on some branch's own path, in walk order
+     */
+    public static Set<String> branchTokenSteps(List<StepIntent> steps) {
+        Map<String, StepIntent> byName = byName(steps);
+        Set<String> reached = new LinkedHashSet<>();
+        for (Fork fork : forks(steps)) {
+            Deque<String> pending = new ArrayDeque<>(fork.branches());
+            while (!pending.isEmpty()) {
+                String name = pending.poll();
+                StepIntent step = byName.get(name);
+                if (step != null && reached.add(name)) {
+                    pending.addAll(routingTargets(step, false));
+                }
+            }
+        }
+        return reached;
+    }
+
+    private static List<String> routingTargets(StepIntent step, boolean withTimeout) {
         List<String> targets = new ArrayList<>(continuationTargets(step));
-        addIfPresent(targets, timerTarget(step, "timeout"));
+        if (withTimeout) {
+            addIfPresent(targets, timerTarget(step, "timeout"));
+        }
         addIfPresent(targets, timerTarget(step, "expire"));
         targets.addAll(UserTaskEndSupport.targets(step));
         addIfPresent(targets, stringArg(step, "onError"));

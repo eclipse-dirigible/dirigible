@@ -45,6 +45,7 @@ import org.eclipse.dirigible.components.intent.generator.PickableSupport;
 import org.eclipse.dirigible.components.intent.generator.PostSetSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessAssigneeSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessParallelSupport;
+import org.eclipse.dirigible.components.intent.generator.ProcessTimerSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessResilienceSupport;
 import org.eclipse.dirigible.components.intent.generator.ClaimSupport;
 import org.eclipse.dirigible.components.intent.generator.SetFieldSupport;
@@ -11733,6 +11734,8 @@ public final class IntentParser {
     private static void validateParallelRouting(ProcessIntent process, Map<String, StepIntent> byName,
             ProcessParallelSupport.Regions regions, List<String> issues) {
         String prefix = "process [" + process.getName() + "] ";
+        Set<String> branchTokenPath = ProcessParallelSupport.branchTokenSteps(process.getSteps());
+        Set<String> reminderOnly = ProcessParallelSupport.timeoutOnlySteps(process.getSteps());
         for (StepIntent step : process.getSteps()) {
             if (step.getName() == null) {
                 continue;
@@ -11765,6 +11768,29 @@ public final class IntentParser {
                     issues.add(subject + " routes to `end` from inside a parallel branch - the join would wait for a token that"
                             + " never arrives; route to `join` instead");
                 }
+            }
+            if (join != null) {
+                validateReminderChain(step, subject, branchTokenPath, reminderOnly, issues);
+            }
+        }
+    }
+
+    /**
+     * A {@code timeout} leaves its task waiting, so inside a parallel branch its {@code then} chain is
+     * a second token beside the branch's own (#9882). The generator ends that chain where it reaches
+     * the join; a chain that routes back into the branch's own path would run those steps twice and
+     * hand the join one token too many.
+     */
+    private static void validateReminderChain(StepIntent step, String subject, Set<String> branchTokenPath, Set<String> reminderOnly,
+            List<String> issues) {
+        String timeoutThen = ProcessTimerSupport.timerAttribute(step, "timeout", "then");
+        List<String> reminderTargets = reminderOnly.contains(step.getName()) ? ProcessParallelSupport.routingTargets(step)
+                : timeoutThen == null ? List.of() : List.of(timeoutThen);
+        for (String target : reminderTargets) {
+            if (branchTokenPath.contains(target)) {
+                issues.add(subject + " routes the chain of a `timeout` to [" + target + "], which its parallel branch runs anyway - the"
+                        + " timeout does not withdraw its task, so [" + target + "] would run twice and the join would receive a token"
+                        + " too many; end the timeout's chain at `join` instead");
             }
         }
     }
