@@ -18,6 +18,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.locks.LockSupport;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -49,11 +50,15 @@ public final class ShapeEngine implements AutoCloseable {
     /** The steps that ran, across every engine of the test; an item is named after its step. */
     public static final List<String> RAN = new CopyOnWriteArrayList<>();
 
-    /** Records that it ran; an item is named after its step. */
+    /**
+     * Records that it ran; an item is named after its step. It takes a moment, as the engine tells
+     * which of two steps came first by the millisecond.
+     */
     public static class Step implements JavaDelegate {
 
         @Override
         public void execute(DelegateExecution execution) {
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(2));
             Object item = execution.getVariable("item");
             RAN.add(item == null ? execution.getCurrentActivityId() : execution.getCurrentActivityId() + "-" + item);
         }
@@ -320,6 +325,23 @@ public final class ShapeEngine implements AutoCloseable {
         return "<sequenceFlow id=\"" + from + "_" + to + "\" sourceRef=\"" + from + "\" targetRef=\"" + to + "\"/>\n";
     }
 
+    /**
+     * A start event, the content, an end event that undoes, and the flows through the given elements.
+     */
+    public static String pathUndoneAtEnd(String content, String... ids) {
+        return path(content, ids).replace("<endEvent id=\"end\"/>", undoAtEnd("end"));
+    }
+
+    /** A subprocess whose own end event undoes. */
+    public static String undoneAtItsEnd(String subProcess, String id) {
+        return subProcess.replace("<endEvent id=\"" + id + "End\"/>", undoAtEnd(id + "End"));
+    }
+
+    /** A step that is undone by a handler of its name. */
+    public static String undoable(String id) {
+        return step(id) + compensate(id, "undo-" + id) + handlerStep("undo-" + id);
+    }
+
     /** Two steps beside each other, each to the end of the process. */
     public static String twoPaths(String first, String second, String firstId, String secondId) {
         return "<startEvent id=\"start\"/>\n<endEvent id=\"end\"/>\n<parallelGateway id=\"fork\"/>\n" + first + second
@@ -332,5 +354,12 @@ public final class ShapeEngine implements AutoCloseable {
         String element = step.substring(1, step.indexOf(' '));
         return step.substring(0, close) + "><multiInstanceLoopCharacteristics isSequential=\"" + sequential
                 + "\" flowable:collection=\"${names}\" flowable:elementVariable=\"item\"/></" + element + ">\n";
+    }
+
+    /** A subprocess for every item of the variable {@code names}. */
+    public static String eachItemOfSubProcess(String subProcess, boolean sequential) {
+        int content = subProcess.indexOf('>') + 1;
+        return subProcess.substring(0, content) + "<multiInstanceLoopCharacteristics isSequential=\"" + sequential
+                + "\" flowable:collection=\"${names}\" flowable:elementVariable=\"item\"/>" + subProcess.substring(content);
     }
 }

@@ -54,14 +54,24 @@ public class BpmnSynchronizer extends MultitenantBaseSynchronizer<Bpmn, Long> {
      */
     private final ObjectProvider<BpmScriptExecutor> scriptExecutor;
 
+    private final BpmnShapeProblems shapeProblems;
+
     /** The synchronization callback. */
     private SynchronizerCallback callback;
 
+    /**
+     * Whether the definitions changed since their shapes were last checked. True at the start: what a
+     * previous version deployed is unchanged for every later pass, and was never checked by this one.
+     */
+    private volatile boolean shapesOutdated = true;
+
     @Autowired
-    public BpmnSynchronizer(BpmnService bpmnService, BpmService bpmService, ObjectProvider<BpmScriptExecutor> scriptExecutor) {
+    BpmnSynchronizer(BpmnService bpmnService, BpmService bpmService, ObjectProvider<BpmScriptExecutor> scriptExecutor,
+            BpmnShapeProblems shapeProblems) {
         this.bpmnService = bpmnService;
         this.bpmService = bpmService;
         this.scriptExecutor = scriptExecutor;
+        this.shapeProblems = shapeProblems;
     }
 
     /**
@@ -85,6 +95,7 @@ public class BpmnSynchronizer extends MultitenantBaseSynchronizer<Bpmn, Long> {
      */
     @Override
     protected List<Bpmn> parseImpl(String location, byte[] content) throws ParseException {
+        shapesOutdated = true;
         String bpmnContent = new String(content, StandardCharsets.UTF_8);
         Bpmn bpmn = new Bpmn();
         bpmn.setLocation(location);
@@ -263,12 +274,30 @@ public class BpmnSynchronizer extends MultitenantBaseSynchronizer<Bpmn, Long> {
      */
     @Override
     public void cleanupImpl(Bpmn bpmn) {
+        shapesOutdated = true;
         try {
             removeFromProcessEngine(bpmn);
             getService().delete(bpmn);
         } catch (Exception e) {
             callback.addError(e.getMessage());
             callback.registerState(this, bpmn, ArtefactLifecycle.DELETED, e);
+        }
+    }
+
+    /**
+     * Brings the Problems view up to date with the shapes of the definitions, once per change.
+     */
+    @Override
+    public void finishing() {
+        if (!shapesOutdated) {
+            return;
+        }
+        shapesOutdated = false;
+        try {
+            shapeProblems.reconcile(getService().getAll());
+        } catch (RuntimeException ex) {
+            shapesOutdated = true;
+            logger.error("Failed to record the problems of the process definitions", ex);
         }
     }
 

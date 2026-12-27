@@ -19,6 +19,7 @@ import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.ResilientAc
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.EarlyMessageJobHandler;
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.ResilientClassDelegateFactory;
 import org.eclipse.dirigible.components.engine.bpm.flowable.diagram.DirigibleProcessDiagramGenerator;
+import org.eclipse.dirigible.components.engine.bpm.flowable.shape.BpmnShapeCorrections;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.RecordsUnitOfWork;
 import org.eclipse.dirigible.engine.java.runtime.ClientClassLoaderHolder;
 import org.flowable.engine.ProcessEngine;
@@ -120,6 +121,8 @@ public class BpmFlowableConfig {
         InstanceReleasingAsyncRunnable.register(config);
         // An item of a multi-instance step whose job failed stays open until it has run (#9900).
         MultiInstanceFailedJobCommandFactory.register(config);
+        // Runs the shapes the engine accepts and then runs wrongly as the BPMN says (#9899).
+        BpmnShapeCorrections.register(config);
         config.setApplicationContext(applicationContext);
 
         config.setProcessDiagramGenerator(new DirigibleProcessDiagramGenerator());
