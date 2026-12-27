@@ -163,8 +163,10 @@ public class ${process}Trigger implements MessageHandler, ProcessTrigger {
     /**
      * Starts the process for the record and stamps the instance on it - the one path the record event
      * and an operator's restart share, so neither can carry a variable the other lacks. Returns the
-     * started instance id, or null when the start failed (the platform logged why; nothing is stamped,
-     * so the next qualifying event retries instead of the record silently never having a process).
+     * started instance id - or the running instance a concurrent start of this process stamped first,
+     * this one then being cancelled - or null when the start failed (the platform logged why; nothing
+     * is stamped, so the next qualifying event retries instead of the record silently never having a
+     * process).
      */
     private String startFor(${entity}Entity entity) {
 #if(${generateBusinessKey} == "true")
@@ -243,21 +245,46 @@ public class ${process}Trigger implements MessageHandler, ProcessTrigger {
             // invisible to the UI or, worse, blocked from ever starting again after this instance was
             // cancelled - and one statement cannot leave that state behind.
             //
-            // The stamps are re-read immediately before the write so a process that stamped this record
-            // while this one was starting is not erased. (Read-modify-write, so not airtight; the same
-            // small window already exists between the guard above and the start, and losing it costs a
-            // duplicate start rather than a flow that never runs.)
-            ${entity}Entity fresh = repository.findById(entity.${keyProperty});
-            java.util.Map<String, Object> stamped = new java.util.LinkedHashMap<>();
-            stamped.put("ProcessIds", ProcessStamps.with(fresh == null ? entity.ProcessIds : fresh.ProcessIds, "${process}", processId));
-            stamped.put("ProcessId", processId);
-            if (repository.updateProperties(entity.${keyProperty}, stamped) == 0) {
+            // The stamps are re-read under the row's lock and written in the same unit (#9885): every
+            // process a create event starts runs its trigger at the same moment, and a read apart from
+            // the write let each of them read the column before the other's stamp and write back only
+            // its own - the record kept one stamp, and the other instance ran on with nothing pointing
+            // at it. Locked, the second trigger waits for the first one's commit and adds to its stamp.
+            //
+            // The unit answers the instance of THIS process the record carries once it ends - this one, or
+            // null when the record is gone.
+            String carried = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+                if (!repository.lockForUpdate(entity.${keyProperty})) {
+                    return null;
+                }
+                ${entity}Entity fresh = repository.findById(entity.${keyProperty});
+                String stamps = fresh == null ? entity.ProcessIds : fresh.ProcessIds;
+                // Another start of this same process stamped the record while this one was starting - a
+                // create event delivered twice, an operator's restart meeting it - and both passed the
+                // guard before either wrote. Its running instance keeps the stamp: replacing it would
+                // leave that instance running with nothing pointing at it, the defect the lock removes.
+                String other = ProcessStamps.idFor(stamps, "${process}");
+                if (other != null && !other.equals(processId) && Process.isRunning(other)) {
+                    return other;
+                }
+                java.util.Map<String, Object> stamped = new java.util.LinkedHashMap<>();
+                stamped.put("ProcessIds", ProcessStamps.with(stamps, "${process}", processId));
+                stamped.put("ProcessId", processId);
+                return repository.updateProperties(entity.${keyProperty}, stamped) == 0 ? null : processId;
+            });
+            if (carried == null) {
                 // The record is gone - deleted between the start and this write. Nothing will ever point
                 // at the instance, so cancel it rather than leave it running with no record behind it.
                 LOG.warn("{} [{}] disappeared while the {} process was starting - cancelling instance [{}]", "${entity}",
                         entity.${keyProperty}, "${process}", processId);
                 cancelStarted(processId);
                 return null;
+            }
+            if (!carried.equals(processId)) {
+                LOG.warn("{} [{}] already runs {} instance [{}] - cancelling the duplicate instance [{}]", "${entity}",
+                        entity.${keyProperty}, "${process}", carried, processId);
+                cancelStarted(processId);
+                return carried;
             }
         } catch (RuntimeException e) {
             // The instance is running and nothing points at it: cancel it, so the next qualifying event
