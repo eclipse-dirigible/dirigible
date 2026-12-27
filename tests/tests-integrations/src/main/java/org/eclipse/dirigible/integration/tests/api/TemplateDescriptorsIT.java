@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.startsWith;
@@ -36,6 +37,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.annotation.DirtiesContext;
 
 import io.restassured.path.json.JsonPath;
+import io.restassured.response.ValidatableResponse;
 
 /**
  * Template descriptors are data (#8007): the catalogue the IDE's dialogs read and an intent
@@ -219,6 +221,47 @@ class TemplateDescriptorsIT extends IntegrationTest {
         assertEquals("edited by hand", readProjectFile("docs/notes.txt"));
         assertEquals("generated readme", readProjectFile("docs/readme.txt"));
         assertEquals(0, evaluator.sessions(), "no script engine may be started to read a JSON descriptor");
+    }
+
+    /**
+     * A template a project brings generates from a model file once its descriptor names a preparation
+     * (#9892).
+     */
+    @Test
+    void generates_from_a_model_with_a_template_of_the_project() {
+        String descriptor = """
+                {"name": "Own", "description": "own", "model": "entity", "parameters": [],
+                 "sources": [{"location": "/template-descriptors-it/tpl/x.txt.template", "action": "generate", "rename": "gen/x.txt",
+                              "engine": "velocity"}]}
+                """;
+        publish("/tpl/template.json", descriptor);
+        publish("/unprepared/template.json", descriptor.replace("\"model\": \"entity\",", ""));
+        publish("/tpl/x.txt.template", "#foreach($entity in $models)${entity.name}#end");
+        writeProjectFile("probe.model", """
+                {"model": {"entities": [{"name": "Book", "dataName": "BOOK", "type": "PRIMARY", "layoutType": "MANAGE",
+                 "perspectiveName": "Books", "properties": [
+                 {"name": "Id", "dataName": "ID", "dataType": "INTEGER", "dataPrimaryKey": "true", "dataAutoIncrement": "true",
+                  "widgetType": "NUMBER"}]}]}}
+                """);
+        evaluator.reset();
+
+        restAssuredExecutor.execute(() -> {
+            generateModel("probe.model", "template-descriptors-it/tpl/template.js").statusCode(201);
+            generateModel("probe.model", "template-descriptors-it/unprepared/template.js").statusCode(400)
+                                                                                          .body("message", containsString(
+                                                                                                  "[application, entity, entity-java, form, glue, mapping, mapping-source, report]"));
+        });
+
+        assertEquals("Book", readProjectFile("gen/x.txt"));
+        assertEquals(0, evaluator.sessions(), "no script engine may be started to generate with a JSON descriptor");
+    }
+
+    private static ValidatableResponse generateModel(String path, String templateId) {
+        return given().contentType("application/json")
+                      .body(Map.of("template", templateId, "parameters", Map.of()))
+                      .when()
+                      .post("/services/ide/generate/model/" + WORKSPACE + "/" + PROJECT + "?path=" + path)
+                      .then();
     }
 
     @Test

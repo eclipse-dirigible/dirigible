@@ -30,7 +30,7 @@ class CountryLabelOverlayTest {
     void aDeclaredVariantIsKeyedByCountryAndThenByTheLabelsTranslationKey() {
         Map<String, Object> parameters = parameters();
 
-        ModelTemplateAdapters.prepare(TEMPLATE, model("""
+        ModelTemplateAdapters.prepare(TEMPLATE, "application", model("""
                     "widgetCountryLabels": { "BG": "ЕГН", "DE": "Steuer-ID" }
                 """), parameters);
 
@@ -45,7 +45,7 @@ class CountryLabelOverlayTest {
     void anApplicationThatDeclaresNoneCarriesAnEmptyOverlay() {
         Map<String, Object> parameters = parameters();
 
-        ModelTemplateAdapters.prepare(TEMPLATE, model(""), parameters);
+        ModelTemplateAdapters.prepare(TEMPLATE, "application", model(""), parameters);
 
         assertEquals("{}", parameters.get("countryLabels"), "the configuration is always valid JavaScript, feature used or not");
     }

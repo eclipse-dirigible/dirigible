@@ -2,6 +2,7 @@
     "name": "Application Report - Table - Harmonia",
     "description": "Application Table Report - Alpine.js + Harmonia UI, Java backend",
     "extension": "report",
+    "model": "report",
     "sources": [
         {
             "include": "template-application-ui-harmonia-java/template/ui/reportFile.json"

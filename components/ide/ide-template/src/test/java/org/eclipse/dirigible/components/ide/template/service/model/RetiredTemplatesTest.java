@@ -11,6 +11,10 @@ package org.eclipse.dirigible.components.ide.template.service.model;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
 import org.junit.jupiter.api.Test;
 
 /**
@@ -48,16 +52,25 @@ class RetiredTemplatesTest {
     }
 
     @Test
-    void everySuccessorIsGeneratedByTheJavaPipeline() {
+    void everySuccessorIsGeneratedByTheJavaPipeline() throws IOException {
         for (String retired : new String[] {"template-application-angular/template/template.js",
                 "template-application-angular-v2/template/template.js", "template-application-angular-java/template/template.js",
                 "template-application-dao/template/template.js", "template-application-dao-v2/template/template.js",
                 "template-application-data/template/template.js", "template-application-data-v2/template/template.js",
                 "template-application-rest/template/template.js", "template-application-rest-v2/template/template.js",
                 "template-form-builder-angularjs/template/template.js"}) {
-            assertThat(RetiredTemplates.successorOf(retired)).hasValueSatisfying(
-                    successor -> assertThat(ModelTemplateAdapters.supports(successor)).as(successor)
-                                                                                      .isTrue());
+            String successor = RetiredTemplates.successorOf(retired)
+                                               .orElseThrow();
+            assertThat(ModelTemplateAdapters.preparations()).as(successor)
+                                                            .contains(preparationOf(successor));
         }
+    }
+
+    /** The preparation the shipped descriptor of a template names. */
+    private static String preparationOf(String templateId) throws IOException {
+        String module = templateId.substring(0, templateId.indexOf('/'));
+        Path descriptor = Path.of("../../template", module, "src/main/resources/META-INF/dirigible", templateId.replace(".js", ".json"));
+        return String.valueOf(ModelJson.parseObject(Files.readString(descriptor))
+                                       .get("model"));
     }
 }

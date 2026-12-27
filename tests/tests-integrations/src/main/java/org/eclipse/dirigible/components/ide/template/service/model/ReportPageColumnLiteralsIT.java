@@ -89,7 +89,7 @@ class ReportPageColumnLiteralsIT {
         parameters.put("genFolderName", "assets");
         parameters.put("javaGenFolderName", "assets");
         parameters.put("javaPerspectiveName", "reports");
-        Map<String, Object> model = ModelTemplateAdapters.prepare(TEMPLATE_ID, REPORT, parameters)
+        Map<String, Object> model = ModelTemplateAdapters.prepare(TEMPLATE_ID, "report", REPORT, parameters)
                                                          .model();
         Map<String, Object> velocity = new HashMap<>(parameters);
         velocity.putAll(model);

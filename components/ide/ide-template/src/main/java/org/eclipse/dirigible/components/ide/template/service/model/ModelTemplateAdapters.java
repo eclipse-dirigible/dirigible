@@ -12,11 +12,13 @@ package org.eclipse.dirigible.components.ide.template.service.model;
 import org.eclipse.dirigible.commons.api.helpers.NamingHelper;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 import static org.eclipse.dirigible.components.ide.template.service.model.ModelValues.asMap;
 import static org.eclipse.dirigible.components.ide.template.service.model.ModelValues.asMaps;
@@ -31,10 +33,11 @@ import static org.eclipse.dirigible.components.ide.template.service.model.ModelV
  * <p>
  * A template descriptor declares only <em>what</em> to render; the preparation each template needs
  * before its sources are rendered - which node of the model file to generate from, and the derived
- * parameters its sources reference - is per-template knowledge, and this is where it lives.
+ * parameters its sources reference - lives here, and the descriptor names the one it needs under
+ * {@code "model"}: a platform template and one a project brings are prepared the same way (#9892).
  *
  * <p>
- * A template the pipeline does not know is refused by name rather than generated incompletely.
+ * A template that names no known preparation is refused rather than generated incompletely.
  */
 final class ModelTemplateAdapters {
 
@@ -69,43 +72,47 @@ final class ModelTemplateAdapters {
     /** The template rendering a standalone report. */
     private static final String REPORT_FILE_TEMPLATE = "template-application-ui-harmonia-java/template/template-report-file.js";
 
-    /** The preparation of each supported template, keyed by its module path. */
-    private static final Map<String, Adapter> ADAPTERS = Map.of(//
-            "template-application-schema/template/template.js", ModelTemplateAdapters::entityModel, //
-            "template-application-dao-java/template/template.js", ModelTemplateAdapters::javaEntityModel, //
-            "template-application-rest-java/template/template.js", ModelTemplateAdapters::javaEntityModel, //
-            "template-application-ui-harmonia-java/template/template.js", ModelTemplateAdapters::harmoniaApplication, //
-            "template-application-events-java/template/template.js", ModelTemplateAdapters::glue, //
-            REPORT_FILE_TEMPLATE, ModelTemplateAdapters::report, //
-            "template-form-builder-harmonia/template/template.js", (modelText, parameters) -> form(modelText), //
-            "template-mapping-javascript/template/template.js", (modelText, parameters) -> mapping(modelText), //
-            "template-mapping-java/template/template.js", ModelTemplateAdapters::javaMapping);
+    /**
+     * The preparations a template descriptor may name under {@code "model"}, by name. A name is part of
+     * the contract with the templates projects bring (#9892), so none is renamed or removed.
+     */
+    private static final Map<String, Adapter> ADAPTERS = new TreeMap<>(Map.of(//
+            "application", ModelTemplateAdapters::application, //
+            "entity", ModelTemplateAdapters::entity, //
+            "entity-java", ModelTemplateAdapters::entityJava, //
+            "form", (modelText, parameters) -> form(modelText), //
+            "glue", ModelTemplateAdapters::glue, //
+            "mapping", ModelTemplateAdapters::mapping, //
+            "mapping-source", (modelText, parameters) -> mappingSource(modelText), //
+            "report", ModelTemplateAdapters::report));
 
     /**
      * Prepares a model for a template.
      *
      * @param templateId the template's module path, as the request names it
+     * @param preparation the preparation the template's descriptor names
      * @param modelText the raw model file
      * @param parameters the generation parameters, mutated with the template's derived parameters
      * @return the prepared model
-     * @throws IllegalArgumentException when the template has no Java preparation
+     * @throws IllegalArgumentException when the descriptor names no preparation, or an unknown one
      */
-    static PreparedModel prepare(String templateId, String modelText, Map<String, Object> parameters) {
-        Adapter adapter = ADAPTERS.get(templateId);
+    static PreparedModel prepare(String templateId, String preparation, String modelText, Map<String, Object> parameters) {
+        Adapter adapter = preparation == null ? null : ADAPTERS.get(preparation);
         if (adapter == null) {
-            throw new IllegalArgumentException("Template [" + templateId + "] is not supported by the Java model-generation pipeline.");
+            throw new IllegalArgumentException("Template [" + templateId + "] cannot generate from a model: its descriptor "
+                    + (preparation == null ? "has no \"model\"" : "names the unknown \"model\" [" + preparation + "]")
+                    + ", the preparation of the model it is rendered from. Set it to one of " + preparations() + ".");
         }
         return adapter.prepare(modelText, parameters);
     }
 
     /**
-     * Tests whether a template can be generated by the Java pipeline.
+     * The names of the preparations a template descriptor may ask for.
      *
-     * @param templateId the template's module path
-     * @return true when it is supported
+     * @return the names, sorted
      */
-    static boolean supports(String templateId) {
-        return ADAPTERS.containsKey(templateId);
+    static Set<String> preparations() {
+        return Collections.unmodifiableSet(ADAPTERS.keySet());
     }
 
     /**
@@ -147,13 +154,13 @@ final class ModelTemplateAdapters {
     }
 
     /**
-     * Prepares a plain entity model - the schema, DAO and REST layers.
+     * Prepares a plain entity model - the schema layer.
      *
      * @param modelText the raw model file
      * @param parameters the generation parameters
      * @return the prepared model
      */
-    private static PreparedModel entityModel(String modelText, Map<String, Object> parameters) {
+    private static PreparedModel entity(String modelText, Map<String, Object> parameters) {
         Map<String, Object> model = entityRoot(modelText);
         ModelParameterProcessor.process(model, parameters);
         return new PreparedModel(model, true);
@@ -166,8 +173,8 @@ final class ModelTemplateAdapters {
      * @param parameters the generation parameters
      * @return the prepared model
      */
-    private static PreparedModel javaEntityModel(String modelText, Map<String, Object> parameters) {
-        PreparedModel prepared = entityModel(modelText, parameters);
+    private static PreparedModel entityJava(String modelText, Map<String, Object> parameters) {
+        PreparedModel prepared = entity(modelText, parameters);
         CalculatedFormulas.resolve(asMaps(prepared.model()
                                                   .get("entities")));
         return prepared;
@@ -181,7 +188,7 @@ final class ModelTemplateAdapters {
      * @param parameters the generation parameters
      * @return the prepared model
      */
-    private static PreparedModel harmoniaApplication(String modelText, Map<String, Object> parameters) {
+    private static PreparedModel application(String modelText, Map<String, Object> parameters) {
         Map<String, Object> model = entityRoot(modelText);
         parameters.put("javaRuntime", Boolean.TRUE);
         ModelParameterProcessor.process(model, parameters);
@@ -602,7 +609,7 @@ final class ModelTemplateAdapters {
      * @param modelText the raw model file
      * @return the prepared model
      */
-    private static PreparedModel mapping(String modelText) {
+    private static PreparedModel mappingSource(String modelText) {
         Map<String, Object> model = new LinkedHashMap<>();
         model.put("mapping", modelText);
         return new PreparedModel(model, false);
@@ -616,7 +623,7 @@ final class ModelTemplateAdapters {
      * @param parameters the generation parameters, mutated with the mapper's package and class name
      * @return the prepared model
      */
-    private static PreparedModel javaMapping(String modelText, Map<String, Object> parameters) {
+    private static PreparedModel mapping(String modelText, Map<String, Object> parameters) {
         parameters.put("javaGenFolderName", NamingHelper.sanitizeJavaIdentifier(str(parameters, "genFolderName")));
         parameters.put("mapperClassName", MappingCompiler.className(str(parameters, "fileName")));
         return new PreparedModel(MappingCompiler.compile(modelText), false);

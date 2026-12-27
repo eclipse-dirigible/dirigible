@@ -2,6 +2,7 @@
     "name": "Application - REST - Java",
     "description": "Application with REST APIs (Java)",
     "extension": "model",
+    "model": "entity-java",
     "sources": [
         {
             "location": "/template-application-rest-java/api/EntityController.java.template",

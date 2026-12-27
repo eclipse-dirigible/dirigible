@@ -33,7 +33,7 @@ class ReportManifestTest {
     void theModelsReportsAreRenderedInTheirOrderWithTheirWidgetOnlyWhereTheyDeclareOne() {
         Map<String, Object> parameters = parameters();
 
-        ModelTemplateAdapters.prepare(TEMPLATE, model("""
+        ModelTemplateAdapters.prepare(TEMPLATE, "application", model("""
                 ,
                 "reports": [
                   {
@@ -94,7 +94,7 @@ class ReportManifestTest {
     void aModelThatListsNoReportsLeavesTheShellToDiscoverThem() {
         Map<String, Object> parameters = parameters();
 
-        ModelTemplateAdapters.prepare(TEMPLATE, model(""), parameters);
+        ModelTemplateAdapters.prepare(TEMPLATE, "application", model(""), parameters);
 
         // Not an empty list: a model the intent did not write may still have standalone reports beside
         // it, generated from the report editor, which only the store's discovery finds.
@@ -105,7 +105,7 @@ class ReportManifestTest {
     void customWidgetsReachTheDashboardAsOneEscapedLiteralKeepingAnOrderOfZero() {
         Map<String, Object> parameters = parameters();
 
-        ModelTemplateAdapters.prepare(TEMPLATE, model("""
+        ModelTemplateAdapters.prepare(TEMPLATE, "application", model("""
                 ,
                 "widgets": [
                   { "name": "Health", "kind": "kpi", "url": "/h", "label": "Owner's health", "description": "It's fine",

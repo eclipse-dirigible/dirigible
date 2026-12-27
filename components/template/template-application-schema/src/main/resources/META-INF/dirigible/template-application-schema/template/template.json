@@ -2,6 +2,7 @@
     "name": "Application - Schema",
     "description": "Application with a Database Schema",
     "extension": "model",
+    "model": "entity",
     "sources": [
         {
             "location": "/template-application-schema/data/application.schema.template",
