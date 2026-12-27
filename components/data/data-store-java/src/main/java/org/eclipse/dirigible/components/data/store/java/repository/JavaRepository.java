@@ -364,6 +364,20 @@ public abstract class JavaRepository<T> {
     }
 
     /**
+     * Locks this entity's row against its update and its delete until the current unit of work ends,
+     * while other share-lockers proceed - see {@link JavaEntityStore#lockForShare(String, Object)}. It
+     * holds a row a write is judged by (a period that must stay open) without making the writes judged
+     * by it wait for each other. Call it inside {@link UnitOfWork#run}.
+     *
+     * @param id the primary-key value
+     * @return {@code true} when the row exists and is now locked, {@code false} when there is no such
+     *         row
+     */
+    public boolean lockForShare(Object id) {
+        return store().lockForShare(entityClass.getName(), id);
+    }
+
+    /**
      * Locks every row of this entity until the current unit of work ends - the serialization point of a
      * rule that compares a row with all the others; see
      * {@link JavaEntityStore#lockAllForUpdate(Class)}. Call it inside {@link UnitOfWork#run}.

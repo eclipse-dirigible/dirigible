@@ -2117,6 +2117,8 @@ final class ModelParameterProcessor {
             periodLock.put("entity", register.get("name"));
             periodLock.put("entityClass", registerPackage + str(register, "name") + "Entity");
             periodLock.put("repositoryClass", registerPackage + str(register, "name") + "Repository");
+            // The covering periods are share-locked by a write judged against them (#9884).
+            periodLock.put("keyProperty", primaryKeyName(register));
             periodLock.put("startProperty", str(register, "periodStartProperty"));
             periodLock.put("endProperty", str(register, "periodEndProperty"));
             periodLock.put("statusProperty", str(register, "periodStatusProperty"));
