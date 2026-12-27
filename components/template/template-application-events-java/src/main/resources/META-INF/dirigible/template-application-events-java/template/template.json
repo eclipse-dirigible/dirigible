@@ -60,6 +60,20 @@
             "collection": "assignees"
         },
         {
+            "location": "/template-application-events-java/events/TaskRows.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{handler}}.java",
+            "engine": "velocity",
+            "collection": "taskRows"
+        },
+        {
+            "location": "/template-application-events-java/events/TaskRowDeleted.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{deletedHandler}}.java",
+            "engine": "velocity",
+            "collection": "taskRows"
+        },
+        {
             "location": "/template-application-events-java/events/TimerLoader.java.template",
             "action": "generate",
             "rename": "gen/events/{{javaGenFolderName}}/{{handler}}.java",

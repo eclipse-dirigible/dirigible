@@ -2545,6 +2545,40 @@ entity that declares `identity:` (the completer's record, e.g. `by: ApprovedBy` 
 `at` names a timestamp field; either may stand alone. Both are written when the task completes, by the
 platform, so declare the fields `readOnly: true` - nobody edits them through a form.
 
+**Several named people decide together: `forEach` on a user task.** For "two of the three people named
+on the order must approve", model the people as rows (an entity with a to-one to the record and a
+to-one to the identity entity) and ask the task once per row - never write one step per approver:
+
+```yaml
+- name: approve
+  kind: userTask
+  args:
+    forEach: OrderApprover                       # rows whose to-one points at the trigger record
+    assignee: { path: Approver, fallback: manager }   # walked from the ROW
+    form: ApproveOrder                           # shows the trigger record; no `editable` fields
+    stamp: { at: decidedAt }                     # written on the ROW
+    outcome: decision                            # string field of the ROW: the action chosen
+    completeWhen: { action: approve, count: 2 }  # or: all | any | { action: approve, percent: 50 }
+    failWhen: { action: reject, count: 1 }       # optional
+- { name: decide, kind: decision, args: { if: "approveResult == 'complete'", then: activate, else: refuse } }
+```
+
+- Branch on `<step>Result`, never on `action` (that is only the last answer): `complete`
+  (`completeWhen` met), `failed` (`failWhen` met, checked first) or `exhausted` (everybody answered,
+  or there were no rows, and neither was met). When a rule is met the remaining tasks disappear.
+- `all` / `any` count every answer whichever action it is; name the `action` when a refusal must not
+  count. `percent` is of the people asked, rounded up.
+- The rows are read when the step is entered; rows added later are not asked, and a deleted row's task
+  ends and counts as not answered. A process started `onCreate` of the record runs before its rows are
+  added, so put a user task (submit) before this step.
+- A person named by two rows gets one task. Nobody answers a step twice, so two rows that fall back to
+  the group need two different members of it.
+- `sequential: true` asks one after another in row order. `via: <relation>` names the row's relation to
+  the record when it has several.
+- Not with it: `onClaim` / `onUnclaim`, a role or `personal` assignee, a form with `editable` fields.
+  `timeout`, `expire`, `endOn` and `setRelationField` act on the step as a whole; `separateFrom` applies
+  to each person.
+
 **Approve/Reject on a user task = branch on the chosen `action`.** A task form's button (e.g. Approve,
 Reject) completes the task with an `action` variable; put a `decision` immediately after the task that
 tests it. Continue on approve, branch to a cancel-and-end on reject - or loop the reject branch back to
@@ -6995,6 +7029,7 @@ or a seeded name.
 | step `kind` | `userTask`, `serviceTask`, `decision`, `script`, `wait`, `end` |
 | wait event | `onCreate`, `onUpdate`, `onTransition` (never `onDelete`) - or `after: <ISO-8601 duration>` (a timed wait), never both |
 | userTask timers | `timeout: { after: <ISO-8601 duration>, then: <step> }`, `expire: { until: <date/timestamp field>, then: <step> }` |
+| userTask `forEach` | an entity with one to-one relation to the trigger entity (or `via:`); needs a walk `assignee` and `completeWhen: all \| any \| { action, count \| percent }`, optional `failWhen: { action, count \| percent }`, `outcome:` (string field of the row), `sequential: true`; result in `<step>Result`: `complete`, `failed`, `exhausted` |
 | serviceTask `retry` | `{ count: <integer >= 1>, every: <ISO-8601 duration> }` - `delegate:` and non-fan-out `notify:` steps only |
 | serviceTask `onError` | a declared step or `end` - `delegate:` and non-fan-out `notify:` steps only; `{error}` (a whole-value `setField` value) is readable on the route |
 | serviceTask `clearField` | a `string`/`text` field of the trigger entity - erases it; takes no `value`, not combinable with `setField`/`setRelationField` |

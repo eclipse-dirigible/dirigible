@@ -132,6 +132,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         List<Map<String, Object>> resolvers = buildResolvers(model, settings, context);
         List<Map<String, Object>> fieldLoaders = buildFieldLoaders(model, settings);
         List<Map<String, Object>> assignees = buildAssignees(model, settings, context);
+        List<Map<String, Object>> taskRows = buildTaskRows(model, settings, context);
         List<Map<String, Object>> timerLoaders = buildTimerLoaders(model, settings);
         List<Map<String, Object>> waits = buildWaits(model, settings);
         List<Map<String, Object>> taskEnds = buildTaskEnds(model, settings);
@@ -191,9 +192,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 SnapshotSupport.buildSnapshots(model, byName, compositionParents, crossModelLookup(model, context));
         List<Map<String, Object>> numbering = NumberingSupport.buildNumbering(model, compositionParents);
 
-        if (triggers.isEmpty() && resolvers.isEmpty() && fieldLoaders.isEmpty() && assignees.isEmpty() && timerLoaders.isEmpty()
-                && waits.isEmpty() && aborts.isEmpty() && deleteAborts.isEmpty() && writers.isEmpty() && setters.isEmpty()
-                && notifications.isEmpty() && scheduled.isEmpty() && integrations.isEmpty() && inbound.isEmpty()
+        if (triggers.isEmpty() && resolvers.isEmpty() && fieldLoaders.isEmpty() && assignees.isEmpty() && taskRows.isEmpty()
+                && timerLoaders.isEmpty() && waits.isEmpty() && aborts.isEmpty() && deleteAborts.isEmpty() && writers.isEmpty()
+                && setters.isEmpty() && notifications.isEmpty() && scheduled.isEmpty() && integrations.isEmpty() && inbound.isEmpty()
                 && inboundMessages.isEmpty() && inboundFiles.isEmpty() && imports.isEmpty() && captures.isEmpty() && outbound.isEmpty()
                 && exports.isEmpty() && stepEvents.isEmpty() && rollups.isEmpty() && expansions.isEmpty() && settlements.isEmpty()
                 && generates.isEmpty() && transitions.isEmpty() && printFeeders.isEmpty() && postings.isEmpty() && snapshots.isEmpty()
@@ -208,6 +209,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         glue.put("resolvers", resolvers);
         glue.put("fieldLoaders", fieldLoaders);
         glue.put("assignees", assignees);
+        // A user task's forEach (#9891). Emitted only when used, so every other intent's descriptor stays
+        // byte-identical.
+        if (!taskRows.isEmpty()) {
+            glue.put("taskRows", taskRows);
+        }
         glue.put("timerLoaders", timerLoaders);
         glue.put("waits", waits);
         // A user task's endOn (#9247). Emitted only when used, so every other intent's descriptor stays
@@ -6800,22 +6806,75 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             entry.put("firstFkProperty", assignee.firstFkProperty());
             entry.put("identityLocal", assignee.identityLocal());
             entry.put("identityProperty", assignee.identityProperty());
-            List<Map<String, Object>> hops = new ArrayList<>();
-            for (ProcessAssigneeSupport.Hop hop : assignee.hops()) {
-                Map<String, Object> entryHop = new LinkedHashMap<>();
-                entryHop.put("local", hop.local());
-                entryHop.put("entity", hop.entity());
-                entryHop.put("perspective", hop.perspective());
-                entryHop.put("nextFkProperty", hop.nextFkProperty());
-                entryHop.put("crossModel", hop.crossModel());
-                entryHop.put("targetModel", hop.targetModel());
-                entryHop.put("targetProject", hop.targetProject());
-                hops.add(entryHop);
-            }
-            entry.put("hops", hops);
+            entry.put("hops", hopEntries(assignee.hops()));
             assignees.add(entry);
         }
         return assignees;
+    }
+
+    private static List<Map<String, Object>> hopEntries(List<ProcessAssigneeSupport.Hop> walk) {
+        List<Map<String, Object>> hops = new ArrayList<>();
+        for (ProcessAssigneeSupport.Hop hop : walk) {
+            Map<String, Object> entryHop = new LinkedHashMap<>();
+            entryHop.put("local", hop.local());
+            entryHop.put("entity", hop.entity());
+            entryHop.put("perspective", hop.perspective());
+            entryHop.put("nextFkProperty", hop.nextFkProperty());
+            entryHop.put("crossModel", hop.crossModel());
+            entryHop.put("targetModel", hop.targetModel());
+            entryHop.put("targetProject", hop.targetProject());
+            hops.add(entryHop);
+        }
+        return hops;
+    }
+
+    /**
+     * One entry per user task asked once per row (#9891): the delegate that reads the rows and the
+     * login each names right before the task, and the listener that withdraws a deleted row.
+     */
+    private static List<Map<String, Object>> buildTaskRows(IntentModel model, IntentSettings settings, IntentGenerationContext context) {
+        List<Map<String, Object>> taskRows = new ArrayList<>();
+        for (TaskForEachSupport.Rows rows : TaskForEachSupport.steps(model, assigneeCrossModelLookup(model, context))) {
+            if (!settings.shouldGenerate("taskRows", rows.rowsHandler())) {
+                LOGGER.info("Settings opt-out: keeping existing handlers for task rows [{}] (not generated)",
+                        LoggedValue.of(rows.rowsHandler()));
+                continue;
+            }
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("process", rows.process());
+            entry.put("step", rows.step());
+            entry.put("variablePrefix", rows.variablePrefix());
+            entry.put("handler", rows.rowsHandler());
+            entry.put("deletedHandler", rows.deletedHandler());
+            entry.put("ownerEntity", rows.owner()
+                                         .getName());
+            entry.put("ownerPerspective", rows.ownerPerspective());
+            entry.put("ownerKeyProperty", IntentEntities.keyFieldName(rows.owner()));
+            entry.put("ownerKeyAccessor", keyAccessor(rows.owner()));
+            entry.put("rowEntity", rows.rowEntity()
+                                       .getName());
+            entry.put("rowPerspective", rows.rowPerspective());
+            entry.put("rowKeyProperty", IntentEntities.keyFieldName(rows.rowEntity()));
+            entry.put("rowFkProperty", rows.fkProperty());
+            entry.put("path", rows.path());
+            List<ProcessAssigneeSupport.Hop> hops = rows.walk()
+                                                        .hops();
+            entry.put("firstFkProperty", rows.walk()
+                                             .firstFkProperty());
+            entry.put("identityLocal", hops.get(hops.size() - 1)
+                                           .local());
+            entry.put("identityProperty", rows.walk()
+                                              .identityProperty());
+            entry.put("hops", hopEntries(hops));
+            taskRows.add(entry);
+        }
+        return taskRows;
+    }
+
+    /** The {@link Number} accessor matching the entity's primary-key type. */
+    private static String keyAccessor(EntityIntent entity) {
+        FieldIntent key = IntentEntities.primaryKeyOf(entity);
+        return key != null && "long".equals(key.getType()) ? "longValue" : "intValue";
     }
 
     private static NotificationSupport.CrossModelLookup crossModelLookup(IntentModel model, IntentGenerationContext context) {
@@ -7578,6 +7637,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             if (byRelation != null) {
                 entry.put("byFkProperty", IntentNaming.pascalCase(byRelation.getName()));
                 entry.put("byTargetKey", putIdentityTarget(entry, "by", byRelation, model, byName, compositionParents, context));
+            }
+            // A step asked per row (#9891) stamps the person's rows, not the record.
+            if (stamp.rowsOf() != null) {
+                entry.put("rowsOf", stamp.rowsOf());
+                entry.put("outcomeField", stamp.outcomeField() == null ? "" : stamp.outcomeField());
             }
             listeners.add(entry);
         }

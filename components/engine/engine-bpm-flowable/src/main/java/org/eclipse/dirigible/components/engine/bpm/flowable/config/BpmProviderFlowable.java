@@ -940,7 +940,8 @@ public class BpmProviderFlowable implements BpmProvider {
         if (completers.values()
                       .stream()
                       .noneMatch(completer -> completer instanceof String name && LoginIdentity.canonical(name)
-                                                                                               .equals(login))) {
+                                                                                               .equals(login))
+                && !answeredOneOf(task, separateFrom, user)) {
             return Optional.empty();
         }
         // A document another model owns has no key in this module's catalog, so it is named by its text.
@@ -948,6 +949,141 @@ public class BpmProviderFlowable implements BpmProvider {
                 text -> Refusal.label(property(userTask, TASK_SEPARATION_DOCUMENT_PROPERTY).orElse(null), text));
         return Optional.of(new Separation(document.isPresent() ? Optional.empty() : property(userTask, TASK_SEPARATION_MESSAGE_PROPERTY),
                 document, actionLabels(userTask)));
+    }
+
+    /**
+     * Whether the user gave one of the answers of the named tasks: a task asked once per row (#9891) is
+     * completed by several people, of whom {@link #COMPLETED_BY_PREFIX} holds only the last.
+     */
+    private boolean answeredOneOf(Task task, List<String> steps, String user) {
+        BpmnModel bpmnModel = processEngine.getRepositoryService()
+                                           .getBpmnModel(task.getProcessDefinitionId());
+        return steps.stream()
+                    .map(bpmnModel::getFlowElement)
+                    .filter(UserTask.class::isInstance)
+                    .map(UserTask.class::cast)
+                    .anyMatch(userTask -> answered(task, userTask, user));
+    }
+
+    private boolean answered(Task task, UserTask userTask, String user) {
+        return property(userTask, TaskRows.ROWS_PROPERTY).map(step -> processEngine.getRuntimeService()
+                                                                                   .getVariable(task.getProcessInstanceId(),
+                                                                                           TaskRows.answersVariable(step)))
+                                                         .map(answers -> TaskRows.answeredBy(answers, user))
+                                                         .orElse(false);
+    }
+
+    /**
+     * Whether the task is one of those a step asks once per row of a related entity (#9891).
+     *
+     * @param taskId the task id
+     * @return true when its answers are counted together
+     */
+    public boolean isAskedPerRow(String taskId) {
+        return property(userTaskOf(findTask(taskId)), TaskRows.ROWS_PROPERTY).isPresent();
+    }
+
+    /**
+     * Whether the user already gave one of the answers the task's step counts (#9891). A row that names
+     * nobody is offered to a candidate group, so without this one person could answer for two.
+     *
+     * @param taskId the task id
+     * @param user the user about to act on it
+     * @return true when another person has to answer the task
+     */
+    public boolean hasAnsweredStepOf(String taskId, String user) {
+        Task task = findTask(taskId);
+        UserTask userTask = userTaskOf(task);
+        return user != null && userTask != null && answered(task, userTask, user);
+    }
+
+    /**
+     * Whether a completion that failed lost to a concurrent transaction and its task still waits, so it
+     * is worth repeating - after a pause, for the other one to commit.
+     *
+     * @param taskId the task id
+     * @param failure the failure of the completion
+     * @param attempt the attempt that just failed, from 1
+     * @return true when the completion is to be repeated
+     */
+    public boolean isWorthRepeating(String taskId, RuntimeException failure, int attempt) {
+        return attempt < CONCURRENT_TRANSACTION_ATTEMPTS && isLostToConcurrentTransaction(failure) && pauseBeforeRetry(attempt)
+                && findTask(taskId) != null;
+    }
+
+    /**
+     * Withdraws a deleted row from a step that asks a task per row (#9891). The person's task ends when
+     * it was about that row alone, and counts as not answered; a person named by further rows keeps it
+     * for those. A row the step does not ask about - it was added later, the step was not reached or is
+     * over - leaves everything as it is.
+     *
+     * @param processInstanceId the process instance id
+     * @param taskDefinitionKey the user task's id in the process
+     * @param rowId the deleted row's id
+     * @return true when a task ended
+     * @throws IllegalArgumentException if the instance is not running in the current tenant
+     */
+    public boolean withdrawTaskRow(String processInstanceId, String taskDefinitionKey, Object rowId) {
+        flowableArtefactsValidator.validateProcessInstanceId(processInstanceId);
+        for (int attempt = 1;; attempt++) {
+            try {
+                return processEngine.getManagementService()
+                                    .executeCommand(
+                                            commandContext -> withdraw(processInstanceId, taskDefinitionKey, String.valueOf(rowId)));
+            } catch (RuntimeException e) {
+                if (!isLostToConcurrentTransaction(e) || attempt == CONCURRENT_TRANSACTION_ATTEMPTS || !pauseBeforeRetry(attempt)) {
+                    throw e;
+                }
+                LOGGER.debug("Process instance [{}] was moved on by another transaction while a row was being withdrawn - retrying",
+                        processInstanceId, e);
+                if (getProcessInstance(processInstanceId) == null) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    private boolean withdraw(String processInstanceId, String taskDefinitionKey, String rowId) {
+        List<Task> tasks = processEngine.getTaskService()
+                                        .createTaskQuery()
+                                        .processInstanceId(processInstanceId)
+                                        .taskDefinitionKey(taskDefinitionKey)
+                                        .list();
+        Optional<String> step = tasks.isEmpty() ? Optional.empty() : property(userTaskOf(tasks.get(0)), TaskRows.ROWS_PROPERTY);
+        if (step.isEmpty()) {
+            return false;
+        }
+        RuntimeService runtimeService = processEngine.getRuntimeService();
+        String variable = TaskRows.groupsVariable(step.get());
+        if (!(runtimeService.getVariable(processInstanceId, variable) instanceof List<?> published)) {
+            return false;
+        }
+        List<String> groups = new ArrayList<>();
+        int withdrawn = -1;
+        for (int i = 0; i < published.size(); i++) {
+            List<String> group = new ArrayList<>(TaskRows.groupAt(published, i));
+            if (group.remove(rowId)) {
+                withdrawn = i;
+            }
+            groups.add(String.join(",", group));
+        }
+        if (withdrawn < 0) {
+            return false;
+        }
+        runtimeService.setVariable(processInstanceId, variable, groups);
+        if (!groups.get(withdrawn)
+                   .isEmpty()) {
+            return false;
+        }
+        for (Task task : tasks) {
+            if (Integer.valueOf(withdrawn)
+                       .equals(runtimeService.getVariable(task.getExecutionId(), TaskRows.LOOP_COUNTER))) {
+                processEngine.getTaskService()
+                             .complete(task.getId(), Map.of(TaskRows.WITHDRAWN, Boolean.TRUE), true);
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1022,7 +1158,7 @@ public class BpmProviderFlowable implements BpmProvider {
         return bpmnModel != null && bpmnModel.getFlowElement(task.getTaskDefinitionKey()) instanceof UserTask userTask ? userTask : null;
     }
 
-    private static Optional<String> property(UserTask userTask, String name) {
+    static Optional<String> property(UserTask userTask, String name) {
         if (userTask == null) {
             return Optional.empty();
         }
@@ -1507,8 +1643,33 @@ public class BpmProviderFlowable implements BpmProvider {
             status.positive = Math.max(status.positive, jobs);
         });
         deadLetterJobs.forEach((activityId, jobs) -> statusOf(statuses, activityId).negative = jobs);
+        activeExecutions.keySet()
+                        .forEach(activityId -> countAnswers(processInstance, activityId, statusOf(statuses, activityId)));
 
         return statuses;
+    }
+
+    /**
+     * How many of the people a step asks per row (#9891) have answered - read off the recorded answers,
+     * so a task that ended because its row was deleted is not taken for one.
+     */
+    private void countAnswers(ProcessInstance processInstance, String activityId, ActivityStatusData status) {
+        BpmnModel bpmnModel = processEngine.getRepositoryService()
+                                           .getBpmnModel(processInstance.getProcessDefinitionId());
+        Optional<String> step =
+                bpmnModel.getFlowElement(activityId) instanceof UserTask userTask ? property(userTask, TaskRows.ROWS_PROPERTY)
+                        : Optional.empty();
+        if (step.isEmpty()) {
+            return;
+        }
+        Map<String, Object> variables = processEngine.getRuntimeService()
+                                                     .getVariables(processInstance.getId(), List.of(TaskRows.rowsVariable(step.get()),
+                                                             TaskRows.answersVariable(step.get())));
+        status.answered = (int) TaskRows.answers(variables.get(TaskRows.answersVariable(step.get())))
+                                        .stream()
+                                        .filter(answer -> !answer.withdrawn())
+                                        .count();
+        status.asked = variables.get(TaskRows.rowsVariable(step.get())) instanceof List<?> rows ? rows.size() : 0;
     }
 
     /**

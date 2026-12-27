@@ -30,6 +30,7 @@ import org.eclipse.dirigible.components.intent.generator.IntentEntities;
 import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext;
 import org.eclipse.dirigible.components.intent.generator.ClaimSupport;
 import org.eclipse.dirigible.components.intent.generator.StampSupport;
+import org.eclipse.dirigible.components.intent.generator.TaskForEachSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.form.FormIntentGenerator;
 import org.eclipse.dirigible.components.intent.generator.IntentTargetGenerator;
@@ -262,6 +263,7 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
                 continue;
             }
             reportScriptCalls(context, process);
+            reportUncountedActions(context, process, completingActionsByForm);
             if (!process.getTrigger()
                         .isEmpty()) {
                 LOGGER.info(
@@ -1228,7 +1230,11 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
                     result.add(javaServiceTaskStep(IntentNaming.camelCase(load.handler()), eventsPackage + "." + load.handler()));
                 }
             }
-            if (step.getName() != null && ProcessAssigneeSupport.pathAssignee(step) != null) {
+            if (TaskForEachSupport.declaresForEach(step)) {
+                // The rows are read, and the person each names resolved, when the step is entered (#9891).
+                String handler = TaskForEachSupport.rowsHandler(processName, step.getName());
+                result.add(javaServiceTaskStep(IntentNaming.camelCase(handler), eventsPackage + "." + handler));
+            } else if (step.getName() != null && ProcessAssigneeSupport.pathAssignee(step) != null) {
                 // Walk the trigger record's relations to the person this task belongs to and publish
                 // their login, at task ENTRY - so a relation an earlier step of this very process set is
                 // already visible, which a start-time seeding (assignee: personal) could never see.
@@ -1544,7 +1550,16 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
           .append(escapeXmlAttribute(IntentNaming.humanize(step.getName())))
           .append("\"");
         ProcessAssigneeSupport.PathAssignee pathAssignee = ProcessAssigneeSupport.pathAssignee(step);
-        if (pathAssignee != null) {
+        boolean perRow = TaskForEachSupport.declaresForEach(step);
+        String rowsOf = perRow ? TaskForEachSupport.variablePrefix(step.getName()) : null;
+        if (perRow && pathAssignee != null) {
+            // One task per person the rows name (#9891): the delegate before this task published their
+            // logins in the order of the rows. An empty one leaves the task to the candidate group.
+            sb.append(" flowable:assignee=\"${__assignees_")
+              .append(escapeXmlAttribute(rowsOf))
+              .append("[loopCounter]}\"");
+            appendCandidateGroups(sb, pathAssignee.fallback(), rolesByLowerName, candidateGroupsExtra);
+        } else if (pathAssignee != null) {
             // A relation walk off the trigger record: the delegate inserted before this task published
             // the resolved login into the variable bound here. Both attributes are emitted - the
             // candidate group is what keeps the task claimable when the walk resolved to nobody.
@@ -1618,6 +1633,15 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         sb.append("        <flowable:property name=\"taskWrites\" value=\"")
           .append(escapeXmlAttribute(String.join(",", writes)))
           .append("\"></flowable:property>\n");
+        if (perRow) {
+            // The step's answers are counted by the platform, over the rows published under this name,
+            // until one of the rules is met (#9891).
+            appendProperty(sb, "taskRows", rowsOf);
+            appendProperty(sb, "taskCompleteWhen", TaskForEachSupport.rule(step.getArgs()
+                                                                               .get(TaskForEachSupport.COMPLETE_WHEN)));
+            appendProperty(sb, "taskFailWhen", TaskForEachSupport.rule(step.getArgs()
+                                                                           .get(TaskForEachSupport.FAIL_WHEN)));
+        }
         if (ClaimSupport.declaresClaim(step)) {
             // onClaim / onUnclaim (#8461): the record moves while the task is claimed, so a completion
             // that never claimed it would decide over a record nothing froze - the platform refuses it.
@@ -1643,7 +1667,52 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
               .append(EARLY_MESSAGES_DISCARD)
               .append("\"></flowable:executionListener>\n");
         }
-        sb.append("      </extensionElements>\n    </userTask>\n");
+        sb.append("      </extensionElements>\n");
+        if (perRow) {
+            boolean sequential = Boolean.TRUE.equals(step.getArgs()
+                                                         .get(TaskForEachSupport.SEQUENTIAL));
+            sb.append("      <multiInstanceLoopCharacteristics isSequential=\"")
+              .append(sequential)
+              .append("\" flowable:collection=\"${")
+              .append(escapeXmlAttribute(rowsOf))
+              .append("Rows}\" flowable:elementVariable=\"")
+              .append(escapeXmlAttribute(rowsOf))
+              .append("Row\">\n        <completionCondition>${")
+              .append(escapeXmlAttribute(rowsOf))
+              .append("Decided}</completionCondition>\n      </multiInstanceLoopCharacteristics>\n");
+        }
+        sb.append("    </userTask>\n");
+    }
+
+    private static void appendProperty(StringBuilder sb, String name, String value) {
+        if (value != null) {
+            sb.append("        <flowable:property name=\"")
+              .append(name)
+              .append("\" value=\"")
+              .append(escapeXmlAttribute(value))
+              .append("\"></flowable:property>\n");
+        }
+    }
+
+    /**
+     * A step asked per row whose rule counts any answer completes on a refusal as readily as on an
+     * approval. That may be what the author means - "everybody has seen it" - so it is an advisory.
+     */
+    private static void reportUncountedActions(IntentGenerationContext context, ProcessIntent process,
+            Map<String, List<String>> completingActionsByForm) {
+        for (StepIntent step : process.getSteps()) {
+            if (!TaskForEachSupport.declaresForEach(step) || step.getArgs()
+                                                                 .get(TaskForEachSupport.FAIL_WHEN) != null) {
+                continue;
+            }
+            String rule = TaskForEachSupport.rule(step.getArgs()
+                                                      .get(TaskForEachSupport.COMPLETE_WHEN));
+            List<String> actions = completingActionsByForm.getOrDefault(stringArg(step, "form"), List.of());
+            if (rule != null && rule.startsWith("*:") && actions.size() > 1) {
+                context.addAdvisory("process [" + process.getName() + "] step [" + step.getName() + "] completeWhen counts every answer, "
+                        + "whichever of the actions " + actions + " it is - name the `action` it counts, or add a `failWhen`");
+            }
+        }
     }
 
     /**
