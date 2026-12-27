@@ -19,6 +19,7 @@ import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.ResilientAc
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.EarlyMessageJobHandler;
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.ResilientClassDelegateFactory;
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.SelfCaughtErrorGuard;
+import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.TimerRoundAttempts;
 import org.eclipse.dirigible.components.engine.bpm.flowable.diagram.DirigibleProcessDiagramGenerator;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.RecordsUnitOfWork;
 import org.eclipse.dirigible.engine.java.runtime.ClientClassLoaderHolder;
@@ -151,6 +152,8 @@ public class BpmFlowableConfig {
         config.setActivityBehaviorFactory(new ResilientActivityBehaviorFactory(classDelegateFactory));
         // An error event subprocess never catches its own error, which would repeat without end (#9901).
         SelfCaughtErrorGuard.register(config);
+        // Each round of a repeating timer starts with all its attempts (#9902).
+        TimerRoundAttempts.register(config);
 
         // The same ClassDelegate seam for the listener path: Flowable builds its own
         // DefaultListenerFactory carrying a stock DefaultClassDelegateFactory, so a flowable:class

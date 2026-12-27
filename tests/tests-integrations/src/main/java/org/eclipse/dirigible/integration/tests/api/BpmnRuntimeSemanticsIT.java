@@ -11,8 +11,10 @@ package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
@@ -68,6 +70,46 @@ class BpmnRuntimeSemanticsIT extends IntegrationTest {
                                 .activityId("repair")
                                 .count()).describedAs("the handler ran once")
                                          .isEqualTo(1);
+    }
+
+    /**
+     * A repeating timer whose every round fails once and then succeeds completes all its rounds
+     * (#9902).
+     */
+    @Test
+    void every_round_of_a_repeating_timer_has_all_its_attempts() {
+        publish("Repeating", REPEATING, "steps/FailOdd.java", FAIL_ODD);
+
+        String instanceId = startProcess("Repeating");
+
+        // Each round waits the engine's ten seconds before its second attempt.
+        await().atMost(Duration.ofMinutes(4))
+               .pollInterval(Duration.ofSeconds(1))
+               .until(() -> processEngine.getManagementService()
+                                         .createDeadLetterJobQuery()
+                                         .processInstanceId(instanceId)
+                                         .count() > 0
+                       || rounds(instanceId) == 4);
+        assertThat(rounds(instanceId)).isEqualTo(4);
+        assertThat(processEngine.getManagementService()
+                                .createDeadLetterJobQuery()
+                                .processInstanceId(instanceId)
+                                .count()).isZero();
+        assertThat(processEngine.getManagementService()
+                                .createTimerJobQuery()
+                                .processInstanceId(instanceId)
+                                .count()).describedAs("no fifth round")
+                                         .isZero();
+        assertThat(activities(instanceId)).containsExactly("work");
+    }
+
+    private long rounds(String instanceId) {
+        return processEngine.getHistoryService()
+                            .createHistoricActivityInstanceQuery()
+                            .processInstanceId(instanceId)
+                            .activityId("reminded")
+                            .finished()
+                            .count();
     }
 
     @AfterEach
@@ -145,6 +187,46 @@ class BpmnRuntimeSemanticsIT extends IntegrationTest {
                 <sequenceFlow id="part_end" sourceRef="part" targetRef="end"/>
                 <sequenceFlow id="outer_decide" sourceRef="outer" targetRef="decide"/>
                 <sequenceFlow id="decide_end" sourceRef="decide" targetRef="end"/>
+              </process>
+            </definitions>
+            """;
+
+    private static final String FAIL_ODD = """
+            package steps;
+
+            import java.util.Map;
+            import java.util.concurrent.ConcurrentHashMap;
+            import org.flowable.engine.delegate.DelegateExecution;
+            import org.flowable.engine.delegate.JavaDelegate;
+
+            public class FailOdd implements JavaDelegate {
+                private static final Map<String, Integer> CALLS = new ConcurrentHashMap<>();
+
+                @Override
+                public void execute(DelegateExecution execution) {
+                    if (CALLS.merge(execution.getProcessInstanceId(), 1, Integer::sum) % 2 == 1) {
+                        throw new IllegalStateException("not now");
+                    }
+                }
+            }
+            """;
+
+    private static final String REPEATING = """
+            <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:flowable="http://flowable.org/bpmn"
+                targetNamespace="http://www.flowable.org/processdef">
+              <process id="Repeating" name="Repeating" isExecutable="true">
+                <startEvent id="start"/>
+                <userTask id="work" name="work" flowable:candidateGroups="ADMINISTRATOR"/>
+                <boundaryEvent id="every" attachedToRef="work" cancelActivity="false">
+                  <timerEventDefinition><timeCycle>R4/PT5S</timeCycle></timerEventDefinition>
+                </boundaryEvent>
+                <serviceTask id="remind" flowable:class="steps.FailOdd"/>
+                <endEvent id="end"/>
+                <endEvent id="reminded"/>
+                <sequenceFlow id="start_work" sourceRef="start" targetRef="work"/>
+                <sequenceFlow id="work_end" sourceRef="work" targetRef="end"/>
+                <sequenceFlow id="every_remind" sourceRef="every" targetRef="remind"/>
+                <sequenceFlow id="remind_reminded" sourceRef="remind" targetRef="reminded"/>
               </process>
             </definitions>
             """;
