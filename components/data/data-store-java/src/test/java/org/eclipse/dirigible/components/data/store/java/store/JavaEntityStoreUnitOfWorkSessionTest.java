@@ -22,9 +22,12 @@ import static org.mockito.Mockito.when;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Statement;
+import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
@@ -89,6 +92,7 @@ class JavaEntityStoreUnitOfWorkSessionTest {
         entityManager = new JavaEntityManager(dataSourcesManager, new MultiTenantConnectionProviderImpl(dataSourcesManager, dataSource),
                 new CurrentTenantIdentifierResolverImpl(mock(TenantContext.class)));
         entityManager.register("test::" + Sheet.class.getName(), Sheet.class);
+        entityManager.register("test::" + SheetView.class.getName(), SheetView.class);
         entityManager.register("test::" + Line.class.getName(), Line.class);
         FlushEntityEventListener counter = event -> comparedRows.incrementAndGet();
         entityManager.getSessionFactory()
@@ -284,6 +288,161 @@ class JavaEntityStoreUnitOfWorkSessionTest {
         });
     }
 
+    /**
+     * A unit that writes many children of one parent reads the parent once (#9525): while it holds the
+     * row's lock and has only inserted since, nothing can have changed the row.
+     */
+    @Test
+    void aLockedRowIsReadOnceWhileTheUnitOnlyInserts() {
+        Integer id = store.save(sheet("1")).Id;
+
+        store.inUnitOfWork(() -> {
+            assertEquals(2, statementsOf(() -> assertHours("1", id)), "the lock and the read");
+            store.save(line(id, "8"));
+            store.lockForShare(Sheet.class.getName(), id);
+            assertEquals(0, statementsOf(() -> assertHours("1", id)));
+            assertEquals(1, statementsOf(() -> store.findById(Sheet.class, id)), "any other read asks the database");
+            return null;
+        });
+
+        store.inUnitOfWork(() -> {
+            assertEquals(2, statementsOf(() -> assertHours("1", id)), "the row was the ended unit's");
+            return null;
+        });
+    }
+
+    /** Every way the unit itself can change the row, each followed by a guard's read of it. */
+    @Test
+    void aLockedRowIsReadAgainAfterTheUnitChangedIt() {
+        Integer id = store.save(sheet("1")).Id;
+
+        store.inUnitOfWork(() -> {
+            assertHours("1", id);
+            Sheet changed = store.findById(Sheet.class, id);
+            changed.Hours = new BigDecimal("2");
+            store.update(changed);
+            assertHours("2", id);
+
+            store.updateProperty(Sheet.class, id, "Hours", new BigDecimal("3"));
+            assertHours("3", id);
+
+            store.updateProperties(Sheet.class, id, Map.of("Hours", new BigDecimal("4")));
+            assertHours("4", id);
+
+            // the same table written through another entity mapped to it
+            store.updateProperties(SheetView.class, id, Map.of("Hours", new BigDecimal("5")));
+            assertHours("5", id);
+
+            // a statement on the unit's own connection, as a document number is drawn
+            store.join(connection -> {
+                try (Statement statement = connection.createStatement()) {
+                    return statement.executeUpdate("update UNIT_SHEET set HOURS = 6");
+                }
+            });
+            assertHours("6", id);
+
+            store.deleteById(Sheet.class, id);
+            assertNull(store.lockAndFind(Sheet.class, id));
+            return null;
+        });
+    }
+
+    /**
+     * The store runs no bulk statement: a query that writes is refused, so none can change a locked
+     * row.
+     */
+    @Test
+    void aQueryCannotChangeALockedRow() {
+        Integer id = store.save(sheet("1")).Id;
+
+        assertThrows(IllegalArgumentException.class, () -> store.inUnitOfWork(() -> {
+            assertHours("1", id);
+            return store.query(Sheet.class, "update UnitSheet set Hours = 7", Map.of());
+        }));
+
+        assertEquals(0, BigDecimal.ONE.compareTo(store.findById(Sheet.class, id).Hours));
+    }
+
+    /** What a failed nested block changed is taken back, and so is what it read of it. */
+    @Test
+    void aLockedRowIsReadAgainAfterANestedBlockWasTakenBack() {
+        Integer id = store.save(sheet("1")).Id;
+
+        store.inUnitOfWork(() -> {
+            assertHours("1", id);
+            assertThrows(IllegalStateException.class, () -> store.inNestedUnitOfWork(() -> {
+                store.updateProperties(Sheet.class, id, Map.of("Hours", new BigDecimal("2")));
+                assertHours("2", id);
+                throw new IllegalStateException("refused");
+            }));
+            assertHours("1", id);
+            return null;
+        });
+    }
+
+    /** A read made before the lock may be out of date once the lock is granted: it is not reused. */
+    @Test
+    void aRowReadBeforeItWasLockedIsReadAgain() {
+        Integer id = store.save(sheet("1")).Id;
+
+        store.inUnitOfWork(() -> {
+            assertEquals(0, BigDecimal.ONE.compareTo(store.findById(Sheet.class, id).Hours));
+            CompletableFuture.runAsync(() -> store.updateProperties(Sheet.class, id, Map.of("Hours", new BigDecimal("2"))))
+                             .join();
+            assertHours("2", id);
+            return null;
+        });
+    }
+
+    @Test
+    void aLockedRowIsHandedOutAsAnInstanceOfItsOwn() {
+        Sheet stored = sheet("1");
+        stored.Day = new Timestamp(1000);
+        Integer id = store.save(stored).Id;
+
+        store.inUnitOfWork(() -> {
+            for (int i = 0; i < 3; i++) {
+                Sheet read = store.lockAndFind(Sheet.class, id);
+                assertEquals(1000, read.Day.getTime());
+                assertHours("1", id);
+                read.Hours = new BigDecimal("9");
+                read.Day.setTime(9000);
+            }
+            return null;
+        });
+    }
+
+    /**
+     * A unit of many parents keeps the latest few, and reads an earlier one again when asked for it.
+     */
+    @Test
+    void aUnitKeepsTheLatestLockedRowsOnly() {
+        List<Integer> ids = new ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            ids.add(store.save(sheet(String.valueOf(i))).Id);
+        }
+
+        store.inUnitOfWork(() -> {
+            for (int i = 0; i < 40; i++) {
+                assertHours(String.valueOf(i), ids.get(i));
+            }
+            assertEquals(0, statementsOf(() -> assertHours("39", ids.get(39))));
+            assertEquals(1, statementsOf(() -> assertHours("0", ids.get(0))), "read again, still under its lock");
+            return null;
+        });
+    }
+
+    @Test
+    void aRowIsLockedAndReadInAUnitOnly() {
+        Integer id = store.save(sheet("1")).Id;
+
+        assertThrows(IllegalStateException.class, () -> store.lockAndFind(Sheet.class, id));
+    }
+
+    private void assertHours(String expected, Integer id) {
+        assertEquals(0, new BigDecimal(expected).compareTo(store.lockAndFind(Sheet.class, id).Hours));
+    }
+
     /** How many statements the calls prepare. */
     private long statementsOf(Runnable calls) {
         Statistics statistics = entityManager.getSessionFactory()
@@ -359,6 +518,23 @@ class JavaEntityStoreUnitOfWorkSessionTest {
     @Entity(name = "UnitSheet")
     @Table(name = "UNIT_SHEET")
     public static class Sheet {
+
+        @Id
+        @GeneratedValue(strategy = GenerationType.IDENTITY)
+        @Column(name = "ID")
+        public Integer Id;
+
+        @Column(name = "HOURS", precision = 10, scale = 2)
+        public BigDecimal Hours;
+
+        @Column(name = "SHEET_DAY")
+        public Timestamp Day;
+    }
+
+    /** A second entity over the table of {@link Sheet}. */
+    @Entity(name = "UnitSheetView")
+    @Table(name = "UNIT_SHEET")
+    public static class SheetView {
 
         @Id
         @GeneratedValue(strategy = GenerationType.IDENTITY)

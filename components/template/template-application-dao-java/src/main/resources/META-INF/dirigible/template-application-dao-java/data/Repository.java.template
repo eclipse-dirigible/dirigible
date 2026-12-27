@@ -239,7 +239,9 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 ## The ungated guard locks the parent BEFORE it reads it (#7827), inside the unit save() / update() open
 ## for it, and the lock lasts until this write commits: two concurrent writes under one parent take
 ## turns, and the second re-sums the rows including the first. Read without the lock, both summed the
-## same committed rows, both fit, and together they drove the balance negative (Paid 240 of 120). The
+## same committed rows, both fit, and together they drove the balance negative (Paid 240 of 120). A unit
+## that writes many children of one parent reads it once (#9525): lockAndFind answers the next one from
+## that read while the lock is held and the unit has changed no stored row. The
 ## gated guard does not lock - it also runs on the targeted path, which opens no unit of its own.
 ## A roll-up column read as the BigDecimal the guards compute in (#7944): an integral one (its Java class
 ## named by the guard's type key) is converted, a decimal one is read as it is.
@@ -256,10 +258,7 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 #set($guardParentType = "${rollupGuard.parentEntity}")
 #end
         if (entity.${rollupGuard.fkProperty} != null#if($rollupGuard.incomingMatch && $rollupGuard.incomingMatch != "") && ${rollupGuard.incomingMatch}#end) {
-#if($lockParent)
-            new ${guardParentType}Repository().lockForUpdate(entity.${rollupGuard.fkProperty});
-#end
-            ${guardParentType}Entity guardParent = new ${guardParentType}Repository().findById(entity.${rollupGuard.fkProperty});
+            ${guardParentType}Entity guardParent = new ${guardParentType}Repository().#if($lockParent)lockAndFind#{else}findById#end(entity.${rollupGuard.fkProperty});
             if (guardParent != null && guardParent.${rollupGuard.capacityField} != null) {
 #if($rollupGuard.sharedTotals)
                 if (${rollupGuard.sharedTotals} == null) {
@@ -1399,8 +1398,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
             java.math.BigDecimal guardLeaving = #rollupDecimal($rollupGuard.ofFieldType "entity.${rollupGuard.ofField}");
             if (guardLeaving.signum() < 0 && !isBeingDeleted(${guardParentType}Entity.class.getName(), entity.${rollupGuard.fkProperty})) {
                 // Locked from this read to the commit, as save() locks the parent a row is written into (#7827).
-                new ${guardParentType}Repository().lockForUpdate(entity.${rollupGuard.fkProperty});
-                ${guardParentType}Entity guardParent = new ${guardParentType}Repository().findById(entity.${rollupGuard.fkProperty});
+                ${guardParentType}Entity guardParent = new ${guardParentType}Repository().lockAndFind(entity.${rollupGuard.fkProperty});
                 if (guardParent != null && guardParent.${rollupGuard.capacityField} != null) {
                     java.math.BigDecimal guardKept = totals(#siblingCriteria($rollupGuard), java.util.List.of("${rollupGuard.ofField}")).sum("${rollupGuard.ofField}");
                     if (guardKept.compareTo(#rollupDecimal($rollupGuard.capacityFieldType "guardParent.${rollupGuard.capacityField}")) > 0) {

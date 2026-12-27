@@ -4767,9 +4767,9 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // first declaration to win - must now carry both, on the create and on the update path alike, and
         // for the row a delete or a move takes out of its parent (#8965).
         String pledgePaymentRepository = contentOf("gen/emission/data/pledge/PledgePaymentRepository.java");
-        assertTrue(pledgePaymentRepository.contains("PledgeEntity guardParent = new PledgeRepository().findById(entity.Pledge)"),
+        assertTrue(pledgePaymentRepository.contains("PledgeEntity guardParent = new PledgeRepository().lockAndFind(entity.Pledge)"),
                 "the pledge capacity must be guarded: " + pledgePaymentRepository);
-        assertTrue(pledgePaymentRepository.contains("PledgeFundEntity guardParent = new PledgeFundRepository().findById(entity.Fund)"),
+        assertTrue(pledgePaymentRepository.contains("PledgeFundEntity guardParent = new PledgeFundRepository().lockAndFind(entity.Fund)"),
                 "the fund capacity must be guarded alongside it - not dropped: " + pledgePaymentRepository);
         assertEquals(3, countOf(pledgePaymentRepository, "throw org.eclipse.dirigible.sdk.db.RecordRefusals.capacityExceeded("),
                 "the pledge guard runs on create, on update and on a removal: " + pledgePaymentRepository);

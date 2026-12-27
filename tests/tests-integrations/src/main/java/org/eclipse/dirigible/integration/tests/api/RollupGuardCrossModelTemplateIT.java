@@ -50,7 +50,7 @@ class RollupGuardCrossModelTemplateIT {
     void aForeignParentIsAddressedByItsFullyQualifiedGeneratedType() throws Exception {
         String rendered = render(context(guard("customer_payments")));
 
-        assertTrue(rendered.contains(OWNER_TYPE + "Entity guardParent = new " + OWNER_TYPE + "Repository().findById("),
+        assertTrue(rendered.contains(OWNER_TYPE + "Entity guardParent = new " + OWNER_TYPE + "Repository().lockAndFind("),
                 "the guard must load the parent out of the owner's gen folder: " + rendered);
         assertTrue(rendered.contains("guardParent.Amount != null"),
                 "the guard must read the foreign parent's capacity column: " + rendered);
@@ -93,7 +93,7 @@ class RollupGuardCrossModelTemplateIT {
 
         assertTrue(rendered.contains("!isBeingDeleted(" + OWNER_TYPE + "Entity.class.getName(), entity.CustomerPayment)"),
                 "the re-check must stand aside while the foreign parent itself is deleted: " + rendered);
-        assertTrue(rendered.contains("new " + OWNER_TYPE + "Repository().lockForUpdate(entity.CustomerPayment);"),
+        assertTrue(rendered.contains("new " + OWNER_TYPE + "Repository().lockAndFind(entity.CustomerPayment);"),
                 "the parent a row leaves must be locked as the one it enters is: " + rendered);
         assertTrue(rendered.contains("requireGuardsKeptWithout(entity.Id == null ? null : findBaseById(entity.Id), null);"),
                 "delete(entity) must re-check the group the row leaves: " + rendered);
@@ -109,7 +109,7 @@ class RollupGuardCrossModelTemplateIT {
 
         assertTrue(rendered.contains("import gen.sales_invoices.data.customerpayment.CustomerPaymentEntity;"),
                 "a local parent is still imported from this project's gen folder: " + rendered);
-        assertTrue(rendered.contains("CustomerPaymentEntity guardParent = new CustomerPaymentRepository().findById("),
+        assertTrue(rendered.contains("CustomerPaymentEntity guardParent = new CustomerPaymentRepository().lockAndFind("),
                 "a local parent is still addressed by its plain name: " + rendered);
         assertFalse(rendered.contains(OWNER_TYPE), "a local parent must carry no owner-model package: " + rendered);
     }
@@ -178,7 +178,7 @@ class RollupGuardCrossModelTemplateIT {
         String rendered = render(parameters);
 
         String assign = "entity.Amount = Calc.eval(\"Quantity * Price\", entity, 0);";
-        String guard = "CustomerPaymentEntity guardParent = new CustomerPaymentRepository().findById(";
+        String guard = "CustomerPaymentEntity guardParent = new CustomerPaymentRepository().lockAndFind(";
         int createAssign = rendered.indexOf(assign);
         int createGuard = rendered.indexOf(guard);
         int updateAssign = rendered.indexOf(assign, createAssign + 1);
@@ -280,9 +280,9 @@ class RollupGuardCrossModelTemplateIT {
         local.put("capacityField", "Total");
         String rendered = render(context(List.of(local, guard("customer_payments"))));
 
-        assertTrue(rendered.contains("SalesInvoiceEntity guardParent = new SalesInvoiceRepository().findById(entity.SalesInvoice)"),
+        assertTrue(rendered.contains("SalesInvoiceEntity guardParent = new SalesInvoiceRepository().lockAndFind(entity.SalesInvoice)"),
                 "the local parent's check must be rendered: " + rendered);
-        assertTrue(rendered.contains(OWNER_TYPE + "Entity guardParent = new " + OWNER_TYPE + "Repository().findById("),
+        assertTrue(rendered.contains(OWNER_TYPE + "Entity guardParent = new " + OWNER_TYPE + "Repository().lockAndFind("),
                 "the foreign parent's check must be rendered alongside it: " + rendered);
         assertTrue(
                 rendered.contains("new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label(\"SalesInvoice\", null)")
