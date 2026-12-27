@@ -10,11 +10,19 @@
 package org.eclipse.dirigible.components.database.sql;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Named.named;
 
+import java.time.Duration;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class SqlScriptTest {
@@ -75,6 +83,26 @@ class SqlScriptTest {
             "WITH a AS (SELECT '(delete from t)' AS x) SELECT * FROM a FOR UPDATE", "SELECT update_date FROM t", "{\"find\": \"t\"}"})
     void aQueryIsNotAChange(String statement) {
         assertEquals(false, isChange(statement));
+    }
+
+    /** The text comes from a request: none may take more than linear time. */
+    @ParameterizedTest
+    @MethodSource("longTexts")
+    void aLongTextIsReadInLinearTime(String text) {
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> SqlScript.split(text)
+                                                                        .forEach(SqlScript.Statement::isChange));
+    }
+
+    static Stream<Named<String>> longTexts() {
+        int times = 200_000;
+        return Stream.of(named("expressions without WITH", "WITHb" + "(UPDATE ".repeat(times)),
+                named("expressions without a change", "WITH " + "(UPDATE".repeat(times)),
+                named("parentheses", "WITH " + "( ".repeat(times)), named("white space", "WITH (INSERT" + " ".repeat(times) + "x"),
+                named("open comments", "/*".repeat(times)), named("open comments between quotes", "/*" + "'/*' */*".repeat(times)),
+                named("open dollar quotes", IntStream.range(0, times)
+                                                     .mapToObj(i -> "$a" + i + "$ ")
+                                                     .collect(Collectors.joining())),
+                named("quotes", "'\"`".repeat(times)), named("statements", "SELECT 1;".repeat(times)));
     }
 
     private static boolean isChange(String statement) {

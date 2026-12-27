@@ -10,14 +10,17 @@
 package org.eclipse.dirigible.components.database.sql;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * A text of one or more SQL statements, cut into its statements. A delimiter ends a statement only
  * where it is code: in a text literal, a quoted name, a dollar-quoted body or a comment it is part
- * of what the author wrote (#9888).
+ * of what the author wrote (#9888). The text comes from a request, so every step is linear in its
+ * length.
  */
 public final class SqlScript {
 
@@ -33,13 +36,15 @@ public final class SqlScript {
     private static final Pattern CREATE_PROCEDURE = Pattern.compile("CREATE PROCEDURE", Pattern.CASE_INSENSITIVE);
 
     /** The verbs no query starts with. */
-    private static final Pattern CHANGE =
-            Pattern.compile("\\s*(?:INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT|CREATE|ALTER|DROP|TRUNCATE|GRANT|REVOKE)\\b.*",
-                    Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern CHANGE = Pattern.compile(
+            "\\s*+(?:INSERT|UPDATE|DELETE|MERGE|REPLACE|UPSERT|CREATE|ALTER|DROP|TRUNCATE|GRANT|REVOKE)\\b", Pattern.CASE_INSENSITIVE);
+
+    /** The start of a statement with common table expressions. */
+    private static final Pattern WITH = Pattern.compile("\\s*+WITH\\b", Pattern.CASE_INSENSITIVE);
 
     /** A common table expression that changes data, which PostgreSQL allows in front of a query. */
-    private static final Pattern CHANGE_IN_WITH = Pattern.compile(
-            "\\s*WITH\\b.*\\(\\s*(?:INSERT\\s+INTO|UPDATE|DELETE\\s+FROM|MERGE\\s+INTO)\\s.*", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern CHANGE_IN_PARENTHESES =
+            Pattern.compile("\\(\\s*+(?:INSERT\\s++INTO|UPDATE|DELETE\\s++FROM|MERGE\\s++INTO)\\s", Pattern.CASE_INSENSITIVE);
 
     /**
      * One statement.
@@ -57,10 +62,13 @@ public final class SqlScript {
          * @return true, if it is a changing statement
          */
         public boolean isChange() {
-            return CHANGE.matcher(code)
-                         .matches()
-                    || CHANGE_IN_WITH.matcher(code)
-                                     .matches();
+            if (CHANGE.matcher(code)
+                      .lookingAt()) {
+                return true;
+            }
+            Matcher with = WITH.matcher(code);
+            return with.lookingAt() && CHANGE_IN_PARENTHESES.matcher(code)
+                                                            .find(with.end());
         }
     }
 
@@ -98,6 +106,9 @@ public final class SqlScript {
     /** The text, character for character, with its comments blanked and its quoted parts masked. */
     private static String mask(String text) {
         StringBuilder code = new StringBuilder(text);
+        // each computed once, and only for a text that needs it
+        int[] commentEnds = null;
+        Map<String, Integer> lastDollarQuotes = null;
         int i = 0;
         while (i < text.length()) {
             char c = text.charAt(i);
@@ -106,14 +117,22 @@ public final class SqlScript {
             if (c == '\'' || c == '"' || c == '`') {
                 end = endOfQuoted(text, i, c == '\'' && isEscapeString(text, i));
             } else if (c == '$' && !isNamePart(text, i - 1)) {
-                end = endOfDollarQuoted(text, i);
+                if (lastDollarQuotes == null) {
+                    lastDollarQuotes = lastDollarQuotes(text);
+                }
+                end = endOfDollarQuoted(text, i, lastDollarQuotes);
             } else if (text.startsWith("--", i)) {
                 end = endOfLine(text, i);
                 mask = text.substring(i, end)
                            .replace('-', ' ')
                            .isBlank() ? DASHES : ' ';
             } else if (text.startsWith("/*", i)) {
-                end = endOfBlockComment(text, i);
+                if (commentEnds == null) {
+                    commentEnds = commentEnds(text);
+                }
+                // an unterminated one is left as code, so that the database refuses it instead of the
+                // rest of the text being passed over in silence
+                end = commentEnds[i + 2] < 0 ? i : commentEnds[i + 2];
                 mask = ' ';
             } else {
                 end = i;
@@ -152,16 +171,32 @@ public final class SqlScript {
     }
 
     /** The end of the dollar-quoted body, or the start itself where the dollar opens none. */
-    private static int endOfDollarQuoted(String text, int start) {
+    private static int endOfDollarQuoted(String text, int start, Map<String, Integer> lastDollarQuotes) {
         Matcher opening = DOLLAR_QUOTE.matcher(text)
                                       .region(start, text.length());
         if (!opening.lookingAt()) {
             return start;
         }
-        int closing = text.indexOf(opening.group(), opening.end());
-        return closing < 0 ? start
-                : closing + opening.group()
-                                   .length();
+        String quote = opening.group();
+        // asked before searching: a text of many quotes that never close would be searched to its end for
+        // each
+        if (lastDollarQuotes.get(quote) < opening.end()) {
+            return start;
+        }
+        return text.indexOf(quote, opening.end()) + quote.length();
+    }
+
+    /** Where each dollar quote of the text occurs last. */
+    private static Map<String, Integer> lastDollarQuotes(String text) {
+        Map<String, Integer> last = new HashMap<>();
+        Matcher quote = DOLLAR_QUOTE.matcher(text);
+        for (int i = text.indexOf('$'); i >= 0; i = text.indexOf('$', i + 1)) {
+            if (quote.region(i, text.length())
+                     .lookingAt()) {
+                last.put(quote.group(), i);
+            }
+        }
+        return last;
     }
 
     private static int endOfLine(String text, int start) {
@@ -173,27 +208,25 @@ public final class SqlScript {
     }
 
     /**
-     * Block comments nest, as in the SQL standard. An unterminated one is left as code, so that the
-     * database refuses it instead of the rest of the text being passed over in silence.
+     * For each position, where a block comment that is open there ends, or -1 where it never does.
+     * Block comments nest, as in the SQL standard: one opened inside is passed over to its own end
+     * first.
      */
-    private static int endOfBlockComment(String text, int start) {
-        int depth = 0;
-        int i = start;
-        while (i < text.length()) {
-            if (text.startsWith("/*", i)) {
-                depth++;
-                i += 2;
-            } else if (text.startsWith("*/", i)) {
-                depth--;
-                i += 2;
-                if (depth == 0) {
-                    return i;
-                }
+    private static int[] commentEnds(String text) {
+        int length = text.length();
+        int[] ends = new int[length + 1];
+        ends[length] = -1;
+        for (int i = length - 1; i >= 0; i--) {
+            if (text.startsWith("*/", i)) {
+                ends[i] = i + 2;
+            } else if (text.startsWith("/*", i)) {
+                int inner = ends[i + 2];
+                ends[i] = inner < 0 ? -1 : ends[inner];
             } else {
-                i++;
+                ends[i] = ends[i + 1];
             }
         }
-        return start;
+        return ends;
     }
 
     private static boolean isNamePart(String text, int index) {
