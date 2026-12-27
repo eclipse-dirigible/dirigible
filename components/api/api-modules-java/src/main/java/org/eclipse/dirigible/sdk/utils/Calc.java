@@ -14,6 +14,8 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.MathContext;
 import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -35,11 +37,11 @@ import java.util.Map;
  * An {@code IDENT} names a property of the {@code entity} and is read from its public field - or,
  * when the entity is a {@link Map}, from the entry under that key, so a formula can also be
  * evaluated over a record that has no compiled type (the generated mapping code does this);
- * functions are limited to {@code round(x, n)}, {@code abs(x)}, {@code min(a, b)},
- * {@code max(a, b)}, {@code ceil(x)}, {@code floor(x)} and the date functions
- * {@code daysBetween(a, b)} (calendar days, {@code b - a}), {@code businessDaysBetween(a, b)}
- * (Mon-Fri dates in the closed interval {@code [a, b]}, {@code 0} when {@code b < a}) and
- * {@code monthsBetween(a, b)} (whole calendar months).
+ * functions are limited to {@code round(x, n)}, {@code abs(x)}, {@code min(a, ...)} and
+ * {@code max(a, ...)} over any number of arguments, {@code ceil(x)}, {@code floor(x)} and the date
+ * functions {@code daysBetween(a, b)} (calendar days, {@code b - a}),
+ * {@code businessDaysBetween(a, b)} (Mon-Fri dates in the closed interval {@code [a, b]}, {@code 0}
+ * when {@code b < a}) and {@code monthsBetween(a, b)} (whole calendar months).
  * <p>
  * A <b>date-typed</b> identifier ({@code java.time} date/datetime, {@code java.util.Date},
  * {@code java.sql} date types, or an ISO {@code yyyy-MM-dd[...]} string) reads as its <b>epoch
@@ -192,33 +194,41 @@ public final class Calc {
             }
             if (peek() == '(') {
                 pos++;
-                BigDecimal first = peek() == ')' ? BigDecimal.ZERO : parseExpr();
-                BigDecimal second = BigDecimal.ZERO;
-                boolean hasSecond = false;
-                while (peek() == ',') {
-                    pos++;
-                    second = parseExpr();
-                    hasSecond = true;
+                List<BigDecimal> arguments = new ArrayList<>();
+                if (peek() != ')') {
+                    arguments.add(parseExpr());
+                    while (peek() == ',') {
+                        pos++;
+                        arguments.add(parseExpr());
+                    }
                 }
                 skipWhitespace();
                 if (pos < source.length() && source.charAt(pos) == ')') {
                     pos++;
                 }
-                return applyFunction(name, first, second, hasSecond);
+                return applyFunction(name, arguments);
             }
             return readField(name);
         }
 
-        private BigDecimal applyFunction(String name, BigDecimal a, BigDecimal b, boolean hasSecond) {
+        /**
+         * Applies a function. {@code min} and {@code max} read every argument; any other function reads the
+         * ones it takes, and Generate refuses a formula that passes it a different number (#9887).
+         */
+        private static BigDecimal applyFunction(String name, List<BigDecimal> arguments) {
+            BigDecimal a = arguments.isEmpty() ? BigDecimal.ZERO : arguments.get(0);
+            BigDecimal b = arguments.size() < 2 ? BigDecimal.ZERO : arguments.get(1);
             switch (name) {
                 case "round":
-                    return a.setScale(hasSecond ? b.intValue() : 0, RoundingMode.HALF_UP);
+                    return a.setScale(b.intValue(), RoundingMode.HALF_UP);
                 case "abs":
                     return a.abs();
                 case "min":
-                    return a.min(b);
+                    return arguments.stream()
+                                    .reduce(a, BigDecimal::min);
                 case "max":
-                    return a.max(b);
+                    return arguments.stream()
+                                    .reduce(a, BigDecimal::max);
                 case "ceil":
                     return a.setScale(0, RoundingMode.CEILING);
                 case "floor":

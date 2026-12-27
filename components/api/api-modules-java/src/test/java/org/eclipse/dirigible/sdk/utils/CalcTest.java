@@ -54,6 +54,19 @@ class CalcTest {
         assertEquals(new BigDecimal("0.00"), Calc.eval("Hours / 0", subject(), 2), "division by zero yields 0");
     }
 
+    @Test
+    void minAndMaxReadEveryArgument() {
+        Map<String, Object> record = Map.of("A", new BigDecimal("1"), "B", new BigDecimal("0.5"), "C", new BigDecimal("3"));
+        assertEquals(new BigDecimal("0.50"), Calc.eval("min(A, B, C)", record, 2), "the lowest is the middle one (#9887)");
+        assertEquals(new BigDecimal("3.00"), Calc.eval("max(A, C, B)", record, 2), "the highest is the middle one");
+        assertEquals(new BigDecimal("-2.00"), Calc.eval("min(A, B - 1, C, max(A, C, B) - 5, 7)", record, 2), "nested, five arguments");
+        assertEquals(new BigDecimal("0.50"), Calc.eval("min(A, B)", record, 2));
+        assertEquals(new BigDecimal("0.00"), Calc.eval("min(A, Missing, C)", record, 2), "a missing argument reads as 0");
+        assertEquals(new BigDecimal("1.00"), Calc.eval("min(A)", record, 2), "one argument is its own minimum, as in the UI mirror");
+        assertEquals(new BigDecimal("2.35"), Calc.eval("round(2.345, 2)", record, 2));
+        assertEquals(new BigDecimal("2.00"), Calc.eval("round(2.345)", record, 2), "round without a scale is to a whole number");
+    }
+
     /**
      * Money is evaluated in decimal, not double (#7578): a {@code decimal(18, 2)} column holds 18
      * significant digits, a double about 15, so the largest value the column holds came back as

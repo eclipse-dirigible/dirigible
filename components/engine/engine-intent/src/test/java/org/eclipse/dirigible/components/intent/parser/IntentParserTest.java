@@ -1812,6 +1812,8 @@ class IntentParserTest {
         assertEquals("PurchaseInvoice.net - PurchaseInvoice.credited", check.getThan());
         assertEquals(2, check.getStatus());
         IntentParser.parse(yaml.replace("PurchaseInvoice.net - PurchaseInvoice.credited", "round(PurchaseInvoice.net * 0.2, 2)"));
+        IntentParser.parse(
+                yaml.replace("PurchaseInvoice.net - PurchaseInvoice.credited", "min(PurchaseInvoice.net, PurchaseInvoice.credited, 100)"));
 
         assertCompareIssue(yaml.replace(" status: ISSUED,", ""), "reads another record - declare the `status` it is checked at");
         assertCompareIssue(yaml.replace("field: base", "field: issuedOn"), "a formula over another record compares with a number");
@@ -1822,6 +1824,7 @@ class IntentParserTest {
         assertCompareIssue(yaml.replace("PurchaseInvoice.credited", "Status.id"), "every term reads the same to-one relation");
         assertCompareIssue(yaml.replace("PurchaseInvoice.credited", "base"), "every term is a <relation>.<field>");
         assertCompareIssue(yaml.replace("PurchaseInvoice.net - ", "sqrt(PurchaseInvoice.net) - "), "calls [sqrt]");
+        assertCompareIssue(yaml.replace("PurchaseInvoice.net - ", "abs(PurchaseInvoice.net, 2) - "), "[abs] takes 1 argument, not 2");
         assertCompareIssue(yaml.replace(" - PurchaseInvoice.credited", " % 2"), "has [%]");
     }
 

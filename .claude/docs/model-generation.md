@@ -51,7 +51,9 @@ rides on — runs entirely in Java, in `components/ide/ide-template`
   Harmonia adapters) rewrites the `entity["X"]` / `entity.X` reads of TypeScript-era models to bare
   names and **refuses the generation**, naming every field, for anything that is not arithmetic over
   the entity's properties - a JavaScript or Java expression used to generate a repository that did
-  not compile, or failed on every save. A details layout without a composition master is generated
+  not compile, or failed on every save. A function called with a number of arguments it does not take is
+  refused the same way (#9887): `FormulaFunctions` holds the one arity table, which `CheckSupport` reads
+  for a `compare` over another record too; `min` / `max` take any number. A details layout without a composition master is generated
   as the plain layout (`ModelParameterProcessor.resolveDetailLayoutWithoutMaster`).
 - `ModelGenerationIT` is the regression harness (it replaced the JS-vs-Java parity harness): every
   template renders, twice, with the descriptor and the cross-project entity extension asserted.

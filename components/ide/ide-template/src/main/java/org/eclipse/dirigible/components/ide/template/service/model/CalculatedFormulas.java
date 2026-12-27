@@ -37,17 +37,14 @@ import java.util.regex.Pattern;
  * is rewritten to the bare property names, which is the same arithmetic. Anything else - a string,
  * a method call, a ternary, a property the entity does not have - is not a formula the platform can
  * evaluate, and the generation is refused with every such formula named, rather than generating a
- * repository that cannot work.
+ * repository that cannot work. So is a function called with a number of arguments it does not take:
+ * the evaluator ignores what it does not read and a wrong number is stored without a word (#9887).
  */
 final class CalculatedFormulas {
 
     private static final String PROJECTION = "PROJECTION";
 
     private static final String EXTENSION = "EXTENSION";
-
-    /** The functions a formula may call. */
-    private static final Set<String> FUNCTIONS =
-            Set.of("round", "abs", "min", "max", "ceil", "floor", "daysBetween", "businessDaysBetween", "monthsBetween");
 
     /** A property read as {@code entity["X"]} or {@code entity['X']}. */
     private static final Pattern BRACKET_ACCESS = Pattern.compile("\\bentity\\s*\\[\\s*(['\"])([A-Za-z_$][\\w$]*)\\1\\s*\\]");
@@ -93,9 +90,10 @@ final class CalculatedFormulas {
         if (!refused.isEmpty()) {
             throw new IllegalArgumentException("The model holds calculated fields the platform cannot evaluate. A formula is arithmetic"
                     + " (+ - * / and parentheses) over the entity's properties, named as they are, and the functions "
-                    + String.join(", ", FUNCTIONS.stream()
-                                                 .sorted()
-                                                 .toList())
+                    + String.join(", ", FormulaFunctions.names()
+                                                        .stream()
+                                                        .sorted()
+                                                        .toList())
                     + ". Rewrite these in the model, or compute the value in Java with calculatedActionOnCreate /"
                     + " calculatedActionOnUpdate:\n" + String.join("\n", refused));
         }
@@ -116,11 +114,17 @@ final class CalculatedFormulas {
             return;
         }
         String normalized = normalize(formula);
-        if (isFormula(normalized, properties)) {
-            property.put(formulaKey, normalized);
-        } else {
-            refused.add("- " + str(entity, "name") + "." + str(property, "name") + ": " + formula);
+        String refusal = "- " + str(entity, "name") + "." + str(property, "name") + ": " + formula;
+        if (!isFormula(normalized, properties)) {
+            refused.add(refusal);
+            return;
         }
+        List<String> wrongCounts = FormulaFunctions.wrongArgumentCounts(normalized);
+        if (!wrongCounts.isEmpty()) {
+            refused.add(refusal + " - " + String.join("; ", wrongCounts));
+            return;
+        }
+        property.put(formulaKey, normalized);
     }
 
     /**
@@ -165,7 +169,9 @@ final class CalculatedFormulas {
                 continue;
             }
             boolean call = i + 1 < tokens.size() && "(".equals(tokens.get(i + 1));
-            if (call ? !FUNCTIONS.contains(token) : !properties.contains(token)) {
+            if (call ? !FormulaFunctions.names()
+                                        .contains(token)
+                    : !properties.contains(token)) {
                 return false;
             }
         }

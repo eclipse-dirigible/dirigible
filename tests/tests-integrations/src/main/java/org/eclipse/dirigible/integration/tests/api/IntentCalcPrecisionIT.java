@@ -56,6 +56,7 @@ class IntentCalcPrecisionIT extends IntegrationTest {
     private static final String PAYMENTS =
             "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api/customerpayment/CustomerPaymentController";
     private static final String OPPORTUNITIES = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api/opportunity/OpportunityController";
+    private static final String QUOTES = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api/quote/QuoteController";
     private static final String REPORT = "/services/java/" + PROJECT + "/gen/opportunityvalues/api/reports/OpportunityValuesController";
 
     private static final String INTENT_YAML = """
@@ -74,6 +75,14 @@ class IntentCalcPrecisionIT extends IntegrationTest {
                 fields:
                   - { name: id,            type: integer, primaryKey: true, generated: true }
                   - { name: expectedValue, type: decimal, precision: 18, scale: 2 }
+              - name: Quote
+                fields:
+                  - { name: id,      type: integer, primaryKey: true, generated: true }
+                  - { name: a,       type: decimal, precision: 18, scale: 2 }
+                  - { name: b,       type: decimal, precision: 18, scale: 2 }
+                  - { name: c,       type: decimal, precision: 18, scale: 2 }
+                  - { name: lowest,  type: decimal, precision: 18, scale: 2, calculatedOnCreate: "min(A, B, C)" }
+                  - { name: highest, type: decimal, precision: 18, scale: 2, calculatedOnCreate: "max(A, C, B)" }
 
             reports:
               - name: OpportunityValues
@@ -123,6 +132,29 @@ class IntentCalcPrecisionIT extends IntegrationTest {
         assertNumber(post(REPORT + "/sum", "{\"column\":\"Sum Expected Value\"}"), "sum", "1358567890123455.54");
     }
 
+    /** {@code min} and {@code max} compared only their first and last arguments (#9887). */
+    @Test
+    void min_and_max_read_every_argument() {
+        generateProject();
+        publishProject();
+        synchronizationProcessor.forceProcessSynchronizers();
+
+        String quote = post(QUOTES, "{\"A\":1,\"B\":0.5,\"C\":3}");
+        assertNumber(quote, "Lowest", "0.50");
+        assertNumber(quote, "Highest", "3.00");
+    }
+
+    @Test
+    void a_wrong_number_of_arguments_fails_generate_naming_the_field_and_the_function() {
+        List<Map<String, Object>> codeGenerations = generate(INTENT_YAML.replace("max(A, C, B)", "round(A, 2, 5)"));
+
+        assertTrue(codeGenerations.stream()
+                                  .anyMatch(generation -> !Boolean.TRUE.equals(generation.get("generated"))
+                                          && String.valueOf(generation.get("error"))
+                                                   .contains("Quote.Highest: round(A, 2, 5) - [round] takes 1 or 2 arguments, not 3")),
+                "the refusal must name the entity, the field and the function: " + codeGenerations);
+    }
+
     private String post(String url, String body) {
         return answer(() -> given().contentType("application/json")
                                    .body(body)
@@ -150,12 +182,19 @@ class IntentCalcPrecisionIT extends IntegrationTest {
     }
 
     private void generateProject() {
+        for (Map<String, Object> codeGeneration : generate(INTENT_YAML)) {
+            assertEquals(Boolean.TRUE, codeGeneration.get("generated"),
+                    "generating code from " + codeGeneration.get("path") + " failed: " + codeGeneration.get("error"));
+        }
+    }
+
+    private List<Map<String, Object>> generate(String intent) {
         String path = PROJECT_PATH + "/app.intent";
         IResource existing = repository.getResource(path);
         if (existing.exists()) {
-            existing.setContent(INTENT_YAML.getBytes(StandardCharsets.UTF_8));
+            existing.setContent(intent.getBytes(StandardCharsets.UTF_8));
         } else {
-            repository.createResource(path, INTENT_YAML.getBytes(StandardCharsets.UTF_8));
+            repository.createResource(path, intent.getBytes(StandardCharsets.UTF_8));
         }
         AtomicReference<List<Map<String, Object>>> plan = new AtomicReference<>();
         restAssuredExecutor.execute(() -> plan.set(given().when()
@@ -166,10 +205,7 @@ class IntentCalcPrecisionIT extends IntegrationTest {
                                                           .extract()
                                                           .jsonPath()
                                                           .getList("codeGenerations")));
-        for (Map<String, Object> codeGeneration : plan.get()) {
-            assertEquals(Boolean.TRUE, codeGeneration.get("generated"),
-                    "generating code from " + codeGeneration.get("path") + " failed: " + codeGeneration.get("error"));
-        }
+        return plan.get();
     }
 
     private void publishProject() {
