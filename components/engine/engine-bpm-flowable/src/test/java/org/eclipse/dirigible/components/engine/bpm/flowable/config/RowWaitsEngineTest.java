@@ -760,6 +760,22 @@ class RowWaitsEngineTest {
         awaitDecided(instance, "complete/7/null/ann");
     }
 
+    /** The resume has read the jobs to bring back when the deletion adds one, and commits after it. */
+    @Test
+    void aRowDeletedDuringTheResumeIsNotWaitedForAfterwards() {
+        ProcessInstance instance = start("all", 1);
+        awaitWaiting(instance, 1);
+        engine.getRuntimeService()
+              .suspendProcessInstanceById(instance.getId());
+        AtomicInteger resumes = new AtomicInteger();
+
+        RowFlowsEngineTest.resumeBeside(engine, instance, resumes,
+                () -> assertTrue(provider.withdrawRowFlow(instance.getId(), "quotes", 1)));
+
+        assertEquals(2, resumes.get(), "the resume that missed the deletion is repeated");
+        awaitDecided(instance, "exhausted/7/null/null");
+    }
+
     /** The event of a deletion comes once: refused, the step would wait for the row for ever. */
     @Test
     void aRowDeletedWhileTheInstanceIsSuspendedIsNotWaitedForAfterwards() throws Exception {

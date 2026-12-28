@@ -2905,7 +2905,8 @@ suppliers and close when three have answered or on Friday" - an event of ANOTHER
   `>`, no `&&`. An event on the rows themselves always needs one, on a member no `timeout` step writes.
 - A party answers once: a second answer, or one from somebody not among the rows, changes nothing, and two
   rows naming the same party are one. An answer counts when it arrives; changing or deleting its record later
-  takes nothing back. An answer arriving after the step does not count when the process comes back to it.
+  takes nothing back. An answer arriving after the step does not count when the process comes back to it, unless a person
+  completed a user task of the process in between.
 - The rows are read when the step is entered; rows added later are not waited for, and a deleted row counts
   as not answered. `percent` and `all` are of the parties the rows named then. Put a user task (submit) before this step when the
   process starts `onCreate` of the record, because its rows are added afterwards.
