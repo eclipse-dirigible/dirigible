@@ -70,14 +70,36 @@ class ListPagingControllerTemplateIT {
         assertTrue(rendered.contains("orderBy = \"e.Id\";"), "without a declared order the search pages by primary key: " + rendered);
     }
 
+    @Test
+    void thePowerListAlwaysAsksForAnOrder() throws Exception {
+        assertTrue(render("EntityController.java.template").contains("repository.findAll(actualLimit, actualOffset, \"e.Id\");"),
+                "without a declared order the list pages by primary key (dirigible #9890)");
+
+        Map<String, Object> detail = context();
+        detail.put("layoutType", "MANAGE_DETAILS");
+        detail.put("masterEntityId", "Employee");
+        detail.put("masterEntityIdJavaClass", "Integer");
+        assertTrue(render("EntityController.java.template", detail).contains("repository.findAll(actualLimit, actualOffset, \"e.Id\");"),
+                "so does a detail's list read without its master");
+
+        Map<String, Object> ordered = context();
+        ordered.put("orderByHql", "e.Note desc, e.Id asc");
+        assertTrue(render("EntityController.java.template", ordered).contains(
+                "repository.findAll(actualLimit, actualOffset, \"e.Note desc, e.Id asc\");"), "a declared order is the list's");
+    }
+
     private String render(String templateName) throws Exception {
+        return render(templateName, context());
+    }
+
+    private String render(String templateName, Map<String, Object> parameters) throws Exception {
         String location = REST_BASE + templateName;
         String template;
         try (InputStream in = getClass().getResourceAsStream(location)) {
             assertNotNull(in, "template resource not found on classpath: " + location);
             template = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
-        return new String(velocityGenerationEngine.generate(context(), location, template.getBytes(StandardCharsets.UTF_8)),
+        return new String(velocityGenerationEngine.generate(parameters, location, template.getBytes(StandardCharsets.UTF_8)),
                 StandardCharsets.UTF_8);
     }
 

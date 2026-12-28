@@ -31,7 +31,7 @@
  *           term   := factor (('*'|'/') factor)*
  *           factor := NUMBER | IDENT | '(' expr ')' | ('-'|'+') factor | func
  *           func   := IDENT '(' expr (',' expr)* ')'
- * Functions: round(x,n), abs(x), min(a,b), max(a,b), ceil(x), floor(x).
+ * Functions: round(x,n), abs(x), min(a,...) and max(a,...) over any number of arguments, ceil(x), floor(x).
  * Semantics contract (must match the Java side exactly):
  *   - IDENT reads from `vars`; null / '' / missing / non-numeric -> 0
  *   - division by zero -> 0

@@ -316,6 +316,59 @@ class ReportIntentGeneratorTest {
         assertTrue(!query.contains(" Status "), query);
     }
 
+    private static final String LITERAL_FILTER_INTENT = """
+            name: desk
+            entities:
+              - name: SignalType
+                fields:
+                  - { name: id, type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string }
+              - name: Signal
+                fields:
+                  - { name: id, type: integer, primaryKey: true, generated: true }
+                  - { name: subject, type: string }
+                relations:
+                  - { name: Type, kind: manyToOne, to: SignalType }
+                  - { name: Problem, kind: manyToOne, to: Signal }
+            reports:
+              - name: Signals
+                source: Signal
+                dimensions: [id, subject]
+                filter: "%s"
+            """;
+
+    /** The WHERE predicate a filter over the {@code Signal} source compiles to. */
+    private static String predicateOf(String filter) {
+        IntentModel model = IntentParser.parse(LITERAL_FILTER_INTENT.formatted(filter));
+        String query = (String) ReportIntentGenerator.buildForTest(TestContexts.context(model), model.getReports()
+                                                                                                     .get(0))
+                                                     .get("query");
+        return query.substring(query.indexOf("WHERE ") + "WHERE ".length());
+    }
+
+    @Test
+    void aQuotedLiteralThatSpellsANameStaysAValue() {
+        // A to-one relation of the source, then a field of it (dirigible #9553).
+        assertEquals("SignalType.\"SIGNAL_TYPE_NAME\" = 'Problem'", predicateOf("Type.name == 'Problem'"));
+        assertEquals("SignalType.\"SIGNAL_TYPE_NAME\" = 'subject'", predicateOf("Type.name == 'subject'"));
+        // The names around the literals are still columns, a bare relation included.
+        assertEquals("Signal_.\"SIGNAL_SUBJECT\" <> 'the subject' and Signal_.\"SIGNAL_PROBLEM\" = 2",
+                predicateOf("subject <> 'the subject' and Problem == 2"));
+        // A doubled quote does not end the literal.
+        assertEquals("Signal_.\"SIGNAL_SUBJECT\" = 'the desk''s Problem' and Signal_.\"SIGNAL_ID\" > 2",
+                predicateOf("subject == 'the desk''s Problem' and id > 2"));
+    }
+
+    @Test
+    void aQuotedLiteralThatSpellsAPathJoinsNothing() {
+        IntentModel model = IntentParser.parse(LITERAL_FILTER_INTENT.formatted("subject == 'Type.name'"));
+        String query = (String) ReportIntentGenerator.buildForTest(TestContexts.context(model), model.getReports()
+                                                                                                     .get(0))
+                                                     .get("query");
+        assertTrue(query.endsWith("WHERE Signal_.\"SIGNAL_SUBJECT\" = 'Type.name'"), query);
+        assertFalse(query.contains("JOIN"), query);
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void correspondenceBucketsTheCounterSideOfTheSameDocumentAndAllocatesProportionally() {
@@ -1173,6 +1226,62 @@ class ReportIntentGeneratorTest {
                                    .count(),
                     report.getName() + ": " + context.getIssues());
         }
+    }
+
+    /**
+     * What a {@code notExists:} compares decides which rows the report lists (dirigible #9859): each
+     * match value and the between value, an own field or one hop away. A bare to-one is compared by its
+     * key, so a restricted label behind it is not read.
+     */
+    @Test
+    void aRestrictedFieldBehindANotExistsIsReported() {
+        assertEquals(List.of("[Account.iban]"), restrictedReads("match: { account: iban }"));
+        assertEquals(List.of("[Account.opened]"),
+                restrictedReads("match: { account: number }, between: { start: validFrom, end: validTo, value: opened }"));
+        assertEquals(List.of("[Holder.name]"), restrictedReads("match: { account: holder.name }"));
+        assertEquals(List.of(), restrictedReads("match: { account: number, holder: holder }"));
+    }
+
+    /** The restricted fields a report over accounts without a matching statement is warned about. */
+    private static List<String> restrictedReads(String notExists) {
+        IntentModel model = IntentParser.parse("""
+                name: bank
+                permissions:
+                  - { role: Auditor }
+                entities:
+                  - name: Holder
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string, visibleTo: [Auditor] }
+                  - name: Account
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: number, type: string }
+                      - { name: iban, type: string, visibleTo: [Auditor] }
+                      - { name: opened, type: date, visibleTo: [Auditor] }
+                    relations:
+                      - { name: holder, kind: manyToOne, to: Holder }
+                  - name: Statement
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: account, type: string }
+                      - { name: validFrom, type: date }
+                      - { name: validTo, type: date }
+                    relations:
+                      - { name: holder, kind: manyToOne, to: Holder }
+                reports:
+                  - name: AccountsWithoutStatement
+                    source: Account
+                    dimensions: [number]
+                    notExists: { entity: Statement, %s }
+                """.formatted(notExists));
+        var context = TestContexts.context(model);
+        ReportIntentGenerator.buildForTest(context, model.getReports()
+                                                         .get(0));
+        return context.getIssues()
+                      .stream()
+                      .map(issue -> issue.substring(issue.indexOf("reads ") + 6, issue.indexOf(", which")))
+                      .toList();
     }
 
     @Test

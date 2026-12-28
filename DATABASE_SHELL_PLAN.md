@@ -117,9 +117,11 @@ to fix in this effort:
   never surfaced this; the support shell should.
 - **Procedure results are double-encoded**: a JSON array whose elements are JSON *strings* —
   `JSON.parse` each element.
-- The service splits multi-statement bodies on `;` (on `--` when the body contains
-  `CREATE PROCEDURE`/`CREATE TRIGGER`) and streams results per statement; an error mid-stream
-  surfaces as a 500 on an already-committed response — render whatever arrived plus the error.
+- The service splits multi-statement bodies on `;` (on `--` with nothing after it on the line when the
+  body contains `CREATE PROCEDURE`), never inside a literal, a quoted name or a comment. Every
+  statement is committed by itself and a failed one does not stop the next ones; the 400 at the end
+  says which were applied and which failed (#9888). `/query` refuses a statement that is not a query
+  and leaves the data as it was.
 - **Encode names consistently from day one.** Metadata/definition paths take the structure name
   Base64-encoded; anywhere else, encode per path segment. The IDE breaks on schema/table names
   containing `.` (it splits `"schema.table"` on the dot); greenfield code must not copy that.

@@ -15,7 +15,13 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.api.messaging.MessagingFacade;
@@ -23,12 +29,14 @@ import org.eclipse.dirigible.components.api.security.UserFacade;
 import org.eclipse.dirigible.components.base.context.OriginatingUser;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.data.store.java.repository.DomainEvent;
+import org.eclipse.dirigible.components.data.store.java.store.JavaEntityStore;
 import org.eclipse.dirigible.components.jobs.handler.JobThread;
 import org.hibernate.Session;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import jakarta.annotation.PreDestroy;
 
 /**
@@ -56,6 +64,14 @@ import jakarta.annotation.PreDestroy;
  * is told depends on the answer. On a thread of the outbox ({@code background}) the write returns
  * after its commit and the {@code BackgroundDispatcher} sends; what it does not send is the
  * relay's, as above.
+ *
+ * <p>
+ * <b>No thread waits for the broker while it holds a pooled connection</b> (#9829). The embedded
+ * broker stores every message on a connection of the SystemDB pool, so the threads that held that
+ * pool's connections until the broker answered waited for a broker that was waiting for them. A
+ * write's own connection is back in its pool once it has committed; a thread that is inside a
+ * transaction of somebody else - a process step runs in the engine's - hands its events to the
+ * {@code BackgroundDispatcher} in either mode.
  *
  * <p>
  * The events of a scheduled job never wait for that (#9525): a job writes a whole month's documents
@@ -107,6 +123,9 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
      */
     static final long SLOW_SEND_MILLIS = 1000;
 
+    /** How often a relay that waits for a hand-off looks whether the outbox was stopped. */
+    private static final long HAND_OFF_POLL_MILLIS = 100;
+
     private static final long NANOS_PER_MILLI = 1_000_000L;
 
     private static final String DISPATCH_CALLER = "caller";
@@ -121,7 +140,17 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
     /** The participants, resolved on first use: none of them is needed to construct the outbox. */
     private volatile List<OutboxRecordingParticipant> participants;
 
-    /** What sends off the writing thread, or {@code null} where the writing thread sends itself. */
+    /** Whether every write is sent off the writing thread, not only one that holds a connection. */
+    private final boolean alwaysInBackground;
+
+    /**
+     * The entries a hand-off is sending at this moment, by id, with whether they were sent. The grace
+     * period can run out during a send, and the entry is then due for the relay while the broker is
+     * still taking it (#9788).
+     */
+    private final Map<String, CompletableFuture<Boolean>> handingOff = new ConcurrentHashMap<>();
+
+    /** What sends off the writing thread. */
     private final BackgroundDispatcher backgroundDispatcher;
 
     /** What sends the entries waiting in the table, in either mode. */
@@ -130,10 +159,10 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
     EventOutbox(EventOutboxStore store, ObjectProvider<OutboxRecordingParticipant> participantProvider, TenantContext tenantContext) {
         this.store = store;
         this.participantProvider = participantProvider;
-        boolean background = backgroundDispatch();
-        this.backgroundDispatcher = background ? new BackgroundDispatcher(tenantContext, this::deliver) : null;
+        this.alwaysInBackground = backgroundDispatch();
+        this.backgroundDispatcher = new BackgroundDispatcher(tenantContext, this::deliver);
         this.backlogSender = new BacklogSender(tenantContext, this::sendPage);
-        LOGGER.info("Event outbox dispatch is [{}] ({})", background ? DISPATCH_BACKGROUND : DISPATCH_CALLER,
+        LOGGER.info("Event outbox dispatch is [{}] ({})", alwaysInBackground ? DISPATCH_BACKGROUND : DISPATCH_CALLER,
                 DirigibleConfig.EVENT_OUTBOX_DISPATCH.getKey());
     }
 
@@ -164,9 +193,7 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
      */
     @PreDestroy
     void stop() {
-        if (backgroundDispatcher != null) {
-            backgroundDispatcher.stop();
-        }
+        backgroundDispatcher.stop();
         backlogSender.stop();
     }
 
@@ -251,7 +278,8 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
 
     /**
      * Hands committed entries to the broker, in the order they were recorded: on this thread, or
-     * through the background dispatch. Never raises: everything that is not delivered stays in the
+     * through the background dispatch - always the latter when this thread holds a pooled connection,
+     * see {@link #holdsConnection()}. Never raises: everything that is not delivered stays in the
      * outbox for the relay, because the write these belong to has already succeeded and must not be
      * reported as failed.
      *
@@ -259,7 +287,7 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
      * @param relayTakesOverAt when the relay starts sending these entries itself
      */
     private void handOff(List<PendingEvent> events, Instant relayTakesOverAt) {
-        if (backgroundDispatcher != null) {
+        if (alwaysInBackground || holdsConnection()) {
             backgroundDispatcher.handOff(events, relayTakesOverAt);
             return;
         }
@@ -272,11 +300,24 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
                 backlogSender.wake();
                 return;
             }
-            if (!deliver(event)) {
+            // The first one is sent however long the commit took.
+            if (!deliver(event, sent == 0 ? Instant.MAX : relayTakesOverAt)) {
                 return;
             }
             sent++;
         }
+    }
+
+    /**
+     * Whether the calling thread holds a pooled connection that outlives this hand-off: that of a
+     * Spring-managed transaction it is inside of (a process step runs in the engine's, and the
+     * connection is given back only after the transaction's after-commit callbacks), or that of an open
+     * unit of work a durable publish is made in. Such a thread must not wait for the broker (#9829):
+     * the embedded broker stores a message on a connection of the engine's own pool, so ten process
+     * steps waiting for it held all ten connections it needed to answer them.
+     */
+    private static boolean holdsConnection() {
+        return TransactionSynchronizationManager.isActualTransactionActive() || JavaEntityStore.isUnitOpenOnThread();
     }
 
     /**
@@ -309,14 +350,17 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
      * @return true when there may be more to send now
      */
     boolean sendPage() {
-        Instant claimedUntil = Instant.now()
-                                      .plus(CLAIM);
+        Instant now = Instant.now();
+        Instant claimedUntil = now.plus(CLAIM);
+        // Read after "now" and before the claim: a hand-off registers its entry before it looks at the
+        // clock, so an entry that is due now and still being sent is in here.
+        Map<String, CompletableFuture<Boolean>> beingSent = Map.copyOf(handingOff);
         List<PendingEvent> page;
         try {
             if (!store.tableExists()) {
                 return false;
             }
-            page = store.claimDue(Instant.now(), claimedUntil, PAGE_SIZE);
+            page = store.claimDue(now, claimedUntil, PAGE_SIZE);
         } catch (SQLException ex) {
             LOGGER.error("Failed to read the event outbox; will retry on the next tick.", ex);
             return false;
@@ -328,7 +372,17 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
             if (sent > 0 && (backlogSender.isStopped() || hasPassed(claimedUntil))) {
                 break;
             }
-            if (!send(event)) {
+            CompletableFuture<Boolean> handOff = beingSent.get(event.id());
+            if (handOff != null) {
+                // What was sent must not stay in the table for as long as this waits.
+                clear(page.subList(cleared, sent));
+                cleared = sent;
+                if (!awaitHandOff(handOff, claimedUntil)) {
+                    break;
+                }
+            }
+            boolean sentByHandOff = handOff != null && handOff.join();
+            if (!sentByHandOff && !send(event)) {
                 refused = event;
                 break;
             }
@@ -342,6 +396,31 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
         release(refused, page.subList(refused == null ? sent : sent + 1, page.size()));
         // After a refusal the broker is very likely still unavailable: the next tick tries again.
         return refused == null && (sent < page.size() || page.size() == PAGE_SIZE);
+    }
+
+    /**
+     * Waits for the hand-off that is sending an entry this page has claimed: sending it here as well
+     * would double it, and going on would let the later entries overtake it.
+     *
+     * @return false when the hand-off did not end before the claim runs out, or the outbox was stopped
+     */
+    private boolean awaitHandOff(CompletableFuture<Boolean> handOff, Instant claimedUntil) {
+        while (!backlogSender.isStopped() && !hasPassed(claimedUntil)) {
+            try {
+                handOff.get(HAND_OFF_POLL_MILLIS, TimeUnit.MILLISECONDS);
+                return true;
+            } catch (TimeoutException ex) {
+                LOGGER.trace("A hand-off is still waiting for the broker.", ex);
+            } catch (ExecutionException ex) {
+                throw new IllegalStateException("A hand-off never ends with an exception", ex);
+            } catch (InterruptedException ex) {
+                LOGGER.debug("Interrupted while waiting for a hand-off; its entry stays in the outbox.", ex);
+                Thread.currentThread()
+                      .interrupt();
+                return false;
+            }
+        }
+        return false;
     }
 
     /**
@@ -362,17 +441,32 @@ public class EventOutbox implements org.eclipse.dirigible.components.api.messagi
     }
 
     /**
-     * Publishes one entry and, on success, drops it from the outbox.
+     * Publishes one entry right after its commit and, on success, drops it from the outbox. The relay
+     * of this instance leaves the entry alone meanwhile, even when the grace period runs out.
      *
      * @param event the entry to deliver
+     * @param relayTakesOverAt from when on the entry is the relay's and is not sent here
      * @return true if the broker accepted it
      */
-    private boolean deliver(PendingEvent event) {
-        if (!send(event)) {
-            return false;
+    private boolean deliver(PendingEvent event, Instant relayTakesOverAt) {
+        CompletableFuture<Boolean> handOff = new CompletableFuture<>();
+        boolean sent = false;
+        // Registered before the clock is read, see sendPage().
+        handingOff.put(event.id(), handOff);
+        try {
+            if (hasPassed(relayTakesOverAt)) {
+                backlogSender.wake();
+                return false;
+            }
+            sent = send(event);
+            if (sent) {
+                clear(List.of(event));
+            }
+            return sent;
+        } finally {
+            handingOff.remove(event.id());
+            handOff.complete(sent);
         }
-        clear(List.of(event));
-        return true;
     }
 
     /**

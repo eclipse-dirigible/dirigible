@@ -19,6 +19,7 @@ import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.flowable.bpmn.model.MapExceptionEntry;
 import org.flowable.common.engine.api.delegate.Expression;
 import org.flowable.common.engine.impl.util.ReflectUtil;
+import org.flowable.engine.delegate.BpmnError;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.impl.bpmn.helper.ClassDelegate;
 import org.flowable.engine.impl.bpmn.parser.FieldDeclaration;
@@ -95,13 +96,40 @@ class ResilientClassDelegate extends ClassDelegate {
 
     @Override
     public void execute(DelegateExecution execution) {
+        if (StepSkip.take(execution)) {
+            leave(execution);
+            return;
+        }
         try (OriginatingUser.Binding actingUser = ProcessActingUser.bind(execution)) {
-            inTenantScope(execution.getTenantId(), describe(execution), () -> super.execute(execution));
+            inTenantScope(execution.getTenantId(), describe(execution), () -> executeStep(execution));
         } catch (RuntimeException | Error failure) {
             // A BpmnError never reaches here (the superclass propagates it to its boundary itself);
             // this is a plain failure, normally destined for the retry cycle / dead-letter path. An
             // Error passes the superclass untouched, so it is caught here too (#7840).
             if (!IntentStepResilience.convertFinalFailure(execution, failure)) {
+                throw failure;
+            }
+        }
+    }
+
+    /**
+     * Runs the step as the superclass does, but gives its error to {@link HandlerErrorPropagation}
+     * where the engine's search for the catching event goes wrong (#9901).
+     */
+    private void executeStep(DelegateExecution execution) {
+        if (!HandlerErrorPropagation.isNeeded(execution)) {
+            super.execute(execution);
+            return;
+        }
+        if (activityBehaviorInstance == null) {
+            activityBehaviorInstance = getActivityBehaviorInstance();
+        }
+        try {
+            activityBehaviorInstance.execute(execution);
+        } catch (BpmnError error) {
+            HandlerErrorPropagation.raise(error, execution);
+        } catch (RuntimeException failure) {
+            if (!HandlerErrorPropagation.raiseMapped(failure, execution, mapExceptions)) {
                 throw failure;
             }
         }

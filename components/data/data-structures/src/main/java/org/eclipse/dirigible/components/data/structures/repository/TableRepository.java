@@ -33,4 +33,13 @@ public interface TableRepository extends ArtefactRepository<Table, Long> {
     @Transactional
     @Query(value = "UPDATE Table SET running = :running")
     void setRunningToAll(@Param("running") boolean running);
+
+    /**
+     * Whether another artefact is a table of that name.
+     *
+     * @param name the name, in any case
+     * @param key the key of the artefact that does not count
+     * @return true, if there is one
+     */
+    boolean existsByNameIgnoreCaseAndKeyNot(String name, String key);
 }

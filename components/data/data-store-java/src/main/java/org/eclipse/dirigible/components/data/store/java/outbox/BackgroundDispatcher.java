@@ -15,7 +15,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Predicate;
+import java.util.function.BiPredicate;
 
 import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
@@ -49,8 +49,11 @@ final class BackgroundDispatcher {
 
     private final TenantContext tenantContext;
 
-    /** Publishes one entry and clears it from the outbox; false when the broker did not take it. */
-    private final Predicate<PendingEvent> delivery;
+    /**
+     * Publishes one entry and clears it from the outbox, unless the relay has taken over by the given
+     * moment; false when the entry stays in the outbox.
+     */
+    private final BiPredicate<PendingEvent, Instant> delivery;
 
     private final BlockingQueue<Handoff> queue = new LinkedBlockingQueue<>();
 
@@ -66,7 +69,7 @@ final class BackgroundDispatcher {
 
     private volatile boolean stopped;
 
-    BackgroundDispatcher(TenantContext tenantContext, Predicate<PendingEvent> delivery) {
+    BackgroundDispatcher(TenantContext tenantContext, BiPredicate<PendingEvent, Instant> delivery) {
         this.tenantContext = tenantContext;
         this.delivery = delivery;
     }
@@ -161,9 +164,9 @@ final class BackgroundDispatcher {
                 // The relay sends these from here on: publishing them too would only double them.
                 return;
             }
-            if (!delivery.test(event)) {
-                // As on the writing thread: the rest of this transaction's events follow the one the
-                // broker refused, through the relay, so their order holds.
+            if (!delivery.test(event, handoff.relayTakesOverAt())) {
+                // As on the writing thread: the rest of this transaction's events follow the one
+                // that was not sent, through the relay, so their order holds.
                 return;
             }
         }

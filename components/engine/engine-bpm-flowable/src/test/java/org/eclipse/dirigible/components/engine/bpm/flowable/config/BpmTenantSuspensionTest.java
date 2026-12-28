@@ -12,12 +12,23 @@ package org.eclipse.dirigible.components.engine.bpm.flowable.config;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
+import java.sql.SQLException;
+import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.eclipse.dirigible.components.base.tenant.TenantContext;
+import org.flowable.engine.ManagementService;
 import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.impl.cfg.StandaloneInMemProcessEngineConfiguration;
 import org.flowable.engine.repository.ProcessDefinition;
@@ -63,7 +74,8 @@ class BpmTenantSuspensionTest {
         StandaloneInMemProcessEngineConfiguration configuration = new StandaloneInMemProcessEngineConfiguration();
         configuration.setJdbcUrl("jdbc:h2:mem:tenant-suspension-test;DB_CLOSE_DELAY=-1");
         engine = configuration.buildProcessEngine();
-        suspension = new BpmTenantSuspension(engine, List.of(tenantId -> "acme".equals(tenantId) ? Set.copyOf(RUNNING_ON) : Set.of()));
+        suspension = new BpmTenantSuspension(engine, suspendedTenants(),
+                List.of(tenantId -> "acme".equals(tenantId) ? Set.copyOf(RUNNING_ON) : Set.of()));
         for (String tenantId : new String[] {"acme", "globex"}) {
             engine.getRepositoryService()
                   .createDeployment()
@@ -71,6 +83,13 @@ class BpmTenantSuspensionTest {
                   .tenantId(tenantId)
                   .deploy();
         }
+    }
+
+    /** For tests that call the participant itself: every tenant is saved suspended. */
+    static TenantContext suspendedTenants() {
+        TenantContext tenants = mock(TenantContext.class);
+        when(tenants.isSuspended(anyString())).thenReturn(true);
+        return tenants;
     }
 
     @AfterAll
@@ -92,6 +111,37 @@ class BpmTenantSuspensionTest {
                   engine.getRuntimeService()
                         .deleteProcessInstance(instance.getId(), "test cleanup");
               });
+    }
+
+    /**
+     * The listeners suspend at 100 and resume in the reverse order; the jobs suspend first, resume
+     * last.
+     */
+    @Test
+    void theProcessesSuspendLastAndResumeAfterTheListeners() {
+        assertEquals(BpmTenantSuspension.ORDER, suspension.order());
+        assertEquals(BpmTenantSuspension.ORDER, suspension.resumeOrder());
+        assertTrue(suspension.order() > 100);
+    }
+
+    /**
+     * MariaDB reports a row that is not free with the SQL state of a deadlock, which is repeated at
+     * once.
+     */
+    @Test
+    void anInstanceWhoseRowIsHeldIsPassedOverWhateverTheSqlStateSays() {
+        start("acme");
+        ManagementService management = mock(ManagementService.class);
+        when(management.executeCommand(any())).thenThrow(
+                new ProcessInstanceRows.HeldException("ACT_RU_EXECUTION", new SQLException("Lock wait timeout exceeded", "40001", 1205)));
+        ProcessEngine held = mock(ProcessEngine.class);
+        when(held.getRuntimeService()).thenReturn(engine.getRuntimeService());
+        when(held.getManagementService()).thenReturn(management);
+        BpmTenantSuspension impatient = new BpmTenantSuspension(held, suspendedTenants(), List.of(), new RunningSteps(), Duration.ZERO);
+
+        assertThrows(IllegalStateException.class, () -> impatient.suspend("acme"));
+
+        verify(management, times(1)).executeCommand(any());
     }
 
     @Test

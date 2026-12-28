@@ -3,12 +3,30 @@ package gen.${javaGenFolderName}.api.${javaPerspectiveName};
 ## #9194): the save is handed to the generated handler, which saves the header and then the lines.
 #set($createSave = "repository.save(entity)")
 #if($createItemsHandler)#set($createSave = "gen.events.${javaGenFolderName}.${createItemsHandler}.create(entity, repository::save)")#end
+## The master's lock and the closed period are judged again inside the save's own unit, after locking
+## the rows they read (#9884).
+#if($masterLock || $periodLock)#set($createSave = "createUnderLock(entity, () -> ${createSave})")#end
 ## The refusals resolve their sentence and the names they quote from the model's catalog (#8775); a
 ## context rendered without one refuses in the default language, naming the entities by their names.
 #set($catalogJava = "null")
 #if($messageCatalogJava)#set($catalogJava = $messageCatalogJava)#end
 #if(!$entityRefusalLabelJava)#set($entityRefusalLabelJava = 'new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("' + $name + '", null)')#end
 #macro(lockRefusalLabel $level)#if($level.labelJava)${level.labelJava}#{else}new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("${level.entity}", null)#end#end
+## Share-locks the periods of a register covering a date (#9884): the close waits for the write judged
+## against them, while writes into the same period do not wait for each other. A register of another
+## model is asked at runtime and has nothing here to lock.
+#macro(lockPeriodsCovering $lock $date)
+#if(!$lock.foreignModel)
+        if (${date} != null) {
+            ${lock.repositoryClass} periods = new ${lock.repositoryClass}();
+            for (${lock.entityClass} period : periods.findAll(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
+                                                                                   .le("${lock.startProperty}", ${date})
+                                                                                   .ge("${lock.endProperty}", ${date}))) {
+                periods.lockForShare(period.${lock.keyProperty});
+            }
+        }
+#end
+#end
 ## A field a calculated action derives that a caller may also send (#9079): the request's own value
 ## for one is judged by the hard checks beside the derived one. The predicate is the one that builds
 ## actionDerivedOnCreate / actionDerivedOnUpdate in Repository.java.template: keep the two in step.
@@ -315,9 +333,14 @@ public class ${name}PartnerController {
 #if($systemWritten)
         refuseSystemWritten("updated");
 #end
-#set($lockedUpdate = $workflowStatusProperty || $immutableStatusProperty)
+#set($lockedUpdate = $workflowStatusProperty || $immutableStatusProperty || $masterLock || $periodLock)
+#if($masterLock || $periodLock)
+        // Ownership first, so another owner's caller never holds a lock on this row or its document (#9884).
+        requireMine(id);
+#end
 #if($lockedUpdate)
-        // The record is locked for the whole request (#8109): the checks below compare the payload with
+        // The record is locked for the whole request (#8109), and so are the master and the periods its
+        // locks read (#9884, in updateLocked): the checks below compare the payload with
         // the STORED status - the one the workflow owns, the one immutableWhen reads - and a stored row
         // read without the lock is a snapshot. A process step committing between that read and the
         // write (Resolve moving a ticket out of IN PROCESS) was reverted by a PUT carrying back the
@@ -347,6 +370,15 @@ public class ${name}PartnerController {
     private ${name}Entity updateLocked(#foreach($property in $properties)#if($property.dataPrimaryKey)${property.dataTypeJavaClass}#end#end id, ${name}Entity entity) {
 #end
         ${name}Entity existing = requireMine(id);
+#if($masterLock || $periodLock)
+        // What the master's lock and the period lock read is locked before they read it (#9884): the
+        // stored row's master and periods - the parent stays the stored one on this surface - and the
+        // periods of the date the payload moves it to.
+        lockWhatTheLocksRead(existing);
+#if($periodLock)
+#lockPeriodsCovering($periodLock "entity.${periodLock.dateProperty}")
+#end
+#end
 #if($immutableAlways || $immutableStatusProperty || $periodLock)
         requireMutable(existing);
 #end
@@ -455,7 +487,21 @@ public class ${name}PartnerController {
         repository.requireSingleFlagsKept(existing);
 #end
         try {
+#if($masterLock || $periodLock)
+            // The checks above read the master and the period without a lock; judged again under it
+            // in the delete's own unit (#9884).
+            org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+                repository.lockForUpdate(id);
+#if($immutableAlways || $immutableStatusProperty)
+                repository.findOne(id).ifPresent(this::requireMutable);
+#end
+                requireWritableUnderLock(repository.findOne(id).orElse(null));
+                repository.deleteById(id);
+                return null;
+            });
+#else
             repository.deleteById(id);
+#end
         } catch (RuntimeException e) {
             if (isConstraintViolation(e)) {
                 // Answered 409 in the reader's language (#8569), as the refusal of a counted reference is.
@@ -531,6 +577,80 @@ public class ${name}PartnerController {
         if (parent == null || !me.equals(parent.${partnerParent.partnerProperty})) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "${partnerParent.entity} not found");
         }
+    }
+#end
+#if($masterLock || $periodLock)
+
+    // The master's lock and the closed period judged inside the write's own unit (#9884). The early
+    // checks read the ${name}'s master and period without a lock, so an approval or a period close
+    // committing between that read and the write let a line into a document nobody approved. Under the
+    // lock the move either committed before these reads - and the write is refused with the same 409 -
+    // or waits for this write and lands after it.
+    private ${name}Entity createUnderLock(${name}Entity entity, java.util.function.Supplier<${name}Entity> save) {
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
+            requireWritableUnderLock(entity);
+            return save.get();
+        });
+    }
+
+    private void requireWritableUnderLock(${name}Entity row) {
+        if (row == null) {
+            return;
+        }
+        lockWhatTheLocksRead(row);
+#if($masterLock)
+        requireMasterMutable(row.${masterLock.fkProperty});
+#end
+#if($periodLock)
+        requirePeriodOpen(row.${periodLock.dateProperty});
+#end
+    }
+
+    // The master and every ancestor are locked for update, as a line's own save locks its header - a
+    // share lock there would deadlock two lines upgrading it. The periods are share-locked.
+    private void lockWhatTheLocksRead(${name}Entity row) {
+        if (row == null) {
+            return;
+        }
+#if($masterLock)
+        lockMasterChain(row.${masterLock.fkProperty});
+#end
+#if($periodLock)
+#lockPeriodsCovering($periodLock "row.${periodLock.dateProperty}")
+#end
+    }
+#end
+#if($masterLock)
+
+    private void lockMasterChain(${masterLock.fkJavaClass} masterId) {
+        if (masterId == null || !${masterRepositoryRef}.lockForUpdate(masterId)) {
+            return;
+        }
+#if($masterLock.period || $masterLock.ancestors.size() > 0)
+        ${masterLock.entityClass} master = ${masterRepositoryRef}.findOne(masterId).orElseThrow();
+#end
+#if($masterLock.period)
+#lockPeriodsCovering($masterLock.period "master.${masterLock.period.dateProperty}")
+#end
+#foreach($ancestor in $masterLock.ancestors)
+#set($ancestorIndex = $foreach.count)
+#if($ancestorIndex == 1)
+#set($belowRow = "master")
+#else
+#set($belowIndex = $ancestorIndex - 1)
+#set($belowRow = "ancestor${belowIndex}")
+#end
+        ${ancestor.repositoryClass} ancestors${ancestorIndex} = new ${ancestor.repositoryClass}();
+        if (${belowRow}.${ancestor.fkProperty} == null || !ancestors${ancestorIndex}.lockForUpdate(${belowRow}.${ancestor.fkProperty})) {
+            return;
+        }
+#if($ancestor.period || $foreach.hasNext)
+        ${ancestor.entityClass} ancestor${ancestorIndex} = ancestors${ancestorIndex}.findOne(${belowRow}.${ancestor.fkProperty}).orElseThrow();
+#end
+#if($ancestor.period)
+#lockPeriodsCovering($ancestor.period "ancestor${ancestorIndex}.${ancestor.period.dateProperty}")
+#end
+#end
     }
 #end
 #if($masterLock)

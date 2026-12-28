@@ -26,6 +26,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.apache.commons.io.IOUtils;
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
@@ -37,17 +39,25 @@ import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.engine.bpm.BpmProvider;
 import org.eclipse.dirigible.components.engine.bpm.flowable.TaskService;
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.EarlyMessages;
+import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.ReceiveTaskMessages;
+import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.StepSkip;
 import org.eclipse.dirigible.components.engine.bpm.flowable.dto.ActivityStatusData;
 import org.eclipse.dirigible.components.engine.bpm.flowable.dto.ProcessLabelKeys;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.IResource;
+import org.flowable.bpmn.model.AdhocSubProcess;
+import org.flowable.bpmn.model.CallActivity;
 import org.flowable.bpmn.model.BpmnModel;
+import org.flowable.bpmn.model.FlowElement;
 import org.flowable.bpmn.model.Process;
+import org.flowable.bpmn.model.SubProcess;
 import org.flowable.bpmn.model.UserTask;
 import org.flowable.common.engine.api.FlowableObjectNotFoundException;
 import org.flowable.common.engine.api.FlowableOptimisticLockingException;
 import org.flowable.common.engine.impl.history.HistoryLevel;
+import org.flowable.common.engine.impl.interceptor.Command;
+import org.flowable.common.engine.impl.interceptor.CommandContext;
 import org.flowable.engine.ManagementService;
 import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.ProcessEngineConfiguration;
@@ -56,6 +66,8 @@ import org.flowable.engine.RuntimeService;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.history.HistoricProcessInstance;
 import org.flowable.engine.history.HistoricProcessInstanceQuery;
+import org.flowable.engine.impl.persistence.entity.ExecutionEntity;
+import org.flowable.engine.impl.util.CommandContextUtil;
 import org.flowable.engine.repository.Deployment;
 import org.flowable.engine.repository.ProcessDefinition;
 import org.flowable.engine.repository.ProcessDefinitionQuery;
@@ -85,6 +97,11 @@ public class BpmProviderFlowable implements BpmProvider {
     /** The extension element carrying a process' declarations, and the task-label-catalog one. */
     private static final String TASK_LABEL_CATALOG_ELEMENT = "property";
     private static final String TASK_LABEL_CATALOG_PROPERTY = "taskLabelCatalog";
+    /**
+     * The property of a generated step that only prepares the steps after it, which need it to have
+     * run.
+     */
+    private static final String STEP_REQUIRED_PROPERTY = "stepRequired";
     /** The user-task property listing the actions its form completes the task with. */
     private static final String TASK_ACTIONS_PROPERTY = "taskActions";
     /**
@@ -584,6 +601,10 @@ public class BpmProviderFlowable implements BpmProvider {
      * tenant scope, a mis-generated message name) instead of meeting a NullPointerException.
      *
      * <p>
+     * A receive task that names the message ({@code messageRef}) takes it as a catch event does
+     * (#9904): see {@link ReceiveTaskMessages}. A subscription is asked first.
+     *
+     * <p>
      * The message records who resumed the process ({@link #movedBy()}, issue #9695), so the steps that
      * follow - an asynchronous one, a timer, a retry - act for that user, in their language, and not
      * for whoever completed the last task before the wait. It records no {@link #COMPLETED_BY_PREFIX}
@@ -607,16 +628,22 @@ public class BpmProviderFlowable implements BpmProvider {
                                             .executionTenantId(getTenantId())
                                             .singleResult();
 
-        if (execution == null) {
-            throw new IllegalArgumentException("Process instance with id [" + processInstanceId
-                    + "] is not waiting on a message event with name [" + messageName + "]");
-        }
-
         Map<String, Object> received = new HashMap<>();
         if (variables != null) {
             received.putAll(variables);
         }
         received.putAll(movedBy());
+        if (execution == null) {
+            // A receive task has no subscription: it is found by the message it names (#9904).
+            boolean taken = processEngine.getManagementService()
+                                         .executeCommand(
+                                                 command -> ReceiveTaskMessages.receive(command, processInstanceId, messageName, received));
+            if (!taken) {
+                throw new IllegalArgumentException("Process instance with id [" + processInstanceId
+                        + "] is not waiting on a message event with name [" + messageName + "]");
+            }
+            return;
+        }
         runtimeService.messageEventReceived(messageName, execution.getId(), received);
     }
 
@@ -931,16 +958,17 @@ public class BpmProviderFlowable implements BpmProvider {
             return Optional.empty();
         }
         Map<String, Object> completers = processEngine.getRuntimeService()
-                                                      .getVariables(task.getProcessInstanceId(), separateFrom.stream()
-                                                                                                             .map(BpmProviderFlowable::separatedUserVariable)
-                                                                                                             .toList());
+                                                      .getVariables(task.getExecutionId(), separateFrom.stream()
+                                                                                                       .map(BpmProviderFlowable::separatedUserVariable)
+                                                                                                       .toList());
         // The owner is the stored identity value and a completer the login the platform recorded: both
         // are compared with the user in their canonical form, exactly.
         String login = LoginIdentity.canonical(user);
         if (completers.values()
                       .stream()
                       .noneMatch(completer -> completer instanceof String name && LoginIdentity.canonical(name)
-                                                                                               .equals(login))) {
+                                                                                               .equals(login))
+                && !answeredOneOf(task, userTask, separateFrom, user)) {
             return Optional.empty();
         }
         // A document another model owns has no key in this module's catalog, so it is named by its text.
@@ -948,6 +976,227 @@ public class BpmProviderFlowable implements BpmProvider {
                 text -> Refusal.label(property(userTask, TASK_SEPARATION_DOCUMENT_PROPERTY).orElse(null), text));
         return Optional.of(new Separation(document.isPresent() ? Optional.empty() : property(userTask, TASK_SEPARATION_MESSAGE_PROPERTY),
                 document, actionLabels(userTask)));
+    }
+
+    /**
+     * Whether the user gave one of the answers of the named tasks: a task asked once per row (#9891) is
+     * completed by several people, of whom {@link #COMPLETED_BY_PREFIX} holds only the last, and a task
+     * of a flow run per row keeps its completer with the row.
+     */
+    private boolean answeredOneOf(Task task, UserTask asked, List<String> steps, String user) {
+        BpmnModel bpmnModel = processEngine.getRepositoryService()
+                                           .getBpmnModel(task.getProcessDefinitionId());
+        return steps.stream()
+                    .map(bpmnModel::getFlowElement)
+                    .filter(UserTask.class::isInstance)
+                    .map(UserTask.class::cast)
+                    .anyMatch(userTask -> answered(task, userTask, user) || completedForAnotherRow(task, asked, userTask, user));
+    }
+
+    /**
+     * Whether the user completed the task of a flow run per row (#9891), for any of the rows - asked by
+     * a task outside that flow. Inside it, a row's tasks are separated from those of the same row,
+     * which their own scope answers.
+     */
+    private boolean completedForAnotherRow(Task task, UserTask asked, UserTask completed, String user) {
+        SubProcess flow = completed.getSubProcess();
+        if (flow == null || (asked.getSubProcess() != null && flow.getId()
+                                                                  .equals(asked.getSubProcess()
+                                                                               .getId()))) {
+            return false;
+        }
+        String completers = RowFlows.completerVariable(completed.getId(), "");
+        // In a LIKE the underscores of the name match any character, so the names are compared again.
+        return processEngine.getRuntimeService()
+                            .createVariableInstanceQuery()
+                            .processInstanceId(task.getProcessInstanceId())
+                            .variableNameLike(completers + "%")
+                            .list()
+                            .stream()
+                            .anyMatch(completer -> completer.getName()
+                                                            .startsWith(completers)
+                                    && LoginIdentity.canonical(user)
+                                                    .equals(LoginIdentity.canonical((String) completer.getValue())));
+    }
+
+    private boolean answered(Task task, UserTask userTask, String user) {
+        return property(userTask, TaskRows.ROWS_PROPERTY).map(step -> processEngine.getRuntimeService()
+                                                                                   .getVariable(task.getProcessInstanceId(),
+                                                                                           TaskRows.answersVariable(step)))
+                                                         .map(answers -> TaskRows.answeredBy(answers, user))
+                                                         .orElse(false);
+    }
+
+    /**
+     * Whether the task is one of those a step asks once per row of a related entity (#9891).
+     *
+     * @param taskId the task id
+     * @return true when its answers are counted together
+     */
+    public boolean isAskedPerRow(String taskId) {
+        return property(userTaskOf(findTask(taskId)), TaskRows.ROWS_PROPERTY).isPresent();
+    }
+
+    /**
+     * Whether the user already gave one of the answers the task's step counts (#9891). A row that names
+     * nobody is offered to a candidate group, so without this one person could answer for two.
+     *
+     * @param taskId the task id
+     * @param user the user about to act on it
+     * @return true when another person has to answer the task
+     */
+    public boolean hasAnsweredStepOf(String taskId, String user) {
+        Task task = findTask(taskId);
+        UserTask userTask = userTaskOf(task);
+        return user != null && userTask != null && answered(task, userTask, user);
+    }
+
+    /**
+     * Whether a completion that failed lost to a concurrent transaction and its task still waits, so it
+     * is worth repeating - after a pause, for the other one to commit.
+     *
+     * @param taskId the task id
+     * @param failure the failure of the completion
+     * @param attempt the attempt that just failed, from 1
+     * @return true when the completion is to be repeated
+     */
+    public boolean isWorthRepeating(String taskId, RuntimeException failure, int attempt) {
+        return attempt < CONCURRENT_TRANSACTION_ATTEMPTS && isLostToConcurrentTransaction(failure) && pauseBeforeRetry(attempt)
+                && findTask(taskId) != null;
+    }
+
+    /**
+     * Withdraws a deleted row from a step that asks a task per row (#9891). The person's task ends when
+     * it was about that row alone, and counts as not answered; a person named by further rows keeps it
+     * for those. A row the step does not ask about - it was added later, the step was not reached or is
+     * over - leaves everything as it is.
+     *
+     * @param processInstanceId the process instance id
+     * @param taskDefinitionKey the user task's id in the process
+     * @param rowId the deleted row's id
+     * @return true when a task ended
+     * @throws IllegalArgumentException if the instance is not running in the current tenant
+     */
+    public boolean withdrawTaskRow(String processInstanceId, String taskDefinitionKey, Object rowId) {
+        flowableArtefactsValidator.validateProcessInstanceId(processInstanceId);
+        return moveRow(processInstanceId, commandContext -> withdraw(processInstanceId, taskDefinitionKey, String.valueOf(rowId)));
+    }
+
+    /**
+     * Runs a command that ends what a step asks for a row, repeated while it loses to concurrent
+     * transactions; false when the instance ended meanwhile. The event behind it comes once. So when
+     * the database gives up waiting for a step that holds the instance, that is no attempt: the command
+     * waits for as long as the step takes, as it does on a database without such a limit.
+     */
+    private boolean moveRow(String processInstanceId, Command<Boolean> command) {
+        for (int attempt = 1;;) {
+            try {
+                return processEngine.getManagementService()
+                                    .executeCommand(command);
+            } catch (RuntimeException e) {
+                boolean held = e instanceof ProcessInstanceRows.HeldException;
+                if (!(held || isLostToConcurrentTransaction(e)) || attempt == CONCURRENT_TRANSACTION_ATTEMPTS
+                        || !pauseBeforeRetry(attempt)) {
+                    throw e;
+                }
+                LOGGER.debug("Process instance [{}] was moved on by another transaction while a row of it was being moved - retrying",
+                        processInstanceId, e);
+                if (getProcessInstance(processInstanceId) == null) {
+                    return false;
+                }
+                attempt += held ? 0 : 1;
+            }
+        }
+    }
+
+    /**
+     * Ends the flow a step runs for a deleted row (#9891), wherever it stands; the row counts as not
+     * answered and the other rows go on. It ends in a job of the instance, right after this call, or
+     * once the instance is resumed when it is suspended. A step of the instance that runs is waited
+     * for, unless it is the one that calls this. A row the step runs no flow for - it was added later,
+     * the step was not reached or is over - leaves everything as it is, and nothing is waited for.
+     *
+     * @param processInstanceId the process instance id
+     * @param step the step, as its variables are named
+     * @param rowId the deleted row's id
+     * @return true when the row has a flow to end
+     * @throws IllegalArgumentException if the instance is not running in the current tenant
+     */
+    public boolean withdrawRowFlow(String processInstanceId, String step, Object rowId) {
+        flowableArtefactsValidator.validateProcessInstanceId(processInstanceId);
+        // Asked without the lock, so not behind a step that runs. A flow that is not committed yet has its
+        // first step ahead, and that one passes a deleted row.
+        if (flowOf(processInstanceId, step, String.valueOf(rowId)).isEmpty()) {
+            return false;
+        }
+        return moveRow(processInstanceId, commandContext -> endRowFlow(processInstanceId, step, String.valueOf(rowId), commandContext));
+    }
+
+    private boolean endRowFlow(String processInstanceId, String step, String rowId, CommandContext commandContext) {
+        // Before anything of the instance is read, so its suspension is seen or waits. It is the one row of
+        // it this transaction locks, so there is nothing it could wait for in a circle.
+        ProcessInstanceRows.hold(commandContext, processInstanceId);
+        Optional<ExecutionEntity> row =
+                flowOf(processInstanceId, step, rowId).map(executionId -> CommandContextUtil.getExecutionEntityManager(commandContext)
+                                                                                            .findById(executionId));
+        row.ifPresent(execution -> RowWithdrawalJobHandler.schedule(execution, commandContext));
+        return row.isPresent();
+    }
+
+    /** The id of the execution that runs the row's flow. */
+    private Optional<String> flowOf(String processInstanceId, String step, String rowId) {
+        return processEngine.getRuntimeService()
+                            .createVariableInstanceQuery()
+                            .processInstanceId(processInstanceId)
+                            .variableName(step + RowFlows.ROW_SUFFIX)
+                            .list()
+                            .stream()
+                            .filter(variable -> rowId.equals(String.valueOf(variable.getValue())))
+                            .map(VariableInstance::getExecutionId)
+                            .findFirst();
+    }
+
+    private boolean withdraw(String processInstanceId, String taskDefinitionKey, String rowId) {
+        List<Task> tasks = processEngine.getTaskService()
+                                        .createTaskQuery()
+                                        .processInstanceId(processInstanceId)
+                                        .taskDefinitionKey(taskDefinitionKey)
+                                        .list();
+        Optional<String> step = tasks.isEmpty() ? Optional.empty() : property(userTaskOf(tasks.get(0)), TaskRows.ROWS_PROPERTY);
+        if (step.isEmpty()) {
+            return false;
+        }
+        RuntimeService runtimeService = processEngine.getRuntimeService();
+        String variable = TaskRows.groupsVariable(step.get());
+        if (!(runtimeService.getVariable(processInstanceId, variable) instanceof List<?> published)) {
+            return false;
+        }
+        List<String> groups = new ArrayList<>();
+        int withdrawn = -1;
+        for (int i = 0; i < published.size(); i++) {
+            List<String> group = new ArrayList<>(TaskRows.groupAt(published, i));
+            if (group.remove(rowId)) {
+                withdrawn = i;
+            }
+            groups.add(String.join(",", group));
+        }
+        if (withdrawn < 0) {
+            return false;
+        }
+        runtimeService.setVariable(processInstanceId, variable, groups);
+        if (!groups.get(withdrawn)
+                   .isEmpty()) {
+            return false;
+        }
+        for (Task task : tasks) {
+            if (Integer.valueOf(withdrawn)
+                       .equals(runtimeService.getVariable(task.getExecutionId(), TaskRows.LOOP_COUNTER))) {
+                processEngine.getTaskService()
+                             .complete(task.getId(), Map.of(TaskRows.WITHDRAWN, Boolean.TRUE), true);
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1022,17 +1271,23 @@ public class BpmProviderFlowable implements BpmProvider {
         return bpmnModel != null && bpmnModel.getFlowElement(task.getTaskDefinitionKey()) instanceof UserTask userTask ? userTask : null;
     }
 
-    private static Optional<String> property(UserTask userTask, String name) {
-        if (userTask == null) {
+    static Optional<String> property(FlowElement element, String name) {
+        if (element == null) {
             return Optional.empty();
         }
-        return userTask.getExtensionElements()
-                       .getOrDefault(TASK_LABEL_CATALOG_ELEMENT, List.of())
-                       .stream()
-                       .filter(element -> name.equals(element.getAttributeValue(null, "name")))
-                       .map(element -> element.getAttributeValue(null, "value"))
-                       .filter(Objects::nonNull)
-                       .findFirst();
+        return element.getExtensionElements()
+                      .getOrDefault(TASK_LABEL_CATALOG_ELEMENT, List.of())
+                      .stream()
+                      .filter(property -> name.equals(property.getAttributeValue(null, "name")))
+                      .map(property -> property.getAttributeValue(null, "value"))
+                      .filter(Objects::nonNull)
+                      .findFirst();
+    }
+
+    /** The variables a completion of the user task may write besides its action. */
+    static List<String> writesOf(UserTask userTask) {
+        return property(userTask, TASK_WRITES_PROPERTY).map(BpmProviderFlowable::items)
+                                                       .orElse(List.of());
     }
 
     private static List<String> items(String value) {
@@ -1201,10 +1456,46 @@ public class BpmProviderFlowable implements BpmProvider {
      */
     private static final int PROCESS_INSTANCE_ID_CHUNK = 500;
 
-    public void retryDeadLetterJob(String jobId, int retries) {
-        flowableArtefactsValidator.validateDeadLetterJob(jobId);
-        processEngine.getManagementService()
-                     .moveDeadLetterJobToExecutableJob(jobId, retries);
+    /**
+     * Repeats a failed step: it runs again, whatever an earlier skip of it left behind.
+     *
+     * @param job the step's dead-letter job
+     */
+    public void retryDeadLetterJob(Job job) {
+        repeat(job, StepSkip::clear);
+    }
+
+    /**
+     * Passes over a failed step: its job is repeated, and the step leaves without running.
+     *
+     * @param job the step's dead-letter job
+     */
+    public void skipDeadLetterJob(Job job) {
+        repeat(job, StepSkip::mark);
+    }
+
+    private void repeat(Job job, Consumer<DelegateExecution> prepare) {
+        flowableArtefactsValidator.validateDeadLetterJob(job.getId());
+        ManagementService managementService = processEngine.getManagementService();
+        managementService.executeCommand(commandContext -> {
+            prepare.accept(CommandContextUtil.getExecutionEntityManager(commandContext)
+                                             .findById(job.getExecutionId()));
+            return managementService.moveDeadLetterJobToExecutableJob(job.getId(), 1);
+        });
+    }
+
+    /**
+     * Whether a failed step can be passed over. One that only prepares what follows it cannot: the
+     * steps after it would run on a record nobody chose for them.
+     *
+     * @param job the step's dead-letter job
+     * @return false when it can only be retried
+     */
+    public boolean isSkippable(Job job) {
+        FlowElement element = processEngine.getRepositoryService()
+                                           .getBpmnModel(job.getProcessDefinitionId())
+                                           .getFlowElement(job.getElementId());
+        return StepSkip.isSupported(element, job) && property(element, STEP_REQUIRED_PROPERTY).isEmpty();
     }
 
     public void addProcessInstanceVariable(String processInstanceId, String key, String value) {
@@ -1495,10 +1786,14 @@ public class BpmProviderFlowable implements BpmProvider {
         // retrying one - an asynchronous task behind a loop or a fan-in - which would take a further
         // per-activity execution query to tell apart.
         Map<String, Integer> pendingJobs = countByElementId(getPendingJobs(processInstanceId));
-        Map<String, Integer> deadLetterJobs = countByElementId(processEngine.getManagementService()
-                                                                            .createDeadLetterJobQuery()
-                                                                            .processInstanceId(processInstanceId)
-                                                                            .list());
+        List<Job> deadLetterJobs = processEngine.getManagementService()
+                                                .createDeadLetterJobQuery()
+                                                .processInstanceId(processInstanceId)
+                                                .list();
+        // An item of a multi-instance step stays active when its job is dead-lettered (#9900): it is
+        // counted as failed only.
+        failedYetActive(processInstanceId, deadLetterJobs).forEach(
+                activityId -> activeExecutions.computeIfPresent(activityId, (id, tokens) -> tokens > 1 ? tokens - 1 : null));
 
         Map<String, ActivityStatusData> statuses = new HashMap<>();
         activeExecutions.forEach((activityId, tokens) -> statusOf(statuses, activityId).positive = tokens);
@@ -1506,9 +1801,47 @@ public class BpmProviderFlowable implements BpmProvider {
             ActivityStatusData status = statusOf(statuses, activityId);
             status.positive = Math.max(status.positive, jobs);
         });
-        deadLetterJobs.forEach((activityId, jobs) -> statusOf(statuses, activityId).negative = jobs);
+        countByElementId(deadLetterJobs).forEach((activityId, jobs) -> statusOf(statuses, activityId).negative = jobs);
+        activeExecutions.keySet()
+                        .forEach(activityId -> countAnswers(processInstance, activityId, statusOf(statuses, activityId)));
 
         return statuses;
+    }
+
+    private List<String> failedYetActive(String processInstanceId, List<Job> deadLetterJobs) {
+        if (deadLetterJobs.isEmpty()) {
+            return List.of();
+        }
+        Set<String> failedExecutionIds = deadLetterJobs.stream()
+                                                       .map(Job::getExecutionId)
+                                                       .collect(Collectors.toSet());
+        return activeExecutions(Set.of(processInstanceId)).stream()
+                                                          .filter(execution -> failedExecutionIds.contains(execution.getId()))
+                                                          .map(Execution::getActivityId)
+                                                          .toList();
+    }
+
+    /**
+     * How many of the people a step asks per row (#9891) have answered - read off the recorded answers,
+     * so a task that ended because its row was deleted is not taken for one.
+     */
+    private void countAnswers(ProcessInstance processInstance, String activityId, ActivityStatusData status) {
+        BpmnModel bpmnModel = processEngine.getRepositoryService()
+                                           .getBpmnModel(processInstance.getProcessDefinitionId());
+        Optional<String> step =
+                bpmnModel.getFlowElement(activityId) instanceof UserTask userTask ? property(userTask, TaskRows.ROWS_PROPERTY)
+                        : Optional.empty();
+        if (step.isEmpty()) {
+            return;
+        }
+        Map<String, Object> variables = processEngine.getRuntimeService()
+                                                     .getVariables(processInstance.getId(), List.of(TaskRows.rowsVariable(step.get()),
+                                                             TaskRows.answersVariable(step.get())));
+        status.answered = (int) TaskRows.answers(variables.get(TaskRows.answersVariable(step.get())))
+                                        .stream()
+                                        .filter(answer -> !answer.withdrawn())
+                                        .count();
+        status.asked = variables.get(TaskRows.rowsVariable(step.get())) instanceof List<?> rows ? rows.size() : 0;
     }
 
     /**
@@ -1565,6 +1898,81 @@ public class BpmProviderFlowable implements BpmProvider {
         return activityIds.entrySet()
                           .stream()
                           .collect(Collectors.toMap(Map.Entry::getKey, entry -> List.copyOf(entry.getValue())));
+    }
+
+    /**
+     * The process instances that stay open although nothing is left in them to wait for: two paths
+     * ended in the same moment, each saw the other one as still running, and neither ended the instance
+     * (<a href="https://github.com/eclipse-dirigible/dirigible/issues/9899">#9899</a>).
+     *
+     * <p>
+     * An operator may delete an instance because of this, so only what is certain is reported: an
+     * instance without any execution under it, or with a subprocess that has none. The engine writes
+     * the executions of a path in the transaction that ends the previous step, and all of them are read
+     * here by one statement, so an instance at work does not show without them. What legitimately has
+     * none is left out, although some of it may be stuck as well: a subprocess that is an item of a
+     * multi-instance (a finished item keeps its execution until the last one is done), one that starts
+     * or ends in a job, an ad-hoc one, and a called process whose end the caller learns of in a job.
+     * What the engine only keeps for a later compensation does not count as a path.
+     *
+     * @param processInstances the already resolved process instances
+     * @return the ids of those with nothing left to wait for
+     */
+    public Set<String> getProcessInstancesWithNothingToWaitFor(List<ProcessInstance> processInstances) {
+        if (processInstances.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> processInstanceIds = processInstances.stream()
+                                                         .map(ProcessInstance::getId)
+                                                         .collect(Collectors.toSet());
+        Map<String, ExecutionEntity> executions = processEngine.getRuntimeService()
+                                                               .createExecutionQuery()
+                                                               .processInstanceIds(processInstanceIds)
+                                                               .executionTenantId(getTenantId())
+                                                               .list()
+                                                               .stream()
+                                                               .map(ExecutionEntity.class::cast)
+                                                               .filter(execution -> !execution.isEventScope())
+                                                               .collect(Collectors.toMap(ExecutionEntity::getId, Function.identity()));
+        Set<String> parentIds = executions.values()
+                                          .stream()
+                                          .map(ExecutionEntity::getParentId)
+                                          .collect(Collectors.toSet());
+        return executions.values()
+                         .stream()
+                         .filter(execution -> !parentIds.contains(execution.getId()))
+                         .filter(execution -> execution.isProcessInstanceType() ? !isEndReportedInAJob(execution)
+                                 : isSubProcessWithPaths(execution, executions.get(execution.getParentId())))
+                         .map(ExecutionEntity::getProcessInstanceId)
+                         .collect(Collectors.toSet());
+    }
+
+    private boolean isSubProcessWithPaths(ExecutionEntity execution, ExecutionEntity parent) {
+        if (execution.isMultiInstanceRoot() || parent == null || parent.isMultiInstanceRoot()) {
+            return false;
+        }
+        return findElement(execution) instanceof SubProcess subProcess && !(subProcess instanceof AdhocSubProcess)
+                && !subProcess.isAsynchronous() && !subProcess.isAsynchronousLeave();
+    }
+
+    /** The job is the caller's, and may wait for a retry, or be a dead letter or suspended. */
+    private boolean isEndReportedInAJob(ExecutionEntity processInstance) {
+        if (processInstance.getSuperExecutionId() == null) {
+            return false;
+        }
+        Execution caller = processEngine.getRuntimeService()
+                                        .createExecutionQuery()
+                                        .executionId(processInstance.getSuperExecutionId())
+                                        .singleResult();
+        return caller instanceof ExecutionEntity call && findElement(call) instanceof CallActivity callActivity
+                && callActivity.isCompleteAsync();
+    }
+
+    private FlowElement findElement(ExecutionEntity execution) {
+        return execution.getActivityId() == null ? null
+                : processEngine.getRepositoryService()
+                               .getBpmnModel(execution.getProcessDefinitionId())
+                               .getFlowElement(execution.getActivityId());
     }
 
     private static void record(Map<String, Set<String>> activityIds, Set<String> processInstanceIds, String processInstanceId,

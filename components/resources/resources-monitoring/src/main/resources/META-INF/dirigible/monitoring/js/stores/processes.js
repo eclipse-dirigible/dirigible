@@ -118,20 +118,32 @@ document.addEventListener('alpine:init', () => {
       }
     },
 
+    /** The step a dead-letter job belongs to, as the process names it. */
+    stepOf(incident) {
+      return incident.elementName || incident.elementId || '';
+    },
+
+    doneText(action, incident) {
+      if (!incident) return T('monitoring:processes.allRetried', 'The failed steps were submitted again.');
+      const step = { step: this.stepOf(incident) };
+      return action === 'SKIP' ? T('monitoring:processes.stepSkipped', 'The step "{{step}}" was submitted to be skipped.', step)
+        : T('monitoring:processes.stepRetried', 'The step "{{step}}" was submitted again.', step);
+    },
+
     /**
-     * Retry the failed step, or skip it and carry on. Both act on the instance's dead-letter job;
-     * the list is reloaded afterwards, because a successful retry usually clears the incident.
+     * Retry a failed step, or skip it and carry on. The list is reloaded afterwards, because a
+     * successful retry usually clears the incident.
      *
      * @param {string} action RETRY or SKIP
+     * @param {object} [incident] the dead-letter job of the step; left out, every failed step is retried
      */
-    async act(action) {
+    async act(action, incident) {
       if (!this.selectedId || this.acting) return;
       this.acting = true;
       this.actionResult = null;
       try {
-        await window.MonitoringOps.instanceAction(this.selectedId, action);
-        this.actionResult = { variant: 'positive',
-          text: T('monitoring:processes.actionDone', 'The failed step was resubmitted.') };
+        await window.MonitoringOps.instanceAction(this.selectedId, action, incident && incident.id);
+        this.actionResult = { variant: 'positive', text: this.doneText(action, incident) };
         // The instance may have moved on or completed, so both the detail and the alarm count change.
         await this.loadDetail();
         Alpine.store('overview').refresh();

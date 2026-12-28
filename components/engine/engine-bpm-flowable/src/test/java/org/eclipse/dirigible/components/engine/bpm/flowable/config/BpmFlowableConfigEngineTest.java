@@ -9,10 +9,15 @@
  */
 package org.eclipse.dirigible.components.engine.bpm.flowable.config;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
+
+import java.util.List;
 
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.RecordsUnitOfWork;
+import org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine;
 import org.eclipse.dirigible.engine.java.runtime.ClientClassLoaderHolder;
 import org.flowable.engine.ProcessEngine;
 import org.flowable.job.service.impl.asyncexecutor.AbstractAsyncExecutor;
@@ -57,6 +62,35 @@ class BpmFlowableConfigEngineTest {
                 Runnable runnable = executor.getExecuteAsyncRunnableFactory()
                                             .createExecuteAsyncRunnable(new JobEntityImpl(), configuration.getJobServiceConfiguration());
                 assertInstanceOf(InstanceReleasingAsyncRunnable.class, runnable);
+                assertSame(RunningSteps.of(engine), RunningSteps.of(engine), "The suspension must see the steps the engine runs (#9781)");
+            } finally {
+                engine.close();
+            }
+        }
+    }
+
+    /** Without them the engine runs some shapes of a process wrongly (#9899, #9900, #9903). */
+    @Test
+    void theEngineCorrectsTheShapesItWouldRunWrongly() {
+        DriverManagerDataSource dataSource = new DriverManagerDataSource("jdbc:h2:mem:bpm-flowable-shapes;DB_CLOSE_DELAY=-1", "sa", "");
+        String undoAtEnd = "<startEvent id=\"start\"/>" + ShapeEngine.step("book") + ShapeEngine.compensate("book", "undoBook")
+                + ShapeEngine.handlerStep("undoBook") + ShapeEngine.undoAtEnd("end") + ShapeEngine.flow("start", "book")
+                + ShapeEngine.flow("book", "end");
+        try (GenericApplicationContext context = new GenericApplicationContext()) {
+            context.refresh();
+            ProcessEngine engine = config.getProcessEngine(dataSource, new DataSourceTransactionManager(dataSource), context);
+            try {
+                SpringProcessEngineConfiguration configuration = (SpringProcessEngineConfiguration) engine.getProcessEngineConfiguration();
+                assertInstanceOf(MultiInstanceFailedJobCommandFactory.class, configuration.getFailedJobCommandFactory());
+
+                ShapeEngine.RAN.clear();
+                engine.getRepositoryService()
+                      .createDeployment()
+                      .addString("probe.bpmn20.xml", ShapeEngine.definition(undoAtEnd))
+                      .deploy();
+                engine.getRuntimeService()
+                      .startProcessInstanceByKey("probe");
+                assertEquals(List.of("book", "undoBook"), ShapeEngine.RAN);
             } finally {
                 engine.close();
             }

@@ -10,6 +10,8 @@
 package org.eclipse.dirigible.components.api.bpm;
 
 import java.util.Map;
+import org.eclipse.dirigible.components.api.security.UserFacade;
+import org.eclipse.dirigible.components.base.context.OriginatingUser;
 import org.eclipse.dirigible.components.base.tenant.TenantConfigurationScope;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.engine.bpm.flowable.config.BpmProviderFlowable;
@@ -274,16 +276,39 @@ public class BpmFacade implements InitializingBean {
      * time its job's transaction commits, and an unscoped action published into the default tenant.
      * Registered with no tenant scope current, it runs as it is.
      *
+     * <p>
+     * It also acts for the user, in the language, of the moment it was registered (#9889): the step's
+     * {@link OriginatingUser} binding closes with the step, so an event published on commit named
+     * nobody and what its listeners wrote was attributed to {@code guest}. Registered with no user
+     * known, it names none.
+     *
      * @param action the action to run on commit
      */
     public static void executeAfterCommit(Runnable action) {
         TransactionContext transactionContext = Context.getTransactionContext();
         if (transactionContext != null) {
-            Runnable scopedAction = INSTANCE == null ? action : INSTANCE.inCurrentTenantScope(action);
+            Runnable attributedAction = asCurrentUser(action);
+            Runnable scopedAction = INSTANCE == null ? attributedAction : INSTANCE.inCurrentTenantScope(attributedAction);
             transactionContext.addTransactionListener(TransactionState.COMMITTED, commandContext -> scopedAction.run());
         } else {
             action.run();
         }
+    }
+
+    /**
+     * The action bound to the user the thread acts for now and to their language, to run later on
+     * whatever thread commits.
+     */
+    private static Runnable asCurrentUser(Runnable action) {
+        String user = UserFacade.findName()
+                                .orElse(null);
+        String language = UserFacade.findLanguage()
+                                    .orElse(null);
+        return () -> {
+            try (OriginatingUser.Binding actingUser = OriginatingUser.bind(user, language)) {
+                action.run();
+            }
+        };
     }
 
     /**
@@ -388,10 +413,11 @@ public class BpmFacade implements InitializingBean {
     }
 
     /**
-     * Set the task's variables.
+     * Correlates a message to the process instance: continues the message event, or the receive task,
+     * that waits for it.
      *
      * @param processInstanceId the process instance id
-     * @param messageName the name of the message event
+     * @param messageName the name of the message
      * @param variables the variables to be passed with the message vent
      */
     public static void correlateMessageEvent(String processInstanceId, String messageName, Map<String, Object> variables) {
@@ -412,5 +438,35 @@ public class BpmFacade implements InitializingBean {
         BpmFacade.get()
                  .getBpmProviderFlowable()
                  .deliverMessageEvent(processInstanceId, messageName);
+    }
+
+    /**
+     * Withdraws a deleted row from a user task the instance asks once per row.
+     *
+     * @param processInstanceId the process instance id
+     * @param step the user task's id in the process
+     * @param rowId the deleted row's id
+     * @return true when the task of that row ended
+     * @throws IllegalArgumentException if the instance is not running in the current tenant
+     */
+    public static boolean withdrawTaskRow(String processInstanceId, String step, Object rowId) {
+        return BpmFacade.get()
+                        .getBpmProviderFlowable()
+                        .withdrawTaskRow(processInstanceId, step, rowId);
+    }
+
+    /**
+     * Ends the flow the instance runs for a deleted row.
+     *
+     * @param processInstanceId the process instance id
+     * @param step the step running a flow per row, as its variables are named
+     * @param rowId the deleted row's id
+     * @return true when the row has a flow to end
+     * @throws IllegalArgumentException if the instance is not running in the current tenant
+     */
+    public static boolean withdrawRowFlow(String processInstanceId, String step, Object rowId) {
+        return BpmFacade.get()
+                        .getBpmProviderFlowable()
+                        .withdrawRowFlow(processInstanceId, step, rowId);
     }
 }

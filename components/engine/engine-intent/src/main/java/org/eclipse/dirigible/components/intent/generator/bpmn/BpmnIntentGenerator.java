@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import org.eclipse.dirigible.components.intent.LoggedValue;
@@ -30,6 +31,7 @@ import org.eclipse.dirigible.components.intent.generator.IntentEntities;
 import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext;
 import org.eclipse.dirigible.components.intent.generator.ClaimSupport;
 import org.eclipse.dirigible.components.intent.generator.StampSupport;
+import org.eclipse.dirigible.components.intent.generator.TaskForEachSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.form.FormIntentGenerator;
 import org.eclipse.dirigible.components.intent.generator.IntentTargetGenerator;
@@ -48,6 +50,7 @@ import org.eclipse.dirigible.components.intent.generator.UserTaskEndSupport;
 import org.eclipse.dirigible.components.intent.generator.WriterSupport;
 import org.eclipse.dirigible.components.intent.generator.WriterSupport.Writer;
 import org.eclipse.dirigible.components.intent.generator.NotifySupport;
+import org.eclipse.dirigible.components.intent.generator.RowFlowSupport;
 import org.eclipse.dirigible.components.intent.generator.SetFieldSupport;
 import org.eclipse.dirigible.components.intent.generator.StepEventSupport;
 import org.eclipse.dirigible.components.intent.generator.TriggerSupport;
@@ -133,6 +136,10 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
     /** The start event's id in a process that has a step of its own named {@link #START_ID}. */
     private static final String START_EVENT_FALLBACK_ID = "startEvent";
     private static final String END_ID = "end";
+    /** The kind of the synthesized step ending a row's chain. */
+    private static final String ROW_DONE = "rowDone";
+    /** The arg, and the BPMN property, of a synthesized step the steps after it cannot go without. */
+    private static final String STEP_REQUIRED = "stepRequired";
     /** A {@code call:} the {@code ${JSTask}} delegate runs - see {@link #isScriptHandler}. */
     private static final Pattern SCRIPT_HANDLER = Pattern.compile(".*\\.(?:m?js|ts)(?:/\\w*)?(?:/\\w*)?");
     private static final String JAVA_SOURCE_EXTENSION = ".java";
@@ -262,54 +269,55 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
                 continue;
             }
             reportScriptCalls(context, process);
+            reportUncountedActions(context, process, completingActionsByForm);
             if (!process.getTrigger()
                         .isEmpty()) {
                 LOGGER.info(
                         "Process [{}] declares a trigger; the BPMN keeps a none-start event - auto-start (listener/handler under gen/events) is generated separately, so for now start it explicitly",
                         LoggedValue.of(process.getName()));
             }
-            List<Resolver> processResolvers = new ArrayList<>();
-            for (Resolver resolver : allResolvers) {
-                if (process.getName()
-                           .equals(resolver.process())) {
-                    processResolvers.add(resolver);
-                }
-            }
-            List<FieldLoad> processFieldLoads = new ArrayList<>();
-            for (FieldLoad load : allFieldLoads) {
-                if (process.getName()
-                           .equals(load.process())) {
-                    processFieldLoads.add(load);
-                }
-            }
-            List<StepEventSupport.Emitter> processStepEvents = new ArrayList<>();
-            for (StepEventSupport.Emitter emitter : allStepEvents) {
-                if (process.getName()
-                           .equals(emitter.process())) {
-                    processStepEvents.add(emitter);
-                }
-            }
-            List<TimerLoad> processTimerLoads = new ArrayList<>();
-            for (TimerLoad load : allTimerLoads) {
-                if (process.getName()
-                           .equals(load.process())) {
-                    processTimerLoads.add(load);
-                }
-            }
             String taskPrefix = process.getName() + "/";
             Map<String, String> writerByTask = stripProcessPrefix(writerByProcessTask, taskPrefix);
             Map<String, String> setterByTask = stripProcessPrefix(setterByProcessTask, taskPrefix);
-            TaskAccess access = new TaskAccess(candidateGroupsExtra, extraRoles, userTaskNames(process), documentLabel(process),
-                    documentLabelKey(process, model, context), formsByName);
-            reportUnclaimableTasks(context, process, rolesByLowerName, access);
+            // A chain run once per row (#9891) is a scope of its own: its steps are about the row, and what
+            // is inserted around them reads the row entity.
+            List<ScopeInput> scopes = new ArrayList<>();
+            for (ProcessIntent scope : RowFlowSupport.scopes(process, byName)) {
+                TaskAccess access = new TaskAccess(candidateGroupsExtra, extraRoles, userTaskNames(process), documentLabel(scope),
+                        documentLabelKey(scope, model, context), formsByName);
+                EntityIntent record = byName.get(TriggerSupport.triggerEntity(scope));
+                scopes.add(new ScopeInput(scope, record == null ? null : IntentEntities.keyFieldName(record),
+                        ownFieldPascalCase(scope, byName), access, ofScope(allResolvers, scope, Resolver::process, Resolver::beforeStep),
+                        ofScope(allFieldLoads, scope, FieldLoad::process, FieldLoad::beforeStep),
+                        ofScope(allTimerLoads, scope, TimerLoad::process, TimerLoad::beforeStep),
+                        ofScope(allStepEvents, scope, StepEventSupport.Emitter::process, StepEventSupport.Emitter::step)));
+            }
+            reportUnclaimableTasks(context, process, rolesByLowerName, scopes.get(0)
+                                                                             .access());
             context.writeModelFile(fileName,
-                    render(process, rolesByLowerName, context.getProjectName(), IntentNaming.eventsPackage(context), processResolvers,
-                            processFieldLoads, processTimerLoads, processStepEvents, ownFieldPascalCase(process, byName), access,
-                            writerByTask, setterByTask, IntentNaming.processTaskCatalog(context.getProjectName(), context),
+                    render(process, scopes, rolesByLowerName, context.getProjectName(), IntentNaming.eventsPackage(context), writerByTask,
+                            setterByTask, IntentNaming.processTaskCatalog(context.getProjectName(), context),
                             synchronousByProcess.getOrDefault(process.getName(), Set.of()),
                             gatedStepsByProcess.getOrDefault(process.getName(), Set.of()), completingActionsByForm,
                             stripProcessPrefix(writesByProcessTask, taskPrefix)));
         }
+    }
+
+    /**
+     * What one scope of a process ({@link RowFlowSupport#scopes}) is rendered from: its steps and the
+     * delegates inserted around them.
+     */
+    private record ScopeInput(ProcessIntent process, String keyVariable, Map<String, String> ownFieldPascalCase, TaskAccess access,
+            List<Resolver> resolvers, List<FieldLoad> fieldLoads, List<TimerLoad> timerLoads, List<StepEventSupport.Emitter> stepEvents) {
+    }
+
+    /** The entries of a scope: those of its process that name one of its steps. */
+    private static <T> List<T> ofScope(List<T> entries, ProcessIntent scope, Function<T, String> processOf, Function<T, String> stepOf) {
+        return entries.stream()
+                      .filter(entry -> scope.getName()
+                                            .equals(processOf.apply(entry)))
+                      .filter(entry -> StepEventSupport.step(scope, stepOf.apply(entry)) != null)
+                      .toList();
     }
 
     /**
@@ -789,11 +797,27 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         return List.of();
     }
 
-    private static String render(ProcessIntent process, Map<String, String> rolesByLowerName, String projectName, String eventsPackage,
-            List<Resolver> resolvers, List<FieldLoad> fieldLoads, List<TimerLoad> timerLoads, List<StepEventSupport.Emitter> stepEvents,
-            Map<String, String> ownFieldPascalCase, TaskAccess access, Map<String, String> writerByTask, Map<String, String> setterByTask,
-            String taskLabelCatalog, Set<String> synchronousSetterNodes, Set<String> gatedSteps,
-            Map<String, List<String>> completingActionsByForm, Map<String, List<String>> writesByTask) {
+    /**
+     * One scope laid out as BPMN: the elements to emit, the flows between them, and the ids of its
+     * start and end events.
+     */
+    private record Scope(ScopeInput input, List<StepIntent> steps, List<SequenceFlow> flows, List<String> effectiveSteps, String startId,
+            String endId, List<BoundaryTimer> boundaryTimers, List<BoundaryMessage> boundaryMessages, List<BoundaryError> boundaryErrors,
+            TargetResolver targets, Set<String> synchronousNodes, StepIntent abortCleanup, boolean endsInJob) {
+    }
+
+    /**
+     * Build one scope.
+     *
+     * @param input the scope's steps and what is inserted around them
+     * @param rowFlow the {@code forEach} step running the scope once per row, or {@code null} for the
+     *        process itself
+     * @param takenIds the ids no element of a row scope may take, extended by the ones it takes
+     */
+    private static Scope scope(ScopeInput input, StepIntent rowFlow, String eventsPackage, Map<String, String> writerByTask,
+            Map<String, String> setterByTask, Set<String> synchronousSetterNodes, Set<String> gatedSteps, Set<String> takenIds) {
+        ProcessIntent process = input.process();
+        String rowsOf = rowFlow == null ? null : TaskForEachSupport.variablePrefix(rowFlow.getName());
         // Insert each resolver service task before its anchor step (the earliest decision or user-task
         // form that needs it) and rewrite the decision conditions - on a COPY of the step list, never
         // mutating the shared model (the glue generator runs after this one and must still see the
@@ -805,8 +829,7 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         // task's `next` is transferred onto its trailing writer/setter delegate, which would break the
         // walk that follows the authored routing.
         ProcessParallelSupport.Regions regions = ProcessParallelSupport.regions(process.getSteps());
-        AugmentedSteps augmented = augmentWithResolvers(process.getName(), process.getSteps(), eventsPackage, resolvers, fieldLoads,
-                timerLoads, stepEvents, ownFieldPascalCase, writerByTask, setterByTask);
+        AugmentedSteps augmented = augmentWithResolvers(input, rowsOf, eventsPackage, writerByTask, setterByTask);
         List<StepIntent> steps = augmented.steps();
         // The gate's rejection has to roll back the ACTION that reached it, so nothing between the user
         // task and the gate may commit first - see completingTransactionNodes.
@@ -876,8 +899,118 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
             flows.add(new SequenceFlow("flow_" + error.id() + "_then", error.id(),
                     targets.resolve(error.thenTarget(), regions.joinOf(error.attachedTo())), null));
         }
-        // The end-listeners clearing declared vars (clearAfter:) once their step completes.
-        Map<String, List<String>> clearsByStep = ProcessResilienceSupport.clearsByStep(process);
+        Map<String, String> sourceSteps = sourceSteps(augmented.nodesByStep(), forks, boundaryTimers, boundaryMessages, boundaryErrors);
+        Set<String> extraTokenSources = extraTokenSources(process, boundaryTimers);
+        flows = convergeOncePerBranch(flows, forks, regions, sourceSteps, extraTokenSources, steps, effectiveSteps);
+        Scope scope = new Scope(input, steps, flows, effectiveSteps, startId, END_ID, boundaryTimers, boundaryMessages, boundaryErrors,
+                targets, synchronousNodes, abortThenStep, false);
+        return rowFlow == null ? scope : perRow(scope, rowFlow, sourceSteps, extraTokenSources, eventsPackage, takenIds);
+    }
+
+    /**
+     * Turns a built scope into the inside of a multi-instance subprocess (#9891). A row starts in a job
+     * of its own, so that it fails and is retried by itself; a delegate opens it - the record the steps
+     * work on becomes the row - and a row that is gone by then goes straight to the end. The end of the
+     * chain is a job of its own too: it counts the row as answered before the row's scope closes. A
+     * token running beside the row's own - the chain of a {@code timeout} - ends without counting, but
+     * in a job as well: two tokens ending in transactions of their own would each find the other still
+     * running, and nobody would end the step.
+     */
+    private static Scope perRow(Scope chain, StepIntent rowFlow, Map<String, String> sourceSteps, Set<String> extraTokenSources,
+            String eventsPackage, Set<String> takenIds) {
+        ProcessIntent process = chain.input()
+                                     .process();
+        String prefix = TaskForEachSupport.variablePrefix(rowFlow.getName());
+        String startId = freeId(prefix + "Start", takenIds);
+        String endId = freeId(prefix + "End", takenIds);
+        StepIntent open = requiredServiceTaskStep(freeId(prefix + "Open", takenIds),
+                eventsPackage + "." + RowFlowSupport.openHandler(process.getName(), rowFlow.getName()));
+        StepIntent found = new StepIntent();
+        found.setName(freeId(prefix + "Found", takenIds));
+        found.setKind("decision");
+        StepIntent done = new StepIntent();
+        done.setName(freeId(prefix + "Done", takenIds));
+        done.setKind(ROW_DONE);
+        done.getArgs()
+            .put(RowFlowSupport.STEP, prefix);
+
+        Set<String> besideTheRow = new HashSet<>(extraTokenSources);
+        besideTheRow.addAll(RowFlowSupport.timeoutOnlySteps(process.getSteps(), process.getSteps()
+                                                                                       .get(0)
+                                                                                       .getName()));
+        boolean endsBesideTheRow = false;
+        List<SequenceFlow> flows = new ArrayList<>();
+        flows.add(flow(startId, open.getName()));
+        flows.add(flow(open.getName(), found.getName()));
+        flows.add(new SequenceFlow("flow_" + found.getName() + "_then", found.getName(), endId, chain.input()
+                                                                                                     .keyVariable()
+                + " == null"));
+        for (SequenceFlow flow : chain.flows()) {
+            if (chain.startId()
+                     .equals(flow.source())) {
+                flows.add(new SequenceFlow("flow_" + found.getName() + "_default", found.getName(), flow.target(), null));
+            } else if (END_ID.equals(flow.target())) {
+                boolean beside = besideTheRow.contains(flow.source())
+                        || besideTheRow.contains(sourceSteps.getOrDefault(flow.source(), flow.source()));
+                endsBesideTheRow |= beside;
+                String target = beside ? endId : done.getName();
+                String id = flow.id()
+                                .equals("flow_" + flow.source() + "_" + END_ID) ? "flow_" + flow.source() + "_" + target : flow.id();
+                flows.add(new SequenceFlow(id, flow.source(), target, flow.condition()));
+            } else {
+                flows.add(flow);
+            }
+        }
+        flows.add(flow(done.getName(), endId));
+
+        List<StepIntent> steps = new ArrayList<>(List.of(open, found));
+        steps.addAll(chain.steps());
+        steps.add(done);
+        List<String> effectiveSteps = new ArrayList<>(List.of(startId, open.getName(), found.getName()));
+        for (String id : chain.effectiveSteps()) {
+            if (!chain.startId()
+                      .equals(id)
+                    && !END_ID.equals(id)) {
+                effectiveSteps.add(id);
+            }
+        }
+        effectiveSteps.add(done.getName());
+        effectiveSteps.add(endId);
+        return new Scope(chain.input(), steps, flows, effectiveSteps, startId, endId, chain.boundaryTimers(), chain.boundaryMessages(),
+                chain.boundaryErrors(), chain.targets(), chain.synchronousNodes(), null, endsBesideTheRow);
+    }
+
+    private static SequenceFlow flow(String source, String target) {
+        return new SequenceFlow("flow_" + source + "_" + target, source, target, null);
+    }
+
+    /** An element id nothing of the process carries yet, taken from now on. */
+    private static String freeId(String preferred, Set<String> taken) {
+        String id = preferred;
+        for (int suffix = 2; !taken.add(id); suffix++) {
+            id = preferred + suffix;
+        }
+        return id;
+    }
+
+    private static String render(ProcessIntent process, List<ScopeInput> inputs, Map<String, String> rolesByLowerName, String projectName,
+            String eventsPackage, Map<String, String> writerByTask, Map<String, String> setterByTask, String taskLabelCatalog,
+            Set<String> synchronousSetterNodes, Set<String> gatedSteps, Map<String, List<String>> completingActionsByForm,
+            Map<String, List<String>> writesByTask) {
+        Scope document =
+                scope(inputs.get(0), null, eventsPackage, writerByTask, setterByTask, synchronousSetterNodes, gatedSteps, Set.of());
+        Map<String, Scope> rows =
+                rowScopes(process, inputs, document, eventsPackage, writerByTask, setterByTask, synchronousSetterNodes, gatedSteps);
+        boolean hasAbort = !ProcessAbortSupport.statuses(process)
+                                               .isEmpty();
+        boolean hasErrorRoutes = !document.boundaryErrors()
+                                          .isEmpty()
+                || rows.values()
+                       .stream()
+                       .anyMatch(scope -> !scope.boundaryErrors()
+                                                .isEmpty());
+        ElementContext elements =
+                new ElementContext(rolesByLowerName, projectName, process.getName(), eventsPackage, completingActionsByForm, writesByTask);
         String processId = process.getName();
         StringBuilder sb = new StringBuilder(4096);
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -896,7 +1029,7 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         // process-instance id, so the compound name is for readability, not disambiguation). A timed
         // wait catches a timer, not a message.
         boolean hasEventWait = false;
-        for (StepIntent step : steps) {
+        for (StepIntent step : document.steps()) {
             if ("wait".equals(step.getKind()) && step.getName() != null && !ProcessWaitSupport.isTimed(step)) {
                 hasEventWait = true;
                 String message = ProcessWaitSupport.messageName(processId, step.getName());
@@ -909,7 +1042,7 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         }
         // The messages the endOn boundary events subscribe to - one per entry, correlated by its own
         // glue listener while the task waits.
-        for (BoundaryMessage message : boundaryMessages) {
+        for (BoundaryMessage message : document.boundaryMessages()) {
             sb.append("  <message id=\"")
               .append(escapeXmlAttribute(message.messageName()))
               .append("\" name=\"")
@@ -927,7 +1060,7 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         }
         // The error the onError boundary events catch - raised by the engine-bpm-flowable conversion
         // for a delegate's final failed attempt (a string contract, like ${JavaTask}).
-        if (!boundaryErrors.isEmpty()) {
+        if (hasErrorRoutes) {
             sb.append("  <error id=\"")
               .append(ProcessResilienceSupport.ERROR_ID)
               .append("\" name=\"")
@@ -950,38 +1083,120 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
           .append(escapeXmlAttribute(taskLabelCatalog))
           .append("\"></flowable:property>\n");
         sb.append("    </extensionElements>\n");
+        appendScopeElements(sb, document, rows, elements, hasEventWait);
+        if (hasAbort) {
+            appendAbortHandler(sb, processId, document.abortCleanup(), projectName, eventsPackage, clearsByStep(document, false));
+        }
+        writeSequenceFlows(sb, document.flows());
+        sb.append("  </process>\n");
+        appendBpmnDiagram(sb, processId, document, rows, hasAbort);
+        sb.append("</definitions>\n");
+        return sb.toString();
+    }
+
+    /** The scope each {@code forEach} step of the process runs once per row, by step. */
+    private static Map<String, Scope> rowScopes(ProcessIntent process, List<ScopeInput> inputs, Scope document, String eventsPackage,
+            Map<String, String> writerByTask, Map<String, String> setterByTask, Set<String> synchronousSetterNodes,
+            Set<String> gatedSteps) {
+        Map<String, Scope> rows = new LinkedHashMap<>();
+        if (inputs.size() == 1) {
+            return rows;
+        }
+        Set<String> takenIds = new HashSet<>(document.effectiveSteps());
+        takenIds.add(process.getName());
+        process.getSteps()
+               .forEach(step -> takenIds.add(step.getName()));
+        for (StepIntent step : document.steps()) {
+            if (!RowFlowSupport.isRowFlow(step)) {
+                continue;
+            }
+            for (ScopeInput input : inputs.subList(1, inputs.size())) {
+                if (StepEventSupport.step(input.process(), stringArg(step, RowFlowSupport.STEP)) != null) {
+                    rows.put(step.getName(),
+                            scope(input, step, eventsPackage, writerByTask, setterByTask, synchronousSetterNodes, gatedSteps, takenIds));
+                }
+            }
+        }
+        return rows;
+    }
+
+    /** What every element of a process is rendered with, whichever scope it is in. */
+    private record ElementContext(Map<String, String> rolesByLowerName, String projectName, String processName, String eventsPackage,
+            Map<String, List<String>> completingActionsByForm, Map<String, List<String>> writesByTask) {
+    }
+
+    private static void appendScopeElements(StringBuilder sb, Scope scope, Map<String, Scope> rows, ElementContext context,
+            boolean hasEventWait) {
+        Map<String, List<String>> clearsByStep = clearsByStep(scope, !END_ID.equals(scope.endId()));
         sb.append("    <startEvent id=\"")
-          .append(startId)
+          .append(escapeXmlAttribute(scope.startId()))
           .append("\"></startEvent>\n");
-        for (StepIntent step : steps) {
+        for (StepIntent step : scope.steps()) {
             if (step.getName() == null || step.getName()
                                               .isBlank()) {
                 continue;
             }
-            appendStepElement(sb, step, rolesByLowerName, projectName, processId, eventsPackage, access, clearsByStep, synchronousNodes,
-                    completingActionsByForm, writesByTask, hasEventWait);
+            if (rows.containsKey(step.getName())) {
+                appendRowFlow(sb, step, rows.get(step.getName()), context);
+                continue;
+            }
+            appendStepElement(sb, step, context.rolesByLowerName(), context.projectName(), context.processName(), context.eventsPackage(),
+                    scope.input()
+                         .access(),
+                    clearsByStep, scope.synchronousNodes(), context.completingActionsByForm(), context.writesByTask(), hasEventWait);
         }
-        for (BoundaryTimer timer : boundaryTimers) {
+        for (BoundaryTimer timer : scope.boundaryTimers()) {
             appendBoundaryTimer(sb, timer);
         }
-        for (BoundaryMessage message : boundaryMessages) {
+        for (BoundaryMessage message : scope.boundaryMessages()) {
             appendBoundaryMessage(sb, message);
         }
-        for (BoundaryError error : boundaryErrors) {
+        for (BoundaryError error : scope.boundaryErrors()) {
             appendBoundaryError(sb, error);
         }
         sb.append("    <endEvent id=\"")
-          .append(END_ID)
-          .append("\"></endEvent>\n");
-        if (hasAbort) {
-            appendAbortHandler(sb, processId, abortThenStep, projectName, eventsPackage, clearsByStep);
-        }
-        writeSequenceFlows(sb, flows);
-        sb.append("  </process>\n");
-        appendBpmnDiagram(sb, processId, effectiveSteps, flows, steps, boundaryTimers, boundaryMessages, boundaryErrors, hasAbort,
-                abortThenStep, targets);
-        sb.append("</definitions>\n");
-        return sb.toString();
+          .append(escapeXmlAttribute(scope.endId()))
+          .append(scope.endsInJob() ? "\" flowable:async=\"true\"></endEvent>\n" : "\"></endEvent>\n");
+    }
+
+    /**
+     * A chain run once per row: a parallel multi-instance subprocess over the rows the delegate before
+     * it published.
+     */
+    private static void appendRowFlow(StringBuilder sb, StepIntent step, Scope scope, ElementContext context) {
+        String prefix = escapeXmlAttribute(TaskForEachSupport.variablePrefix(step.getName()));
+        sb.append("    <subProcess id=\"")
+          .append(escapeXmlAttribute(step.getName()))
+          .append("\" name=\"")
+          .append(escapeXmlAttribute(IntentNaming.humanize(step.getName())))
+          .append("\">\n");
+        sb.append("      <multiInstanceLoopCharacteristics isSequential=\"false\" flowable:collection=\"${")
+          .append(prefix)
+          .append("Rows}\" flowable:elementVariable=\"")
+          .append(prefix)
+          .append("Row\"></multiInstanceLoopCharacteristics>\n");
+        appendScopeElements(sb, scope, Map.of(), context, false);
+        writeSequenceFlows(sb, scope.flows());
+        sb.append("    </subProcess>\n");
+    }
+
+    /**
+     * The expressions clearing declared vars ({@code clearAfter:}) once their step completes. A row
+     * empties its value instead of removing it: the variable is what keeps the row's steps from reading
+     * the process's.
+     */
+    private static Map<String, List<String>> clearsByStep(Scope scope, boolean perRow) {
+        Map<String, List<String>> clears = new LinkedHashMap<>();
+        ProcessResilienceSupport.clearsByStep(scope.input()
+                                                   .process())
+                                .forEach((step, variables) -> clears.put(step, variables.stream()
+                                                                                        .map(variable -> perRow
+                                                                                                ? "execution.setVariable('" + variable
+                                                                                                        + "', null)"
+                                                                                                : "execution.removeVariable('" + variable
+                                                                                                        + "')")
+                                                                                        .toList()));
+        return clears;
     }
 
     /**
@@ -1192,9 +1407,17 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
      * walk gets its own delegate inserted the same way, publishing the login the task binds to.
      * Original steps otherwise pass through untouched.
      */
-    private static AugmentedSteps augmentWithResolvers(String processName, List<StepIntent> steps, String eventsPackage,
-            List<Resolver> resolvers, List<FieldLoad> fieldLoads, List<TimerLoad> timerLoads, List<StepEventSupport.Emitter> stepEvents,
-            Map<String, String> ownFieldPascalCase, Map<String, String> writerByTask, Map<String, String> setterByTask) {
+    private static AugmentedSteps augmentWithResolvers(ScopeInput input, String rowsOf, String eventsPackage,
+            Map<String, String> writerByTask, Map<String, String> setterByTask) {
+        String processName = input.process()
+                                  .getName();
+        List<StepIntent> steps = input.process()
+                                      .getSteps();
+        List<Resolver> resolvers = input.resolvers();
+        List<FieldLoad> fieldLoads = input.fieldLoads();
+        List<TimerLoad> timerLoads = input.timerLoads();
+        List<StepEventSupport.Emitter> stepEvents = input.stepEvents();
+        Map<String, String> ownFieldPascalCase = input.ownFieldPascalCase();
         List<StepIntent> result = new ArrayList<>(steps.size());
         Map<String, List<String>> nodesByStep = new LinkedHashMap<>();
         for (StepIntent step : steps) {
@@ -1208,7 +1431,9 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
                                                   .equals(resolver.beforeStep())) {
                     // The task id is the lower-camel form of the handler so it matches the casing of the
                     // authored step ids; the delegate still resolves the PascalCase handler class.
-                    result.add(javaServiceTaskStep(IntentNaming.camelCase(resolver.handler()), eventsPackage + "." + resolver.handler()));
+                    // A resolver is named after what it reads, which several scopes of a process may.
+                    String id = rowsOf == null ? IntentNaming.camelCase(resolver.handler()) : rowsOf + resolver.handler();
+                    result.add(javaServiceTaskStep(id, eventsPackage + "." + resolver.handler()));
                 }
             }
             for (FieldLoad load : fieldLoads) {
@@ -1225,7 +1450,11 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
                     result.add(javaServiceTaskStep(IntentNaming.camelCase(load.handler()), eventsPackage + "." + load.handler()));
                 }
             }
-            if (step.getName() != null && ProcessAssigneeSupport.pathAssignee(step) != null) {
+            if (TaskForEachSupport.declaresForEach(step) || RowFlowSupport.isRowFlow(step)) {
+                // The rows are read, and the person each names resolved, when the step is entered (#9891).
+                String handler = TaskForEachSupport.rowsHandler(processName, step.getName());
+                result.add(requiredServiceTaskStep(IntentNaming.camelCase(handler), eventsPackage + "." + handler));
+            } else if (step.getName() != null && ProcessAssigneeSupport.pathAssignee(step) != null) {
                 // Walk the trigger record's relations to the person this task belongs to and publish
                 // their login, at task ENTRY - so a relation an earlier step of this very process set is
                 // already visible, which a start-time seeding (assignee: personal) could never see.
@@ -1367,6 +1596,17 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * A {@link #javaServiceTaskStep} that only prepares the steps after it. An operator can retry it
+     * but not pass it over: they would run without the rows, or on the document instead of the row.
+     */
+    private static StepIntent requiredServiceTaskStep(String name, String handlerFqn) {
+        StepIntent step = javaServiceTaskStep(name, handlerFqn);
+        step.getArgs()
+            .put(STEP_REQUIRED, true);
+        return step;
+    }
+
+    /**
      * A copy of the decision step whose {@code if} condition is rewritten to the resolved variables.
      */
     private static StepIntent rewriteDecision(StepIntent decision, List<Resolver> resolvers, Map<String, String> ownFieldPascalCase) {
@@ -1494,6 +1734,12 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
             case "parallelJoin":
                 appendParallelGateway(sb, step);
                 break;
+            case "branchMerge":
+                appendMergeGateway(sb, step);
+                break;
+            case ROW_DONE:
+                appendRowDone(sb, step);
+                break;
             case "end":
                 break;
             default:
@@ -1505,7 +1751,10 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         }
     }
 
-    /** The declared vars cleared once this step completes ({@code clearAfter}), or none. */
+    /**
+     * The expressions clearing the declared vars once this step completes ({@code clearAfter}), or
+     * none.
+     */
     private static List<String> clearsFor(StepIntent step, Map<String, List<String>> clearsByStep) {
         List<String> clears = step.getName() == null ? null : clearsByStep.get(step.getName());
         return clears == null ? List.of() : clears;
@@ -1517,10 +1766,10 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
      * the process history. Plain expression listeners - no delegate class to generate or load.
      */
     private static void appendClearVariableListeners(StringBuilder sb, List<String> clears) {
-        for (String variable : clears) {
-            sb.append("        <flowable:executionListener event=\"end\" expression=\"${execution.removeVariable('")
-              .append(escapeXmlAttribute(variable))
-              .append("')}\"></flowable:executionListener>\n");
+        for (String expression : clears) {
+            sb.append("        <flowable:executionListener event=\"end\" expression=\"${")
+              .append(expression)
+              .append("}\"></flowable:executionListener>\n");
         }
     }
 
@@ -1538,7 +1787,16 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
           .append(escapeXmlAttribute(IntentNaming.humanize(step.getName())))
           .append("\"");
         ProcessAssigneeSupport.PathAssignee pathAssignee = ProcessAssigneeSupport.pathAssignee(step);
-        if (pathAssignee != null) {
+        boolean perRow = TaskForEachSupport.declaresForEach(step);
+        String rowsOf = perRow ? TaskForEachSupport.variablePrefix(step.getName()) : null;
+        if (perRow && pathAssignee != null) {
+            // One task per person the rows name (#9891): the delegate before this task published their
+            // logins in the order of the rows. An empty one leaves the task to the candidate group.
+            sb.append(" flowable:assignee=\"${__assignees_")
+              .append(escapeXmlAttribute(rowsOf))
+              .append("[loopCounter]}\"");
+            appendCandidateGroups(sb, pathAssignee.fallback(), rolesByLowerName, candidateGroupsExtra);
+        } else if (pathAssignee != null) {
             // A relation walk off the trigger record: the delegate inserted before this task published
             // the resolved login into the variable bound here. Both attributes are emitted - the
             // candidate group is what keeps the task claimable when the walk resolved to nobody.
@@ -1612,6 +1870,15 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         sb.append("        <flowable:property name=\"taskWrites\" value=\"")
           .append(escapeXmlAttribute(String.join(",", writes)))
           .append("\"></flowable:property>\n");
+        if (perRow) {
+            // The step's answers are counted by the platform, over the rows published under this name,
+            // until one of the rules is met (#9891).
+            appendProperty(sb, "taskRows", rowsOf);
+            appendProperty(sb, "taskCompleteWhen", TaskForEachSupport.rule(step.getArgs()
+                                                                               .get(TaskForEachSupport.COMPLETE_WHEN)));
+            appendProperty(sb, "taskFailWhen", TaskForEachSupport.rule(step.getArgs()
+                                                                           .get(TaskForEachSupport.FAIL_WHEN)));
+        }
         if (ClaimSupport.declaresClaim(step)) {
             // onClaim / onUnclaim (#8461): the record moves while the task is claimed, so a completion
             // that never claimed it would decide over a record nothing froze - the platform refuses it.
@@ -1637,7 +1904,52 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
               .append(EARLY_MESSAGES_DISCARD)
               .append("\"></flowable:executionListener>\n");
         }
-        sb.append("      </extensionElements>\n    </userTask>\n");
+        sb.append("      </extensionElements>\n");
+        if (perRow) {
+            boolean sequential = Boolean.TRUE.equals(step.getArgs()
+                                                         .get(TaskForEachSupport.SEQUENTIAL));
+            sb.append("      <multiInstanceLoopCharacteristics isSequential=\"")
+              .append(sequential)
+              .append("\" flowable:collection=\"${")
+              .append(escapeXmlAttribute(rowsOf))
+              .append("Rows}\" flowable:elementVariable=\"")
+              .append(escapeXmlAttribute(rowsOf))
+              .append("Row\">\n        <completionCondition>${")
+              .append(escapeXmlAttribute(rowsOf))
+              .append("Decided}</completionCondition>\n      </multiInstanceLoopCharacteristics>\n");
+        }
+        sb.append("    </userTask>\n");
+    }
+
+    private static void appendProperty(StringBuilder sb, String name, String value) {
+        if (value != null) {
+            sb.append("        <flowable:property name=\"")
+              .append(name)
+              .append("\" value=\"")
+              .append(escapeXmlAttribute(value))
+              .append("\"></flowable:property>\n");
+        }
+    }
+
+    /**
+     * A step asked per row whose rule counts any answer completes on a refusal as readily as on an
+     * approval. That may be what the author means - "everybody has seen it" - so it is an advisory.
+     */
+    private static void reportUncountedActions(IntentGenerationContext context, ProcessIntent process,
+            Map<String, List<String>> completingActionsByForm) {
+        for (StepIntent step : process.getSteps()) {
+            if (!TaskForEachSupport.declaresForEach(step) || step.getArgs()
+                                                                 .get(TaskForEachSupport.FAIL_WHEN) != null) {
+                continue;
+            }
+            String rule = TaskForEachSupport.rule(step.getArgs()
+                                                      .get(TaskForEachSupport.COMPLETE_WHEN));
+            List<String> actions = completingActionsByForm.getOrDefault(stringArg(step, "form"), List.of());
+            if (rule != null && rule.startsWith("*:") && actions.size() > 1) {
+                context.addAdvisory("process [" + process.getName() + "] step [" + step.getName() + "] completeWhen counts every answer, "
+                        + "whichever of the actions " + actions + " it is - name the `action` it counts, or add a `failWhen`");
+            }
+        }
     }
 
     /**
@@ -1896,6 +2208,12 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
                   .append(escapeXmlAttribute(retryCycle))
                   .append("</flowable:failedJobRetryTimeCycle>\n");
             }
+            if (step.getArgs() != null && step.getArgs()
+                                              .containsKey(STEP_REQUIRED)) {
+                sb.append("        <flowable:property name=\"")
+                  .append(STEP_REQUIRED)
+                  .append("\" value=\"true\"></flowable:property>\n");
+            }
             appendClearVariableListeners(sb, clears);
             sb.append("      </extensionElements>\n");
         }
@@ -1994,8 +2312,11 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
      * delegate accepts: a {@code .ts}, {@code .js} or {@code .mjs} module, optionally followed by
      * {@code /<method>} or {@code /<Class>/<method>}. A string contract with that delegate's own
      * pattern, like the {@code ${JSTask}} literal - no module dependency.
+     *
+     * @param call the authored value
+     * @return whether it names a script
      */
-    private static boolean isScriptHandler(String call) {
+    public static boolean isScriptHandler(String call) {
         return SCRIPT_HANDLER.matcher(call.trim())
                              .matches();
     }
@@ -2083,6 +2404,27 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
           .append("\" name=\"")
           .append(escapeXmlAttribute(IntentNaming.humanize(step.getName())))
           .append("\"></parallelGateway>\n");
+    }
+
+    /**
+     * The exclusive gateway that collects a branch's several ways into its join ({@code branchMerge},
+     * #9882): it passes on whichever single token arrives, so the join sees the branch once.
+     */
+    private static void appendMergeGateway(StringBuilder sb, StepIntent step) {
+        sb.append("    <exclusiveGateway id=\"")
+          .append(escapeXmlAttribute(step.getName()))
+          .append("\"></exclusiveGateway>\n");
+    }
+
+    /** The job ending a row's chain (#9891): the platform counts the row before its scope closes. */
+    private static void appendRowDone(StringBuilder sb, StepIntent step) {
+        sb.append("    <serviceTask id=\"")
+          .append(escapeXmlAttribute(step.getName()))
+          .append("\" name=\"")
+          .append(escapeXmlAttribute(IntentNaming.humanize(step.getName())))
+          .append("\" flowable:async=\"true\" flowable:expression=\"${RowFlows.completed(execution, '")
+          .append(escapeXmlAttribute(stringArg(step, RowFlowSupport.STEP)))
+          .append("')}\"></serviceTask>\n");
     }
 
     private static void appendExclusiveGateway(StringBuilder sb, StepIntent step) {
@@ -2198,6 +2540,152 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         return flows;
     }
 
+    /**
+     * Gives every join exactly one incoming flow per branch of its fork (#9882). A parallel join waits
+     * for as many tokens as it has incoming flows, and a branch delivers one token - but a branch with
+     * several ways out (a decision rejoining from both arms, an {@code expire}, {@code endOn} or
+     * {@code onError} route) reaches the join along several flows, of which only one is ever taken, so
+     * the join waited for ever. Such a branch's flows are collected in an exclusive gateway of its own,
+     * and that gateway is the one flow into the join. The chain of a non-cancelling {@code timeout} is
+     * a token beside the branch's own, so its arrival ends at the end event instead of counting as the
+     * branch.
+     *
+     * @param flows every flow of the process
+     * @param forks the parallel forks
+     * @param regions the branch regions of the authored steps
+     * @param sourceSteps the authored step each node or boundary event belongs to
+     * @param extraTokenSources the nodes and authored steps whose token is not the branch's own
+     * @param steps the emitted steps, to which the merge gateways are added
+     * @param effectiveSteps the laid-out node ids, to which the merge gateways are added
+     * @return the flows with every join reached once per branch
+     */
+    private static List<SequenceFlow> convergeOncePerBranch(List<SequenceFlow> flows, List<ProcessParallelSupport.Fork> forks,
+            ProcessParallelSupport.Regions regions, Map<String, String> sourceSteps, Set<String> extraTokenSources, List<StepIntent> steps,
+            List<String> effectiveSteps) {
+        Map<String, String> forkByJoin = new HashMap<>();
+        for (ProcessParallelSupport.Fork fork : forks) {
+            forkByJoin.put(fork.joinId(), fork.forkId());
+        }
+        Set<SequenceFlow> extraTokens = new HashSet<>();
+        Map<SequenceFlow, String> mergeOf = new HashMap<>();
+        Map<String, List<SequenceFlow>> arrivalsByMerge = new LinkedHashMap<>();
+        for (SequenceFlow flow : flows) {
+            if (!forkByJoin.containsKey(flow.target())) {
+                continue;
+            }
+            String source = sourceSteps.getOrDefault(flow.source(), flow.source());
+            String branch = branchTowards(source, flow.target(), regions, forkByJoin);
+            if (extraTokenSources.contains(flow.source()) || extraTokenSources.contains(source)) {
+                extraTokens.add(flow);
+            } else if (branch != null) {
+                String merge = mergeId(flow.target() + "_" + branch.substring(branch.indexOf('/') + 1), steps);
+                arrivalsByMerge.computeIfAbsent(merge, key -> new ArrayList<>())
+                               .add(flow);
+                mergeOf.put(flow, merge);
+            }
+        }
+        List<SequenceFlow> converged = new ArrayList<>(flows.size());
+        for (SequenceFlow flow : flows) {
+            String merge = mergeOf.get(flow);
+            if (extraTokens.contains(flow)) {
+                // A decision's default flow keeps its id: the gateway's `default` attribute names it.
+                String id = flow.id()
+                                .endsWith("_default") ? flow.id() : "flow_" + flow.source() + "_" + END_ID;
+                converged.add(new SequenceFlow(id, flow.source(), END_ID, flow.condition()));
+            } else if (merge != null && arrivalsByMerge.get(merge)
+                                                       .size() > 1) {
+                converged.add(new SequenceFlow(flow.id(), flow.source(), merge, flow.condition()));
+            } else {
+                converged.add(flow);
+            }
+        }
+        for (Map.Entry<String, List<SequenceFlow>> arrivals : arrivalsByMerge.entrySet()) {
+            if (arrivals.getValue()
+                        .size() < 2) {
+                continue;
+            }
+            String merge = arrivals.getKey();
+            String join = arrivals.getValue()
+                                  .get(0)
+                                  .target();
+            StepIntent gateway = new StepIntent();
+            gateway.setName(merge);
+            gateway.setKind("branchMerge");
+            steps.add(gateway);
+            effectiveSteps.add(effectiveSteps.indexOf(join), merge);
+            converged.add(new SequenceFlow("flow_" + merge + "_" + join, merge, join, null));
+        }
+        return converged;
+    }
+
+    /**
+     * A merge gateway id no authored step already carries - two elements sharing an id fail the
+     * deployment.
+     */
+    private static String mergeId(String preferred, List<StepIntent> steps) {
+        String id = preferred;
+        for (int suffix = 2; stepByName(id, steps) != null; suffix++) {
+            id = preferred + suffix;
+        }
+        return id;
+    }
+
+    /**
+     * The branch of the join's fork a step lies in ({@code <fork>/<branch>}), climbing out of nested
+     * forks: a step of a nested branch belongs to the outer branch its fork lies in. {@code null} when
+     * the step lies in no branch of that fork.
+     */
+    private static String branchTowards(String step, String join, ProcessParallelSupport.Regions regions, Map<String, String> forkByJoin) {
+        String current = step;
+        while (current != null && regions.contains(current) && !join.equals(regions.joinOf(current))) {
+            current = forkByJoin.get(regions.joinOf(current));
+        }
+        return current != null && join.equals(regions.joinOf(current)) ? regions.branchByStep()
+                                                                                .get(current)
+                : null;
+    }
+
+    /**
+     * The authored step behind every node a flow can leave from: the delegates inserted around a step,
+     * a boundary event (its host task's step) and a join (its fork step).
+     */
+    private static Map<String, String> sourceSteps(Map<String, List<String>> nodesByStep, List<ProcessParallelSupport.Fork> forks,
+            List<BoundaryTimer> timers, List<BoundaryMessage> messages, List<BoundaryError> errors) {
+        Map<String, String> sources = new HashMap<>();
+        for (Map.Entry<String, List<String>> step : nodesByStep.entrySet()) {
+            for (String node : step.getValue()) {
+                sources.put(node, step.getKey());
+            }
+        }
+        for (ProcessParallelSupport.Fork fork : forks) {
+            sources.put(fork.joinId(), fork.forkId());
+        }
+        for (BoundaryTimer timer : timers) {
+            sources.put(timer.id(), sources.getOrDefault(timer.attachedTo(), timer.attachedTo()));
+        }
+        for (BoundaryMessage message : messages) {
+            sources.put(message.id(), sources.getOrDefault(message.attachedTo(), message.attachedTo()));
+        }
+        for (BoundaryError error : errors) {
+            sources.put(error.id(), sources.getOrDefault(error.attachedTo(), error.attachedTo()));
+        }
+        return sources;
+    }
+
+    /**
+     * What carries a token beside its branch's own: a non-cancelling {@code timeout} boundary and the
+     * steps only its chain reaches.
+     */
+    private static Set<String> extraTokenSources(ProcessIntent process, List<BoundaryTimer> timers) {
+        Set<String> sources = new HashSet<>(ProcessParallelSupport.timeoutOnlySteps(process.getSteps()));
+        for (BoundaryTimer timer : timers) {
+            if (!timer.cancelActivity()) {
+                sources.add(timer.id());
+            }
+        }
+        return sources;
+    }
+
     /** The kind of the step with the given id, or {@code null} when the id is not a declared step. */
     private static String kindOf(String stepId, List<StepIntent> steps) {
         StepIntent step = stepByName(stepId, steps);
@@ -2254,6 +2742,8 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
     private static final int FIRST_NODE_CENTER_X = 100;
     /** Horizontal distance between the centres of adjacent rank columns (task width 100 + gap). */
     private static final int COLUMN_PITCH = 180;
+    /** Width of a task's shape. */
+    private static final int TASK_WIDTH = 100;
     /** Y of the centre lane (lane offset 0); branches fan out above and below it. */
     private static final int CENTER_Y = 260;
     /** Vertical distance between adjacent lanes. */
@@ -2275,46 +2765,17 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
      * - the same shape a modeler draws by hand. The whole computation is a pure function of the step
      * graph, so re-generation stays byte-stable; the modeler re-routes on first manual edit.
      */
-    private static void appendBpmnDiagram(StringBuilder sb, String processId, List<String> effectiveIds, List<SequenceFlow> flows,
-            List<StepIntent> steps, List<BoundaryTimer> boundaryTimers, List<BoundaryMessage> boundaryMessages,
-            List<BoundaryError> boundaryErrors, boolean hasAbort, StepIntent abortCleanup, TargetResolver targets) {
-        // A boundary event has no column of its own - it rides its host task's border. For the layered
-        // layout its outgoing branch still needs a rank, so each boundary flow contributes a pseudo-flow
-        // from the HOST task to the branch target (the real boundary flow is invisible to the layout:
-        // its source is not a laid-out node). The real flow keeps its own edge, drawn from the boundary
-        // shape added after the layout.
-        List<SequenceFlow> layoutFlows = new ArrayList<>(flows);
-        for (BoundaryTimer timer : boundaryTimers) {
-            layoutFlows.add(new SequenceFlow(
-                    "layout_" + timer.id(), timer.attachedTo(), targets.resolve(timer.thenTarget(), targets.regions()
-                                                                                                           .joinOf(timer.attachedTo())),
-                    null));
-        }
-        for (BoundaryMessage message : boundaryMessages) {
-            layoutFlows.add(new SequenceFlow("layout_" + message.id(), message.attachedTo(),
-                    targets.resolve(message.nextTarget(), targets.regions()
-                                                                 .joinOf(message.attachedTo())),
-                    null));
-        }
-        for (BoundaryError error : boundaryErrors) {
-            layoutFlows.add(new SequenceFlow(
-                    "layout_" + error.id(), error.attachedTo(), targets.resolve(error.thenTarget(), targets.regions()
-                                                                                                           .joinOf(error.attachedTo())),
-                    null));
-        }
-        Map<String, int[]> bounds = layout(effectiveIds, layoutFlows, steps);
-        // Boundary shapes overlap the host task's bottom edge (the modeler convention), fanning left
-        // from the bottom-right corner when a task carries more than one boundary event.
-        Map<String, Integer> boundariesOnHost = new HashMap<>();
-        for (BoundaryTimer timer : boundaryTimers) {
-            placeBoundaryShape(bounds, boundariesOnHost, timer.id(), timer.attachedTo());
-        }
-        for (BoundaryMessage message : boundaryMessages) {
-            placeBoundaryShape(bounds, boundariesOnHost, message.id(), message.attachedTo());
-        }
-        for (BoundaryError error : boundaryErrors) {
-            placeBoundaryShape(bounds, boundariesOnHost, error.id(), error.attachedTo());
-        }
+    private static void appendBpmnDiagram(StringBuilder sb, String processId, Scope document, Map<String, Scope> rows, boolean hasAbort) {
+        // The inside of each per-row subprocess is laid out first: its extent is the size of its box.
+        Map<String, Map<String, int[]>> insides = new LinkedHashMap<>();
+        Map<String, int[]> boxes = new LinkedHashMap<>();
+        rows.forEach((step, scope) -> {
+            Map<String, int[]> inside = scopeBounds(scope, Map.of());
+            insides.put(step, inside);
+            boxes.put(step, extent(inside));
+        });
+        Map<String, int[]> bounds = scopeBounds(document, boxes);
+        placeRowFlows(bounds, boxes, hasAbort);
 
         sb.append("  <bpmndi:BPMNDiagram id=\"BPMNDiagram_")
           .append(escapeXmlAttribute(processId))
@@ -2324,13 +2785,108 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
           .append("\" id=\"BPMNPlane_")
           .append(escapeXmlAttribute(processId))
           .append("\">\n");
+        appendScopeShapes(sb, document, bounds, boxes.keySet());
+        rows.forEach((step, scope) -> {
+            // The children of an expanded subprocess carry absolute coordinates.
+            int[] box = bounds.get(step);
+            int[] extent = boxes.get(step);
+            Map<String, int[]> inside = new LinkedHashMap<>();
+            insides.get(step)
+                   .forEach((id, b) -> inside.put(id, new int[] {b[0] - extent[0] + box[0], b[1] - extent[1] + box[1], b[2], b[3]}));
+            appendScopeShapes(sb, scope, inside, Set.of());
+        });
+        if (hasAbort) {
+            appendAbortHandlerShapes(sb, processId, document.abortCleanup());
+        }
+        sb.append("    </bpmndi:BPMNPlane>\n");
+        sb.append("  </bpmndi:BPMNDiagram>\n");
+    }
+
+    /** The box around the shapes of a subprocess, with a margin: {@code [x, y, width, height]}. */
+    private static int[] extent(Map<String, int[]> bounds) {
+        int minX = Integer.MAX_VALUE;
+        int minY = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE;
+        int maxY = Integer.MIN_VALUE;
+        for (int[] b : bounds.values()) {
+            minX = Math.min(minX, b[0]);
+            minY = Math.min(minY, b[1]);
+            maxX = Math.max(maxX, b[0] + b[2]);
+            maxY = Math.max(maxY, b[1] + b[3]);
+        }
+        return new int[] {minX - BOX_MARGIN, minY - BOX_MARGIN, maxX - minX + 2 * BOX_MARGIN, maxY - minY + 2 * BOX_MARGIN};
+    }
+
+    /**
+     * Move the boxes of the per-row subprocesses below the rest of the process, one under the other: a
+     * box is as high as what it holds, so in a lane it would cover its neighbours.
+     */
+    private static void placeRowFlows(Map<String, int[]> bounds, Map<String, int[]> boxes, boolean hasAbort) {
+        int y = hasAbort ? ABORT_ROW_Y + 70 : 0;
+        for (Map.Entry<String, int[]> entry : bounds.entrySet()) {
+            if (!boxes.containsKey(entry.getKey())) {
+                y = Math.max(y, entry.getValue()[1] + entry.getValue()[3]);
+            }
+        }
+        for (String step : boxes.keySet()) {
+            int[] box = bounds.get(step);
+            box[1] = y + BOX_MARGIN;
+            y = box[1] + box[3];
+        }
+    }
+
+    /** The bounds of every element of a scope, its boundary events included. */
+    private static Map<String, int[]> scopeBounds(Scope scope, Map<String, int[]> boxes) {
+        TargetResolver targets = scope.targets();
+        // A boundary event has no column of its own - it rides its host task's border. For the layered
+        // layout its outgoing branch still needs a rank, so each boundary flow contributes a pseudo-flow
+        // from the HOST task to the branch target (the real boundary flow is invisible to the layout:
+        // its source is not a laid-out node). The real flow keeps its own edge, drawn from the boundary
+        // shape added after the layout.
+        List<SequenceFlow> layoutFlows = new ArrayList<>(scope.flows());
+        for (BoundaryTimer timer : scope.boundaryTimers()) {
+            layoutFlows.add(new SequenceFlow(
+                    "layout_" + timer.id(), timer.attachedTo(), targets.resolve(timer.thenTarget(), targets.regions()
+                                                                                                           .joinOf(timer.attachedTo())),
+                    null));
+        }
+        for (BoundaryMessage message : scope.boundaryMessages()) {
+            layoutFlows.add(new SequenceFlow("layout_" + message.id(), message.attachedTo(),
+                    targets.resolve(message.nextTarget(), targets.regions()
+                                                                 .joinOf(message.attachedTo())),
+                    null));
+        }
+        for (BoundaryError error : scope.boundaryErrors()) {
+            layoutFlows.add(new SequenceFlow(
+                    "layout_" + error.id(), error.attachedTo(), targets.resolve(error.thenTarget(), targets.regions()
+                                                                                                           .joinOf(error.attachedTo())),
+                    null));
+        }
+        Map<String, int[]> bounds = layout(scope.effectiveSteps(), layoutFlows, scope.steps(), scope.endId(), boxes);
+        // Boundary shapes overlap the host task's bottom edge (the modeler convention), fanning left
+        // from the bottom-right corner when a task carries more than one boundary event.
+        Map<String, Integer> boundariesOnHost = new HashMap<>();
+        for (BoundaryTimer timer : scope.boundaryTimers()) {
+            placeBoundaryShape(bounds, boundariesOnHost, timer.id(), timer.attachedTo());
+        }
+        for (BoundaryMessage message : scope.boundaryMessages()) {
+            placeBoundaryShape(bounds, boundariesOnHost, message.id(), message.attachedTo());
+        }
+        for (BoundaryError error : scope.boundaryErrors()) {
+            placeBoundaryShape(bounds, boundariesOnHost, error.id(), error.attachedTo());
+        }
+        return bounds;
+    }
+
+    private static void appendScopeShapes(StringBuilder sb, Scope scope, Map<String, int[]> bounds, Set<String> expanded) {
         for (Map.Entry<String, int[]> entry : bounds.entrySet()) {
             int[] b = entry.getValue();
             sb.append("      <bpmndi:BPMNShape bpmnElement=\"")
               .append(escapeXmlAttribute(entry.getKey()))
               .append("\" id=\"BPMNShape_")
               .append(escapeXmlAttribute(entry.getKey()))
-              .append("\">\n        <omgdc:Bounds height=\"")
+              .append(expanded.contains(entry.getKey()) ? "\" isExpanded=\"true\">\n" : "\">\n")
+              .append("        <omgdc:Bounds height=\"")
               .append(b[3])
               .append("\" width=\"")
               .append(b[2])
@@ -2340,7 +2896,7 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
               .append(b[1])
               .append("\"/>\n      </bpmndi:BPMNShape>\n");
         }
-        for (SequenceFlow flow : flows) {
+        for (SequenceFlow flow : scope.flows()) {
             int[] source = bounds.get(flow.source());
             int[] target = bounds.get(flow.target());
             if (source == null || target == null) {
@@ -2360,11 +2916,6 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
             }
             sb.append("      </bpmndi:BPMNEdge>\n");
         }
-        if (hasAbort) {
-            appendAbortHandlerShapes(sb, processId, abortCleanup);
-        }
-        sb.append("    </bpmndi:BPMNPlane>\n");
-        sb.append("  </bpmndi:BPMNDiagram>\n");
     }
 
     /** Place a boundary event's shape on its host task's bottom edge, fanning left per host. */
@@ -2377,6 +2928,8 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         bounds.put(id, new int[] {host[0] + host[2] - 15 - index * 40, host[1] + host[3] - 15, 31, 31});
     }
 
+    /** The margin inside a per-row subprocess's box, and above it. */
+    private static final int BOX_MARGIN = 40;
     /** Y of the abort event subprocess row, below the main flow's lanes. */
     private static final int ABORT_ROW_Y = 470;
 
@@ -2453,7 +3006,8 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
      * longest-path rank from the start event, lane by predecessor-barycentre within the column. The
      * returned map preserves {@code effectiveIds} order so the emitted shapes are byte-stable.
      */
-    private static Map<String, int[]> layout(List<String> effectiveIds, List<SequenceFlow> flows, List<StepIntent> steps) {
+    private static Map<String, int[]> layout(List<String> effectiveIds, List<SequenceFlow> flows, List<StepIntent> steps, String endId,
+            Map<String, int[]> boxes) {
         // Forward adjacency and predecessor lists, restricted to nodes that actually have a shape.
         Set<String> nodes = new LinkedHashSet<>(effectiveIds);
         Map<String, List<String>> predecessors = new LinkedHashMap<>();
@@ -2468,7 +3022,7 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
             }
         }
 
-        Map<String, Integer> rank = rankByLongestPath(effectiveIds, flows, nodes);
+        Map<String, Integer> rank = rankByLongestPath(effectiveIds, flows, nodes, endId);
         // Group nodes by rank in a stable (effectiveIds) order, then compress ranks to contiguous
         // columns so an empty rank leaves no visual gap.
         Map<Integer, List<String>> byRank = new java.util.TreeMap<>();
@@ -2476,10 +3030,18 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
             byRank.computeIfAbsent(rank.get(id), k -> new ArrayList<>())
                   .add(id);
         }
-        Map<Integer, Integer> columnOf = new HashMap<>();
-        int column = 0;
-        for (Integer r : byRank.keySet()) {
-            columnOf.put(r, column++);
+        Map<Integer, Integer> centerOf = new HashMap<>();
+        int center = FIRST_NODE_CENTER_X;
+        for (Map.Entry<Integer, List<String>> columnNodes : byRank.entrySet()) {
+            // The box of a per-row subprocess is wider than a task: its column grows by the difference.
+            int extra = columnNodes.getValue()
+                                   .stream()
+                                   .filter(boxes::containsKey)
+                                   .mapToInt(id -> Math.max(0, boxes.get(id)[2] - TASK_WIDTH))
+                                   .max()
+                                   .orElse(0);
+            centerOf.put(columnNodes.getKey(), center + extra / 2);
+            center += COLUMN_PITCH + extra;
         }
 
         // Lane assignment, one column at a time in rank order: sort a column's nodes by the average
@@ -2502,8 +3064,8 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
             if (bounds.containsKey(id)) {
                 continue;
             }
-            int[] size = nodeSize(id, startId, steps);
-            int centerX = FIRST_NODE_CENTER_X + columnOf.get(rank.get(id)) * COLUMN_PITCH;
+            int[] size = boxes.containsKey(id) ? new int[] {boxes.get(id)[2], boxes.get(id)[3]} : nodeSize(id, startId, endId, steps);
+            int centerX = centerOf.get(rank.get(id));
             int centerY = CENTER_Y + (int) Math.round(laneOf.get(id) * LANE_HEIGHT);
             bounds.put(id, new int[] {centerX - size[0] / 2, centerY - size[1] / 2, size[0], size[1]});
         }
@@ -2515,7 +3077,8 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
      * (bounded to {@code |nodes|} passes so a stray back edge cannot loop forever). The end event is
      * pinned to the deepest rank so nothing sits to its right.
      */
-    private static Map<String, Integer> rankByLongestPath(List<String> effectiveIds, List<SequenceFlow> flows, Set<String> nodes) {
+    private static Map<String, Integer> rankByLongestPath(List<String> effectiveIds, List<SequenceFlow> flows, Set<String> nodes,
+            String endId) {
         Map<String, Integer> rank = new HashMap<>();
         for (String id : effectiveIds) {
             rank.put(id, 0);
@@ -2543,7 +3106,7 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
                           .mapToInt(Integer::intValue)
                           .max()
                           .orElse(0);
-        rank.put(END_ID, deepest);
+        rank.put(endId, deepest);
         return rank;
     }
 
@@ -2580,22 +3143,23 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
     }
 
     /** Width/height of a node's shape by its element id / step kind. */
-    private static int[] nodeSize(String id, String startId, List<StepIntent> steps) {
+    private static int[] nodeSize(String id, String startId, String endId, List<StepIntent> steps) {
         if (startId.equals(id)) {
             return new int[] {30, 30};
         }
-        if (END_ID.equals(id)) {
+        if (endId.equals(id)) {
             return new int[] {28, 28};
         }
         StepIntent step = stepByName(id, steps);
         String kind = step == null ? "userTask" : step.getKind();
-        if ("decision".equalsIgnoreCase(kind) || "parallel".equalsIgnoreCase(kind) || "parallelJoin".equalsIgnoreCase(kind)) {
+        if ("decision".equalsIgnoreCase(kind) || "parallel".equalsIgnoreCase(kind) || "parallelJoin".equalsIgnoreCase(kind)
+                || "branchMerge".equalsIgnoreCase(kind)) {
             return new int[] {40, 40};
         }
         if ("wait".equalsIgnoreCase(kind)) {
             return new int[] {31, 31};
         }
-        return new int[] {100, 80};
+        return new int[] {TASK_WIDTH, 80};
     }
 
     private static StepIntent stepByName(String name, List<StepIntent> steps) {

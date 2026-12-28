@@ -207,7 +207,7 @@ public final class SetFieldSupport {
         List<Setter> setters = new ArrayList<>();
         Map<String, EntityIntent> byName = IntentEntities.byName(model);
         Map<String, String> compositionParents = IntentEntities.compositionParents(model);
-        for (ProcessIntent process : model.getProcesses()) {
+        for (ProcessIntent process : RowFlowSupport.scopes(model)) {
             String triggerEntity = TriggerSupport.triggerEntity(process);
             EntityIntent owner = triggerEntity == null ? null : byName.get(triggerEntity);
             if (owner == null) {

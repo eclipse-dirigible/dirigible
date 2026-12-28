@@ -48,6 +48,7 @@ import org.eclipse.dirigible.components.intent.generator.IntentGenerationContext
 import org.eclipse.dirigible.components.intent.generator.ReportItemsSupport;
 import org.eclipse.dirigible.components.intent.generator.CheckMessageParams;
 import org.eclipse.dirigible.components.intent.generator.CheckSupport;
+import org.eclipse.dirigible.components.intent.generator.RowFlowSupport;
 import org.eclipse.dirigible.components.intent.generator.SetFieldSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.NotificationSupport;
@@ -4880,7 +4881,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     private static boolean writesStatus(EntityIntent entity, RelationIntent status, IntentModel model,
             Map<String, List<String>> rollupOwnedStatuses) {
         String statusProperty = IntentNaming.pascalCase(status.getName());
-        for (ProcessIntent process : model.getProcesses()) {
+        for (ProcessIntent process : RowFlowSupport.scopes(model)) {
             if (!entity.getName()
                        .equals(TriggerSupport.triggerEntity(process))) {
                 continue;

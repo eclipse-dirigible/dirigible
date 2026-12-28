@@ -100,14 +100,15 @@ window.MonitoringOps = (() => {
       get('/services/bpm/bpm-processes/instance/' + encodeURIComponent(instanceId) + '/active'),
 
     /**
-     * Retry or skip the failed step of a stuck instance - the two management actions this shell
-     * allows. RETRY re-runs the dead-letter job; SKIP marks the step to be passed over and retries.
+     * Retry or skip a failed step of a stuck instance - the two management actions this shell allows.
+     * RETRY re-runs its dead-letter job; SKIP passes the step over.
      *
      * @param {string} instanceId the process instance
      * @param {string} action RETRY or SKIP
+     * @param {string} [jobId] the dead-letter job acted on; left out, RETRY repeats every failed step
      */
-    instanceAction: (instanceId, action) =>
-      App.services.api.post('/services/bpm/bpm-processes/instance/' + encodeURIComponent(instanceId), { action }, ABSOLUTE),
+    instanceAction: (instanceId, action, jobId) =>
+      App.services.api.post('/services/bpm/bpm-processes/instance/' + encodeURIComponent(instanceId), { action, jobId }, ABSOLUTE),
 
     /** JVM counters grouped by subject: { timestamp, groups: [{ title, items: [{ name, value, max }] }] }. */
     counts: () => get('/services/ide/monitoring/counts'),

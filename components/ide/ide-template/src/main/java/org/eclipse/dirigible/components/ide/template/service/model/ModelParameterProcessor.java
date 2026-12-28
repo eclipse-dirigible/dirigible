@@ -1401,9 +1401,10 @@ final class ModelParameterProcessor {
      * Derives {@code orderByHql}, the default row order of the generated list endpoint - the intent's
      * {@code orderBy:} (dirigible #7727), or, for a hand-modeled entity, the per-property
      * {@code dataOrderBy} the entity editor writes. Both say the same thing, so they resolve to one
-     * clause: {@code e.Number asc, e.Date desc}, the list and search queries append it verbatim. An
-     * entity declaring neither leaves no key, so those queries are emitted exactly as before and the
-     * rows come in whatever order the database returns them.
+     * clause: {@code e.Number asc, e.Date desc, e.Id asc}, the list and search queries append it
+     * verbatim. The primary key ends it unless it is declared already (dirigible #9890): rows with
+     * equal values would otherwise come in any order, and a page would not mean the same rows on every
+     * call. An entity declaring neither leaves no clause, and the templates order its rows by the key.
      *
      * @param entity the entity
      */
@@ -1428,6 +1429,13 @@ final class ModelParameterProcessor {
         }
         if (terms.isEmpty()) {
             return;
+        }
+        for (Map<String, Object> property : asMaps(entity.get("properties"))) {
+            String key = "e." + str(property, "name") + " ";
+            if (isTrue(property, "dataPrimaryKey") && terms.stream()
+                                                           .noneMatch(term -> term.startsWith(key))) {
+                terms.add(key + "asc");
+            }
         }
         entity.put("orderByHql", String.join(", ", terms));
         // ...and the same order as a Criteria chain, for the scoped surfaces, which list through one.
@@ -2117,6 +2125,8 @@ final class ModelParameterProcessor {
             periodLock.put("entity", register.get("name"));
             periodLock.put("entityClass", registerPackage + str(register, "name") + "Entity");
             periodLock.put("repositoryClass", registerPackage + str(register, "name") + "Repository");
+            // The covering periods are share-locked by a write judged against them (#9884).
+            periodLock.put("keyProperty", primaryKeyName(register));
             periodLock.put("startProperty", str(register, "periodStartProperty"));
             periodLock.put("endProperty", str(register, "periodEndProperty"));
             periodLock.put("statusProperty", str(register, "periodStatusProperty"));

@@ -4,12 +4,30 @@ package gen.${javaGenFolderName}.api.${javaPerspectiveName};
 ## Duplicate creates through the same method and brings its own lines, so it asks for no copy.
 #set($createSave = "repository.save(entity)")
 #if($createItemsHandler)#set($createSave = "copyingItems ? gen.events.${javaGenFolderName}.${createItemsHandler}.create(entity, repository::save) : repository.save(entity)")#end
+## The master's lock and the closed period are judged again inside the save's own unit, after locking
+## the rows they read (#9884).
+#if($masterLock || $periodLock)#set($createSave = "createUnderLock(entity, () -> ${createSave})")#end
 ## The refusals resolve their sentence and the names they quote from the model's catalog (#8775); a
 ## context rendered without one refuses in the default language, naming the entities by their names.
 #set($catalogJava = "null")
 #if($messageCatalogJava)#set($catalogJava = $messageCatalogJava)#end
 #if(!$entityRefusalLabelJava)#set($entityRefusalLabelJava = 'new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("' + $name + '", null)')#end
 #macro(lockRefusalLabel $level)#if($level.labelJava)${level.labelJava}#{else}new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("${level.entity}", null)#end#end
+## Share-locks the periods of a register covering a date (#9884): the close waits for the write judged
+## against them, while writes into the same period do not wait for each other. A register of another
+## model is asked at runtime and has nothing here to lock.
+#macro(lockPeriodsCovering $lock $date)
+#if(!$lock.foreignModel)
+        if (${date} != null) {
+            ${lock.repositoryClass} periods = new ${lock.repositoryClass}();
+            for (${lock.entityClass} period : periods.findAll(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
+                                                                                   .le("${lock.startProperty}", ${date})
+                                                                                   .ge("${lock.endProperty}", ${date}))) {
+                periods.lockForShare(period.${lock.keyProperty});
+            }
+        }
+#end
+#end
 ## A field a calculated action derives that a caller may also send (#9079): the request's own value
 ## for one is judged by the hard checks beside the derived one. The predicate is the one that builds
 ## actionDerivedOnCreate / actionDerivedOnUpdate in Repository.java.template: keep the two in step.
@@ -206,10 +224,14 @@ public class ${name}Controller {
             result = repository.findWhere("e.${masterEntityId} = :${masterEntityId}", params, "#if($orderByHql)${orderByHql}#{else}e.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end#end",
                     limit != null ? limit.intValue() : -1, actualOffset);
         } else {
-            result = repository.findAll(actualLimit, actualOffset#if($orderByHql), "${orderByHql}"#end);
+            // Always ordered, by the key at the end (dirigible #9890): without an order an edited row may move
+            // to another page, and a reader that walks the pages misses a record or gets one twice.
+            result = repository.findAll(actualLimit, actualOffset, "#if($orderByHql)${orderByHql}#{else}e.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end#end");
         }
 #else
-        List<${name}Entity> result = repository.findAll(actualLimit, actualOffset#if($orderByHql), "${orderByHql}"#end);
+        // Always ordered, by the key at the end (dirigible #9890): without an order an edited row may move
+        // to another page, and a reader that walks the pages misses a record or gets one twice.
+        List<${name}Entity> result = repository.findAll(actualLimit, actualOffset, "#if($orderByHql)${orderByHql}#{else}e.#foreach($property in $properties)#if($property.dataPrimaryKey)${property.name}#end#end#end");
 #end
 #if($collectionColumns)
         fillCollectionColumns(result);
@@ -1238,7 +1260,11 @@ public class ${name}Controller {
             entity.StoragePath = stored.path();
             entity.Uuid = stored.uuid();
             entity.${masterEntityId} = ${masterEntityId};
+#if($masterLock || $periodLock)
+            uploaded.add(createUnderLock(entity, () -> repository.save(entity)));
+#else
             uploaded.add(repository.save(entity));
+#end
         }
         return uploaded;
     }
@@ -1281,9 +1307,14 @@ public class ${name}Controller {
 #if($systemWritten)
         refuseSystemWritten("updated");
 #end
-#set($lockedUpdate = $workflowStatusProperty || $immutableStatusProperty)
+#set($lockedUpdate = $workflowStatusProperty || $immutableStatusProperty || $masterLock || $periodLock)
+#if($lockedUpdate && $needsRoles)
+        // Asked before the row is locked, so a caller without the role never waits on it (#9884).
+        checkPermissions("write");
+#end
 #if($lockedUpdate)
-        // The record is locked for the whole request (#8109): the checks below compare the payload with
+        // The record is locked for the whole request (#8109), and so are the master and the periods its
+        // locks read (#9884, in updateLocked): the checks below compare the payload with
         // the STORED status - the one the workflow owns, the one immutableWhen reads - and a stored row
         // read without the lock is a snapshot. A process step committing between that read and the
         // write (Resolve moving a ticket out of IN PROCESS) was reverted by a PUT carrying back the
@@ -1314,6 +1345,12 @@ public class ${name}Controller {
 #end
 #if($needsRoles)
         checkPermissions("write");
+#end
+#if($masterLock || $periodLock)
+        // What the master's lock and the period lock read is locked before they read it (#9884): the
+        // stored row's master and periods, and the ones the payload moves it into.
+        lockWhatTheLocksRead(repository.findOne(id).orElse(null));
+        lockWhatTheLocksRead(entity);
 #end
 #if($immutableStatusProperty || $immutableAlways || $periodLock)
         requireMutable(id);
@@ -1470,7 +1507,21 @@ public class ${name}Controller {
                                        .orElse(null);
 #end
         try {
+#if($masterLock || $periodLock)
+            // The checks above read the master and the period without a lock; judged again under it
+            // in the delete's own unit (#9884).
+            org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+                repository.lockForUpdate(id);
+#if($immutableStatusProperty || $immutableAlways)
+                requireMutable(id);
+#end
+                requireWritableUnderLock(repository.findOne(id).orElse(null));
+                repository.deleteById(id);
+                return null;
+            });
+#else
             repository.deleteById(id);
+#end
 #if($attachmentEntity)
             if (storagePath != null) {
                 org.eclipse.dirigible.sdk.cms.Attachments.delete(storagePath);
@@ -2222,7 +2273,79 @@ public class ${name}Controller {
     }
 
 #end
+#if($masterLock || $periodLock)
+    // The master's lock and the closed period judged inside the write's own unit (#9884). The early
+    // checks read the ${name}'s master and period without a lock, so an approval or a period close
+    // committing between that read and the write let a line into a document nobody approved. Under the
+    // lock the move either committed before these reads - and the write is refused with the same 409 -
+    // or waits for this write and lands after it.
+    private ${name}Entity createUnderLock(${name}Entity entity, java.util.function.Supplier<${name}Entity> save) {
+        return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> {
+            requireWritableUnderLock(entity);
+            return save.get();
+        });
+    }
+
+    private void requireWritableUnderLock(${name}Entity row) {
+        if (row == null) {
+            return;
+        }
+        lockWhatTheLocksRead(row);
 #if($masterLock)
+        requireMasterMutable(row.${masterLock.fkProperty});
+#end
+#if($periodLock)
+        requirePeriodOpen(row.${periodLock.dateProperty});
+#end
+    }
+
+    // The master and every ancestor are locked for update, as a line's own save locks its header - a
+    // share lock there would deadlock two lines upgrading it. The periods are share-locked.
+    private void lockWhatTheLocksRead(${name}Entity row) {
+        if (row == null) {
+            return;
+        }
+#if($masterLock)
+        lockMasterChain(row.${masterLock.fkProperty});
+#end
+#if($periodLock)
+#lockPeriodsCovering($periodLock "row.${periodLock.dateProperty}")
+#end
+    }
+
+#end
+#if($masterLock)
+    private void lockMasterChain(${masterLock.fkJavaClass} masterId) {
+        if (masterId == null || !masterRepository.lockForUpdate(masterId)) {
+            return;
+        }
+#if($masterLock.period || $masterLock.ancestors.size() > 0)
+        ${masterLock.entityClass} master = masterRepository.findOne(masterId).orElseThrow();
+#end
+#if($masterLock.period)
+#lockPeriodsCovering($masterLock.period "master.${masterLock.period.dateProperty}")
+#end
+#foreach($ancestor in $masterLock.ancestors)
+#set($ancestorIndex = $foreach.count)
+#if($ancestorIndex == 1)
+#set($belowRow = "master")
+#else
+#set($belowIndex = $ancestorIndex - 1)
+#set($belowRow = "ancestor${belowIndex}")
+#end
+        ${ancestor.repositoryClass} ancestors${ancestorIndex} = new ${ancestor.repositoryClass}();
+        if (${belowRow}.${ancestor.fkProperty} == null || !ancestors${ancestorIndex}.lockForUpdate(${belowRow}.${ancestor.fkProperty})) {
+            return;
+        }
+#if($ancestor.period || $foreach.hasNext)
+        ${ancestor.entityClass} ancestor${ancestorIndex} = ancestors${ancestorIndex}.findOne(${belowRow}.${ancestor.fkProperty}).orElseThrow();
+#end
+#if($ancestor.period)
+#lockPeriodsCovering($ancestor.period "ancestor${ancestorIndex}.${ancestor.period.dateProperty}")
+#end
+#end
+    }
+
     // Inherited immutability: this ${name} is a line of a ${masterLock.entity}, and its writes
     // recompute that document's totals - so while the document is locked its lines are locked with it,
     // which is what the generated UI already shows (no Add, no row actions). Declare

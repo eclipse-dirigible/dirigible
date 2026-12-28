@@ -48,7 +48,8 @@ import org.slf4j.LoggerFactory;
  * hand, or declared by an earlier version of the model - is never dropped, and neither is one that
  * differs from its declaration. A declared index is not created when the table is already indexed
  * by its columns, in its order, under any name: by a live index that leads with them (unique or
- * not), or by a key of the model that does.
+ * not), or by a key of the model that does. An entry of {@code indexes} with {@code unique: true}
+ * is such a key and not a plain index, see {@link DeclaredUniqueKeys}.
  */
 public final class TableIndexes {
 
@@ -193,7 +194,7 @@ public final class TableIndexes {
 
     /**
      * The column lists the model's own keys index: the primary key, every unique column and every
-     * composite unique key. The database keeps an index for each, so a declared index they lead is not
+     * declared unique key. The database keeps an index for each, so a declared index they lead is not
      * created beside it.
      */
     private static List<List<String>> modelKeys(Table tableModel) {
@@ -214,12 +215,10 @@ public final class TableIndexes {
                 keys.add(canonical(constraints.getPrimaryKey()
                                               .getColumns()));
             }
-            if (constraints.getUniqueIndexes() != null) {
-                for (TableConstraintUnique unique : constraints.getUniqueIndexes()) {
-                    if (unique.getColumns() != null) {
-                        keys.add(canonical(unique.getColumns()));
-                    }
-                }
+        }
+        for (TableConstraintUnique unique : DeclaredUniqueKeys.of(tableModel)) {
+            if (unique.getColumns() != null) {
+                keys.add(canonical(unique.getColumns()));
             }
         }
         return keys;
@@ -266,7 +265,7 @@ public final class TableIndexes {
         return columns;
     }
 
-    private static List<String> canonical(String[] columns) {
+    static List<String> canonical(String[] columns) {
         return Arrays.stream(columns)
                      .map(TableIndexes::canonical)
                      .toList();

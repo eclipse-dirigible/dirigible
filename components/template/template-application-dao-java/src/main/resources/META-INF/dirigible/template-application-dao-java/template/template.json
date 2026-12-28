@@ -2,6 +2,7 @@
     "name": "Application - DAO - Java",
     "description": "Application with DAO (Java)",
     "extension": "model",
+    "model": "entity-java",
     "sources": [
         {
             "location": "/template-application-dao-java/data/Repository.java.template",

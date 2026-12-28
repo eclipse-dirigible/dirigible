@@ -123,8 +123,11 @@ class TenantProvisioningEndpoint extends BaseEndpoint {
      *
      * @param tenantId the tenant id
      * @param parameter the requested status
-     * @return 200 with the tenant; 409 for a tenant that is neither provisioned nor suspended, 404 for
-     *         an unknown one, 400 for an invalid id, the default tenant or another status
+     * @return 200 with the tenant; 409 for a tenant that is neither provisioned nor suspended, while
+     *         another change of its status runs, and for a suspend that a resume superseded; 500 when
+     *         something of the tenant could not be stopped, for one because a process step did not end
+     *         in time, and repeating the call goes on; 404 for an unknown tenant, 400 for an invalid
+     *         id, the default tenant or another status
      */
     @PutMapping("/{tenantId}/status")
     ResponseEntity<TenantProvisioningState> changeTenantStatus(@PathVariable("tenantId") String tenantId,

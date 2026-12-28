@@ -2,6 +2,7 @@
     "name": "Generator from Mapping Model",
     "description": "Mapping Model Generator Template",
     "extension": "mapping",
+    "model": "mapping-source",
     "sources": [
         {
             "location": "/template-mapping-javascript/mapper.ts.template",

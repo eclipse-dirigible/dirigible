@@ -81,6 +81,32 @@ class CalculatedFormulasTest {
     }
 
     @Test
+    void aFunctionTakesTheArgumentsItDeclares() {
+        for (String formula : List.of("min(Net, VAT, Price)", "max(Net, VAT, Price, 0)", "min(Net)", "round(Net)", "round(Net, 2)",
+                "abs(min(Net, VAT, Price))", "ceil((Net + VAT) * 2)", "daysBetween(StartDate, EndDate) + 1",
+                "round (max(Net, abs(VAT), 1), 2)")) {
+            assertThat(FormulaFunctions.wrongArgumentCounts(formula)).as(formula)
+                                                                     .isEmpty();
+        }
+        assertThat(FormulaFunctions.wrongArgumentCounts("round(Net, 2, 5)")).containsExactly("[round] takes 1 or 2 arguments, not 3");
+        assertThat(FormulaFunctions.wrongArgumentCounts("2 * abs(Net, VAT)")).containsExactly("[abs] takes 1 argument, not 2");
+        assertThat(FormulaFunctions.wrongArgumentCounts("max( )")).containsExactly("[max] takes at least 1 argument, not 0");
+        assertThat(FormulaFunctions.wrongArgumentCounts("min(floor(Net, 2), monthsBetween(StartDate))")).containsExactly(
+                "[floor] takes 1 argument, not 2", "[monthsBetween] takes 2 arguments, not 1");
+    }
+
+    @Test
+    void aWrongNumberOfArgumentsIsRefusedNamingTheEntityTheFieldAndTheFunction() {
+        Map<String, Object> gross = calculated("Gross", "round(entity.Net, 2, 5)");
+        Map<String, Object> lowest = calculated("Lowest", "min(Net, VAT, Gross)");
+
+        assertThatThrownBy(() -> CalculatedFormulas.resolve(List.of(entity("Invoice", gross, lowest, plain("Net"),
+                plain("VAT"))))).isInstanceOf(IllegalArgumentException.class)
+                                .hasMessageContaining("- Invoice.Gross: round(entity.Net, 2, 5) - [round] takes 1 or 2 arguments, not 3")
+                                .hasMessageNotContaining("Invoice.Lowest");
+    }
+
+    @Test
     void aFormulaAJavaActionReplacesIsNotChecked() {
         Map<String, Object> number = calculated("Number", "new NumberGeneratorService().generateByType('Invoice')");
         number.put("calculatedActionOnCreate", "custom.InvoiceNumber");

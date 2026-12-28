@@ -76,6 +76,18 @@ public interface Synchronizer<A extends Artefact, ID> {
     }
 
     /**
+     * Brings the stored artefacts of an unchanged definition in line with its file, before they are
+     * retrieved in place of a parse. The rows are a copy of the file, and may hold more than it
+     * declares: an earlier release did not remove what left the file. When it fails, nothing is
+     * attempted from the rows until it succeeds: they may hold what the file dropped.
+     *
+     * @param location the definition location
+     * @param content the definition file's own content, which the stored artefacts were parsed from
+     * @throws ParseException the refusal of the file, which an earlier release accepted
+     */
+    default void followFile(String location, byte[] content) throws ParseException {}
+
+    /**
      * Retrieve all the processed artefacts by the definition location.
      *
      * @param location the location
@@ -109,11 +121,22 @@ public interface Synchronizer<A extends Artefact, ID> {
     void cleanup(A artefact);
 
     /**
+     * Whether the file of the artefact no longer declares it, although it is still there. Such an
+     * artefact is cleaned up like one whose file is gone.
+     *
+     * @param artefact the artefact
+     * @return true, if the artefact is only registered until it is cleaned up
+     */
+    default boolean isRetired(A artefact) {
+        return false;
+    }
+
+    /**
      * Whether the last {@link #cleanup(Artefact)} of the artefact was refused by a collaborator, so the
      * artefact stays registered, {@code FAILED} with the reason. The cleanup is then attempted again:
      * in the same pass once another artefact is cleaned up, and by the retry of the failed artefacts.
      *
-     * @param artefact the artefact whose source is gone
+     * @param artefact the artefact whose source is gone or no longer declares it
      * @return true, if the artefact is still registered because its cleanup was refused
      */
     default boolean isCleanupRefused(A artefact) {

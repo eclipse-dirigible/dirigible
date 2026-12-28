@@ -18,7 +18,10 @@ import org.eclipse.dirigible.components.engine.bpm.BpmProvider;
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.ResilientActivityBehaviorFactory;
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.EarlyMessageJobHandler;
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.ResilientClassDelegateFactory;
+import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.SelfCaughtErrorGuard;
+import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.TimerRoundAttempts;
 import org.eclipse.dirigible.components.engine.bpm.flowable.diagram.DirigibleProcessDiagramGenerator;
+import org.eclipse.dirigible.components.engine.bpm.flowable.shape.BpmnShapeCorrections;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.RecordsUnitOfWork;
 import org.eclipse.dirigible.engine.java.runtime.ClientClassLoaderHolder;
 import org.flowable.engine.ProcessEngine;
@@ -118,6 +121,10 @@ public class BpmFlowableConfig {
         applyJobLockTimes(config);
         // A job always releases its process instance, also when the instance changed under it (#9710).
         InstanceReleasingAsyncRunnable.register(config);
+        // An item of a multi-instance step whose job failed stays open until it has run (#9900).
+        MultiInstanceFailedJobCommandFactory.register(config);
+        // Runs the shapes the engine accepts and then runs wrongly as the BPMN says (#9899, #9903).
+        BpmnShapeCorrections.register(config);
         config.setApplicationContext(applicationContext);
 
         config.setProcessDiagramGenerator(new DirigibleProcessDiagramGenerator());
@@ -148,6 +155,10 @@ public class BpmFlowableConfig {
         // later.
         ResilientClassDelegateFactory classDelegateFactory = new ResilientClassDelegateFactory();
         config.setActivityBehaviorFactory(new ResilientActivityBehaviorFactory(classDelegateFactory));
+        // An error event subprocess never catches its own error, which would repeat without end (#9901).
+        SelfCaughtErrorGuard.register(config);
+        // Each round of a repeating timer starts with all its attempts (#9902).
+        TimerRoundAttempts.register(config);
 
         // The same ClassDelegate seam for the listener path: Flowable builds its own
         // DefaultListenerFactory carrying a stock DefaultClassDelegateFactory, so a flowable:class
@@ -157,12 +168,17 @@ public class BpmFlowableConfig {
         config.setListenerFactory(new DefaultListenerFactory(classDelegateFactory));
 
         // Delivers a message that reached an instance before its catch event subscribed, once the
-        // arming has committed (EarlyMessages, #8106).
-        config.setCustomJobHandlers(List.of(new EarlyMessageJobHandler()));
+        // arming has committed (EarlyMessages, #8106), and ends the flow of a deleted row (RowFlows,
+        // #9891).
+        config.setCustomJobHandlers(List.of(new EarlyMessageJobHandler(), new RowWithdrawalJobHandler()));
 
         // A completion takes the task's row lock before the process moves on from the task, so a
         // concurrent completion of the same task fails before its service steps write anything (#8547).
         TaskCompletionLock.register(config);
+
+        // The answers of a task asked once per row are counted together, under a lock of their own that
+        // is taken before the task's (#9891).
+        TaskRowsAnswers.register(config);
 
         // A completion's steps write the application's records as one unit, so a step refusing further
         // on takes back the writes made before it - the task form's editable fields among them (#8962).

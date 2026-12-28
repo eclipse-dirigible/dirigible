@@ -29,10 +29,10 @@ The full Selenide UI suite takes ~1.5h per database, so it does not run on every
 `mvn clean install -P integration-tests -Dit.groups="(!ui | smoke) & !upgrade & !perf"`
 
 - The tag expression selects the HTTP-level ITs (untagged, so `!ui`) plus the few UI journeys explicitly marked `@Tag("smoke")`. One of them is a full clone, generate and validate app lifecycle: `IntentEditorLoadsIT`, the intent Generate flow.
-- That is ~173 classes and ~90 min of test time. Each IT class boots its own Spring context, in one shared JVM since #7868.
-- The set runs as four `smoke-tests (k/4)` jobs, each adding `-Dit.partition=k/4`, with `timeout-minutes: 60` per partition. It is the same `ClassPartitionFilter` hash partition as the `api` shard: disjoint and complete by construction. In one job the set took 96-134 min.
-- A `smoke-tests` job that fails unless all four passed is the gate's single check.
-- When a partition nears its cap, go to `/5` rather than shrinking the smoke set. Keep the smoke-tagged UI set small all the same.
+- That is ~437 classes and ~171 min of test time (December 2026). Each IT class boots its own Spring context, in one shared JVM since #7868.
+- The set runs as five `smoke-tests (k/5)` jobs, each adding `-Dit.partition=k/5`, with `timeout-minutes: 60` per partition. It is the same `ClassPartitionFilter` hash partition as the `api` shard: disjoint and complete by construction. As four jobs, the slowest reached the cap on a slow runner.
+- A `smoke-tests` job that fails unless all five passed is the gate's single check.
+- When a partition nears its cap, add partitions rather than shrinking the smoke set. The hash decides the balance, so simulate the new count on the class times of a recent run first: six would have been no better than five. Keep the smoke-tagged UI set small all the same.
 
 The gate also runs **`changed-its`**: the `*IT` classes the PR adds or changes (and the IT a changed fixture folder is named after), by name and whatever their tag, once on H2 and once on PostgreSQL (#9742). So a PR's own new browser IT or PostgreSQL-sensitive IT no longer runs for the first time on master. No changed IT, no run; `upgrade` and `perf` classes stay with their own jobs. It does not find the ITs a change reaches without touching them - those are still yours to run by name.
 

@@ -1,0 +1,55 @@
+package gen.events.${javaGenFolderName};
+
+import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
+import org.eclipse.dirigible.sdk.bpm.TaskRows;
+import org.flowable.engine.delegate.DelegateExecution;
+import org.flowable.engine.delegate.JavaDelegate;
+
+import gen.${javaGenFolderName}.data.${javaRowPerspective}.${rowEntity}Entity;
+import gen.${javaGenFolderName}.data.${javaRowPerspective}.${rowEntity}Repository;
+
+/**
+ * Reads the ${rowEntity} rows the ${step} task of the ${process} process is asked for, with the login
+ * '${path}' names on each - one task per person. Generated from the intent .glue file - do not edit;
+ * it is re-generated with the application.
+ * <p>
+ * Runs as a BPMN service task (flowable:delegateExpression="\${JavaTask}") right before the task, so
+ * the rows are the ones that exist when the step is entered: a row added later is not asked. A row
+ * that resolves to nobody - a null hop, a missing record, a blank identity - is asked through the
+ * task's candidate group.
+ */
+public class ${handler} implements JavaDelegate {
+
+    @Override
+    public void execute(DelegateExecution execution) {
+        java.util.Map<Number, String> loginByRow = new java.util.LinkedHashMap<>();
+        Object ownerKey = execution.getVariable("${ownerKeyProperty}");
+        if (ownerKey instanceof Number) {
+            for (${rowEntity}Entity row : new ${rowEntity}Repository().findAll(Criteria.create()
+                                                                                       .eq("${rowFkProperty}", ((Number) ownerKey).${ownerKeyAccessor}())
+                                                                                       .orderByAsc("${rowKeyProperty}"))) {
+                loginByRow.put(row.${rowKeyProperty}, login(row));
+            }
+        }
+        TaskRows.publish(execution, "${variablePrefix}", loginByRow);
+    }
+
+    private static String login(${rowEntity}Entity row) {
+        Object fk = row.${firstFkProperty};
+#foreach($hop in $hops)
+        if (fk == null) {
+            return null;
+        }
+        ${hop.entityClass} ${hop.local} = new ${hop.repositoryClass}().findById(fk);
+        if (${hop.local} == null) {
+            return null;
+        }
+#if($hop.nextFkProperty != "")
+        fk = ${hop.local}.${hop.nextFkProperty};
+#end
+#end
+        Object identity = ${identityLocal}.${identityProperty};
+        return identity == null || String.valueOf(identity)
+                                         .isBlank() ? null : String.valueOf(identity);
+    }
+}

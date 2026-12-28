@@ -23,7 +23,7 @@ import org.eclipse.dirigible.components.data.structures.domain.TableConstraintCh
 import org.eclipse.dirigible.components.data.structures.domain.TableConstraintForeignKey;
 import org.eclipse.dirigible.components.data.structures.domain.TableConstraintPrimaryKey;
 import org.eclipse.dirigible.components.data.structures.domain.TableConstraintUnique;
-import org.eclipse.dirigible.components.data.structures.domain.TableIndex;
+import org.eclipse.dirigible.components.data.structures.domain.TableConstraints;
 import org.eclipse.dirigible.components.database.DatabaseSystem;
 import org.eclipse.dirigible.components.database.DatabaseSystemDeterminer;
 import org.eclipse.dirigible.database.sql.DataType;
@@ -78,7 +78,6 @@ public class TableCreateProcessor {
         boolean emitAutoincrement = !DatabaseSystem.MSSQL.equals(DatabaseSystemDeterminer.determine(connection));
 
         List<TableColumn> columns = tableModel.getColumns();
-        List<TableIndex> indexes = tableModel.getIndexes();
         for (TableColumn columnModel : columns) {
             String name = "\"" + columnModel.getName() + "\"";
 
@@ -164,25 +163,6 @@ public class TableCreateProcessor {
                 }
             }
             if (tableModel.getConstraints()
-                          .getUniqueIndexes() != null) {
-                for (TableConstraintUnique uniqueIndex : tableModel.getConstraints()
-                                                                   .getUniqueIndexes()) {
-                    String uniqueIndexName = "\"" + uniqueIndex.getName() + "\"";
-
-                    if (isCreatedWithTheTable(tableModel, uniqueIndex)) {
-                        logger.debug(
-                                "Skipping creating unique index [{}] over {} since its columns are marked as unique or primary key. The index will be automatically created when creating the table.",
-                                uniqueIndex.getName(), Arrays.toString(uniqueIndex.getColumns()));
-                        continue;
-                    }
-
-                    String[] uniqueIndexColumns = Arrays.stream(uniqueIndex.getColumns())
-                                                        .map(column -> "\"" + column + "\"")
-                                                        .toArray(String[]::new);
-                    createTableBuilder.unique(uniqueIndexName, uniqueIndexColumns);
-                }
-            }
-            if (tableModel.getConstraints()
                           .getChecks() != null) {
                 for (TableConstraintCheck check : tableModel.getConstraints()
                                                             .getChecks()) {
@@ -197,19 +177,20 @@ public class TableCreateProcessor {
                 }
             }
         }
-        if (indexes != null) {
-            for (TableIndex indexModel : indexes) {
-                if (!indexModel.isUnique()) {
-                    // a plain index is created after the table, where one refused does not refuse the table
-                    continue;
-                }
-                String name = indexModel.getName();
-                String type = indexModel.getType();
-                Boolean isUnique = indexModel.isUnique();
-                String order = indexModel.getOrder();
-                Set<String> indexColumns = Set.of(indexModel.getColumns());
-                createTableBuilder.index(name, isUnique, order, type, indexColumns);
+        for (TableConstraintUnique uniqueIndex : DeclaredUniqueKeys.of(tableModel)) {
+            String uniqueIndexName = "\"" + uniqueIndex.getName() + "\"";
+
+            if (isCreatedWithTheTable(tableModel, uniqueIndex)) {
+                logger.debug(
+                        "Skipping creating unique index [{}] over {} since its columns are marked as unique or primary key. The index will be automatically created when creating the table.",
+                        uniqueIndex.getName(), Arrays.toString(uniqueIndex.getColumns()));
+                continue;
             }
+
+            String[] uniqueIndexColumns = Arrays.stream(uniqueIndex.getColumns())
+                                                .map(column -> "\"" + column + "\"")
+                                                .toArray(String[]::new);
+            createTableBuilder.unique(uniqueIndexName, uniqueIndexColumns);
         }
 
         final String sql = createTableBuilder.build();
@@ -229,6 +210,7 @@ public class TableCreateProcessor {
                 }
             }
         }
+        // a plain index is created after the table, where one refused does not refuse the table
         TableIndexes.createMissing(connection, tableModel);
     }
 
@@ -255,8 +237,8 @@ public class TableCreateProcessor {
                 primaryKeyColumns.add(column.getName());
             }
         }
-        TableConstraintPrimaryKey primaryKey = tableModel.getConstraints()
-                                                         .getPrimaryKey();
+        TableConstraints constraints = tableModel.getConstraints();
+        TableConstraintPrimaryKey primaryKey = constraints == null ? null : constraints.getPrimaryKey();
         if (primaryKey != null && primaryKey.getColumns() != null) {
             primaryKeyColumns.addAll(Arrays.asList(primaryKey.getColumns()));
         }

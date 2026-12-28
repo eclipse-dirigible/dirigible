@@ -219,7 +219,11 @@ class TaskServiceImpl implements TaskService {
         if (withProcessVariables) {
             includeListingData(taskQuery);
         }
-        return taskQuery.list();
+        List<Task> tasks = taskQuery.list();
+        if (withProcessVariables) {
+            attachRowVariables(tasks);
+        }
+        return tasks;
     }
 
     private TaskInfoQuery<TaskQuery, Task> prepareQuery(PrincipalType type) {
@@ -295,7 +299,11 @@ class TaskServiceImpl implements TaskService {
         if (withProcessVariables) {
             includeListingData(taskQuery);
         }
-        return taskQuery.list();
+        List<Task> tasks = taskQuery.list();
+        if (withProcessVariables) {
+            attachRowVariables(tasks);
+        }
+        return tasks;
     }
 
     @Override
@@ -335,21 +343,71 @@ class TaskServiceImpl implements TaskService {
                                        .filter(Objects::nonNull)
                                        .distinct()
                                        .toList();
-        Map<String, List<VariableInstanceEntity>> variables = new HashMap<>();
+        Map<String, List<VariableInstanceEntity>> variables = variablesOf(instanceIds);
+        for (Task task : page) {
+            if (task instanceof TaskEntityImpl entity) {
+                entity.setQueryVariables(new ArrayList<>(variables.getOrDefault(task.getProcessInstanceId(), List.of())));
+            }
+        }
+        attachRowVariables(page);
+    }
+
+    /**
+     * Gives each task of a flow run per row (issue #9891) the variables naming its row, over the
+     * document's of the same name: the flow's execution carries them, so the instance's alone would
+     * list every row's task as the document. Read only for the instances that run such a flow, which
+     * their {@code <step>Rows} variable tells - every other listing costs what it did.
+     *
+     * @param tasks the listed tasks, with the variables of their instances
+     */
+    private void attachRowVariables(List<Task> tasks) {
+        Map<String, TaskEntityImpl> byExecution = new HashMap<>();
+        Set<String> instances = new HashSet<>();
+        for (Task task : tasks) {
+            if (task instanceof TaskEntityImpl entity && entity.getProcessVariables()
+                                                               .keySet()
+                                                               .stream()
+                                                               .anyMatch(RowFlows::isRowsVariable)) {
+                byExecution.put(entity.getExecutionId(), entity);
+                instances.add(entity.getProcessInstanceId());
+            }
+        }
+        Map<String, List<TaskEntityImpl>> byRow = new HashMap<>();
+        List<String> instanceIds = List.copyOf(instances);
         for (int from = 0; from < instanceIds.size(); from += PROCESS_INSTANCE_ID_CHUNK) {
+            runtimeService.createExecutionQuery()
+                          .processInstanceIds(chunk(instanceIds, from))
+                          .list()
+                          .stream()
+                          .filter(execution -> byExecution.containsKey(execution.getId()) && !execution.getProcessInstanceId()
+                                                                                                       .equals(execution.getParentId()))
+                          .forEach(execution -> byRow.computeIfAbsent(execution.getParentId(), id -> new ArrayList<>())
+                                                     .add(byExecution.get(execution.getId())));
+        }
+        // Of two variables of one name the later one is answered.
+        variablesOf(List.copyOf(byRow.keySet())).forEach((row, own) -> byRow.get(row)
+                                                                            .forEach(task -> task.getQueryVariables()
+                                                                                                 .addAll(own)));
+    }
+
+    /**
+     * The variables each execution carries itself, in one read per {@link #PROCESS_INSTANCE_ID_CHUNK}.
+     */
+    private Map<String, List<VariableInstanceEntity>> variablesOf(List<String> executionIds) {
+        Map<String, List<VariableInstanceEntity>> variables = new HashMap<>();
+        for (int from = 0; from < executionIds.size(); from += PROCESS_INSTANCE_ID_CHUNK) {
             runtimeService.createVariableInstanceQuery()
-                          .executionIds(
-                                  new HashSet<>(instanceIds.subList(from, Math.min(instanceIds.size(), from + PROCESS_INSTANCE_ID_CHUNK))))
+                          .executionIds(chunk(executionIds, from))
                           .excludeTaskVariables()
                           .list()
                           .forEach(variable -> variables.computeIfAbsent(variable.getExecutionId(), id -> new ArrayList<>())
                                                         .add((VariableInstanceEntity) variable));
         }
-        for (Task task : page) {
-            if (task instanceof TaskEntityImpl entity) {
-                entity.setQueryVariables(variables.getOrDefault(task.getProcessInstanceId(), new ArrayList<>()));
-            }
-        }
+        return variables;
+    }
+
+    private static Set<String> chunk(List<String> ids, int from) {
+        return new HashSet<>(ids.subList(from, Math.min(ids.size(), from + PROCESS_INSTANCE_ID_CHUNK)));
     }
 
     /** The most ids one variable read puts into its IN list - below every supported database's cap. */

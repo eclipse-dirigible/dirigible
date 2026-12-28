@@ -140,7 +140,8 @@ function basePage() {
         const option = { value: row[key], text: row[text] };
         if (rule && !this.meetsPickable(row, rule.when)) {
           option.disabled = true;
-          option.description = this.pickableMessage(rule);
+          // A getter: the page keeps its options, and the message follows the translations (#9898).
+          Object.defineProperty(option, 'description', { enumerable: true, get: () => this.pickableMessage(rule) });
           option.hidden = !!rule.hide;
         }
         return option;

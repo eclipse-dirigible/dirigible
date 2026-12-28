@@ -10,9 +10,15 @@
 package org.eclipse.dirigible.components.initializers.synchronizer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -25,7 +31,12 @@ import java.nio.file.Path;
 import java.text.ParseException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.eclipse.dirigible.components.base.artefact.Artefact;
 import org.eclipse.dirigible.components.base.artefact.ArtefactLifecycle;
 import org.eclipse.dirigible.components.base.artefact.ArtefactPhase;
@@ -43,13 +54,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.InOrder;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-
-import ch.qos.logback.classic.Level;
-import ch.qos.logback.classic.Logger;
-import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
 
 /**
  * A PARSED definition is parsed again only when its artefact rows are missing, and one that
@@ -65,6 +72,7 @@ class SynchronizationProcessorParsedDefinitionTest {
     Path registry;
 
     private final DefinitionService definitionService = mock(DefinitionService.class);
+    private final TenantContext tenantContext = mock(TenantContext.class);
     private final SynchronizationWatcher watcher = mock(SynchronizationWatcher.class);
     @SuppressWarnings("rawtypes")
     private final Synchronizer synchronizer = mock(Synchronizer.class);
@@ -103,7 +111,7 @@ class SynchronizationProcessorParsedDefinitionTest {
         List<Synchronizer<?, ?>> synchronizers = new ArrayList<>();
         synchronizers.add(synchronizer);
         processor = new SynchronizationProcessor(repository, synchronizers, definitionService, watcher, new RegistryMutationTracker(),
-                mock(TenantContext.class), mock(TenantArtefactLedgerService.class), mock(ObjectProvider.class));
+                tenantContext, mock(TenantArtefactLedgerService.class), mock(ObjectProvider.class));
         processor.prepareSynchronizers();
     }
 
@@ -146,5 +154,99 @@ class SynchronizationProcessorParsedDefinitionTest {
         verify(synchronizer, never()).parse(anyString(), any());
         verify(definitionService, never()).save(any());
         assertEquals(DefinitionState.PARSED, definition.getState());
+        InOrder order = inOrder(synchronizer);
+        order.verify(synchronizer)
+             .followFile(LOCATION, definition.getContent());
+        order.verify(synchronizer)
+             .retrieve(LOCATION);
+    }
+
+    /**
+     * Rows that cannot be brought in line with their file (#9860) may hold what it dropped: nothing is
+     * attempted from them, for a new tenant neither, and the next retry follows the file again. The
+     * definition itself is not broken.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aDefinitionThatCannotBeFollowedIsLeftOutUntilItCan() throws Throwable {
+        Artefact artefact = new Artefact(LOCATION, "plain.service", TYPE, "", null) {};
+        artefact.setLifecycle(ArtefactLifecycle.FAILED);
+        when(synchronizer.retrieve(LOCATION)).thenReturn(new ArrayList<>(List.of(artefact)));
+        doThrow(new IllegalStateException("rows changed")).when(synchronizer)
+                                                          .followFile(anyString(), any());
+
+        processor.processSynchronizers();
+
+        verify(synchronizer, never()).complete(any(), any(ArtefactPhase.class));
+        verify(synchronizer, never()).retrieve(LOCATION);
+        verify(definitionService, never()).save(any());
+        assertEquals(DefinitionState.PARSED, definition.getState());
+        assertTrue(processor.isFailedRetryPending());
+        assertThrows(IllegalStateException.class, () -> processor.initializeTenants(Set.of("t-b"), 0, 0));
+        assertFalse(processor.isSynchronizationRunning());
+
+        // it can now: the tenant is initialized without waiting for a pass, and so is the next pass
+        doNothing().when(synchronizer)
+                   .followFile(anyString(), any());
+        processor.initializeTenants(Set.of("t-b"), 0, 0);
+        verify(tenantContext).executeScopedTo(eq(Set.of("t-b")), any());
+        processor.processSynchronizers();
+        verify(synchronizer).retrieve(LOCATION);
+        verify(synchronizer).complete(any(), eq(ArtefactPhase.START));
+    }
+
+    /** A failure that passes while the initialization of a tenant waits costs the tenant nothing. */
+    @Test
+    void aTenantInitializationFollowsAFileAgainUntilItCan() throws Throwable {
+        doThrow(new IllegalStateException("rows changed")).doThrow(new IllegalStateException("rows changed"))
+                                                          .doNothing()
+                                                          .when(synchronizer)
+                                                          .followFile(anyString(), any());
+        processor.processSynchronizers();
+
+        processor.initializeTenants(Set.of("t-b"), 60_000, 10);
+
+        verify(synchronizer, times(3)).followFile(LOCATION, definition.getContent());
+        verify(tenantContext).executeScopedTo(eq(Set.of("t-b")), any());
+    }
+
+    /** An error too leaves the slot free, or no pass would run until a restart, and the file listed. */
+    @Test
+    void anErrorDuringATenantInitializationReleasesTheSlot() throws Throwable {
+        doThrow(new IllegalStateException("rows changed")).doThrow(new StackOverflowError())
+                                                          .doNothing()
+                                                          .when(synchronizer)
+                                                          .followFile(anyString(), any());
+        processor.processSynchronizers();
+
+        assertThrows(StackOverflowError.class, () -> processor.initializeTenants(Set.of("t-b"), 0, 0));
+
+        assertFalse(processor.isSynchronizationRunning());
+        processor.initializeTenants(Set.of("t-b"), 0, 0);
+        verify(synchronizer, times(3)).followFile(LOCATION, definition.getContent());
+    }
+
+    /**
+     * A file an earlier release accepted and this one refuses concerns itself only: it is reported like
+     * one refused on a publish, nothing is attempted from its rows, and a tenant is initialized.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aRefusedFileIsReportedAndHoldsNoTenantUp() throws Throwable {
+        Artefact artefact = new Artefact(LOCATION, "plain.service", TYPE, "", null) {};
+        artefact.setLifecycle(ArtefactLifecycle.CREATED);
+        when(synchronizer.retrieve(LOCATION)).thenReturn(new ArrayList<>(List.of(artefact)));
+        doThrow(new ParseException("a check needs an expression", 0)).when(synchronizer)
+                                                                     .followFile(anyString(), any());
+
+        processor.processSynchronizers();
+
+        assertEquals(DefinitionState.BROKEN, definition.getState());
+        assertEquals("a check needs an expression", definition.getMessage());
+        verify(synchronizer).setStatus(artefact, ArtefactLifecycle.FAILED, "a check needs an expression");
+        verify(synchronizer, never()).complete(any(), any(ArtefactPhase.class));
+        assertFalse(processor.isFailedRetryPending());
+        processor.initializeTenants(Set.of("t-b"), 0, 0);
+        verify(tenantContext).executeScopedTo(eq(Set.of("t-b")), any());
     }
 }

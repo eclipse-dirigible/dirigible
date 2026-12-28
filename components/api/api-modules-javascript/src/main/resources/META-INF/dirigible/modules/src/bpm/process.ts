@@ -128,10 +128,10 @@ export class Process {
 	}
 
 	/**
-	 * Correlates a message event with a running process instance.
+	 * Correlates a message with a running process instance: continues the message event, or the receive task, that waits for it.
 	 *
 	 * @param processInstanceId The ID of the process instance to correlate the message to.
-	 * @param messageName The name of the message event defined in the BPMN process.
+	 * @param messageName The name of the message (`<message name="...">`) the event or the receive task refers to in the BPMN process.
 	 * @param variables A map of variables (`Map<string, any>`) to pass along with the message event.
 	 */
 	public static correlateMessageEvent(processInstanceId: string, messageName: string, variables: Map<string, any>): void {

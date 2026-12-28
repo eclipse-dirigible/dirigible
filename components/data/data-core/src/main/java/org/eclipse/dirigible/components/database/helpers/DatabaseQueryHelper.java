@@ -99,7 +99,8 @@ public class DatabaseQueryHelper {
     /**
      * Executes a single SQL statement. The callbacks are on queryDone in case of query or updateDone in
      * case of update, and on error. The method does not iterate on the result set and its pointer is in
-     * its initial position. It is up to the callback to do something with it.
+     * its initial position. It is up to the callback to do something with it. A statement run as a
+     * query that turns out not to be one is an error and leaves the data as it was.
      *
      * @param connection the connection
      * @param sql the SQL expression
@@ -110,9 +111,7 @@ public class DatabaseQueryHelper {
         try {
             try (PreparedStatement preparedStatement = connection.prepareStatement(sql)) {
                 if (isQuery) {
-                    try (ResultSet resultSet = preparedStatement.executeQuery()) {
-                        callback.queryDone(resultSet);
-                    }
+                    runQuery(connection, preparedStatement::executeQuery, callback);
                 } else {
                     preparedStatement.executeUpdate();
                     callback.updateDone(preparedStatement.getUpdateCount());
@@ -132,14 +131,71 @@ public class DatabaseQueryHelper {
                     ParametersSetter.setNamedParameters(parameters.get(), preparedStatement);
                 }
                 if (isQuery) {
-                    try (ResultSet resultSet = preparedStatement.executeQuery()) {
-                        callback.queryDone(resultSet);
-                    }
+                    runQuery(connection, preparedStatement::executeQuery, callback);
                 } else {
                     preparedStatement.executeUpdate();
                     callback.updateDone(preparedStatement.getStatement()
                                                          .getUpdateCount());
                 }
+            }
+        } catch (Exception e) {
+            logger.error("Failed to execute SQL [{}]", sql, e);
+            callback.error(e);
+        }
+    }
+
+    /** Runs a prepared query. */
+    private interface QueryRun {
+        ResultSet run() throws SQLException;
+    }
+
+    /**
+     * Runs a query in a transaction of its own. Some drivers - PostgreSQL's among them - run the
+     * statement first and only then report that it gave no result set: on a connection that commits by
+     * itself the change would stay behind the error (#9888). A connection that is already in its
+     * caller's transaction is left to the caller.
+     */
+    private static void runQuery(Connection connection, QueryRun query, RequestExecutionCallback callback) throws SQLException {
+        if (!connection.getAutoCommit()) {
+            try (ResultSet resultSet = query.run()) {
+                callback.queryDone(resultSet);
+            }
+            return;
+        }
+        connection.setAutoCommit(false);
+        try {
+            try (ResultSet resultSet = query.run()) {
+                callback.queryDone(resultSet);
+            }
+            connection.commit();
+        } catch (SQLException | RuntimeException e) {
+            try {
+                connection.rollback();
+                connection.setAutoCommit(true);
+            } catch (SQLException rollbackFailure) {
+                e.addSuppressed(rollbackFailure);
+            }
+            throw e;
+        }
+        connection.setAutoCommit(true);
+    }
+
+    /**
+     * Executes a single SQL statement of any kind. The callback is on queryDone where the statement
+     * gives a result set and on updateDone where it does not, and on error.
+     *
+     * @param connection the connection
+     * @param sql the SQL expression
+     * @param callback the callback
+     */
+    public static void executeAnyStatement(Connection connection, String sql, RequestExecutionCallback callback) {
+        try (PreparedStatement preparedStatement = connection.prepareStatement(sql)) {
+            if (preparedStatement.execute()) {
+                try (ResultSet resultSet = preparedStatement.getResultSet()) {
+                    callback.queryDone(resultSet);
+                }
+            } else {
+                callback.updateDone(preparedStatement.getUpdateCount());
             }
         } catch (Exception e) {
             logger.error("Failed to execute SQL [{}]", sql, e);

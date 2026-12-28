@@ -49,7 +49,9 @@ public class InvoiceLineController {
         checkPermissions("read");
         int actualLimit = limit != null ? limit.intValue() : 20;
         int actualOffset = offset != null ? offset.intValue() : 0;
-        List<InvoiceLineEntity> result = repository.findAll(actualLimit, actualOffset);
+        // Always ordered, by the key at the end (dirigible #9890): without an order an edited row may move
+        // to another page, and a reader that walks the pages misses a record or gets one twice.
+        List<InvoiceLineEntity> result = repository.findAll(actualLimit, actualOffset, "e.Id");
         return result;
     }
 

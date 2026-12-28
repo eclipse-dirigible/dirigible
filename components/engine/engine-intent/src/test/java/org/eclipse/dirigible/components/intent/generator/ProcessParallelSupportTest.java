@@ -82,6 +82,22 @@ class ProcessParallelSupportTest {
     }
 
     @Test
+    void aTimeoutChainIsNotTheBranchsOwnPath() {
+        // review waits for a person; its timeout runs remind -> escalate beside it, and its own next is
+        // signoff. An expire is not a second token: the task is withdrawn, so `lapse` is on the path.
+        List<StepIntent> steps = List.of(step("checks", "parallel", Map.of("branches", List.of("review", "audit"), "next", "close")),
+                step("review", "userTask",
+                        Map.of("next", "signoff", "timeout", Map.of("after", "P1D", "then", "remind"), "expire",
+                                Map.of("until", "due", "then", "lapse"))),
+                step("remind", "serviceTask", Map.of("next", "escalate")), step("escalate", "userTask", null),
+                step("signoff", "serviceTask", null), step("lapse", "serviceTask", null), step("audit", "serviceTask", null),
+                step("close", "serviceTask", null));
+
+        assertEquals(Set.of("review", "signoff", "lapse", "audit"), ProcessParallelSupport.branchTokenSteps(steps));
+        assertEquals(Set.of("remind", "escalate"), ProcessParallelSupport.timeoutOnlySteps(steps));
+    }
+
+    @Test
     void aNestedForkOwnsItsOwnBranchesAndTheOuterChainResumesAtItsNext() {
         List<StepIntent> steps = List.of(step("reviews", "parallel", Map.of("branches", List.of("tech", "commercial"), "next", "done")),
                 step("tech", "userTask", null),

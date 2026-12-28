@@ -2,6 +2,7 @@
     "name": "Generator from Mapping Model - Java",
     "description": "Mapping Model Generator Template - client Java",
     "extension": "mapping",
+    "model": "mapping",
     "sources": [
         {
             "location": "/template-mapping-java/mapper.java.template",

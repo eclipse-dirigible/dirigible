@@ -22,7 +22,9 @@ import java.util.regex.Pattern;
 
 import org.eclipse.dirigible.components.intent.generator.ProcessWaitSupport;
 import org.eclipse.dirigible.components.intent.generator.UserTaskEndSupport;
+import org.eclipse.dirigible.components.intent.generator.RowFlowSupport;
 import org.eclipse.dirigible.components.intent.generator.StepEventSupport;
+import org.eclipse.dirigible.components.intent.model.StepIntent;
 
 /**
  * Resolves a status referenced by its <b>seeded name</b> to the seed id, everywhere the intent
@@ -401,12 +403,17 @@ final class StatusSymbolResolver {
             if (trigger != null && trigger.get("when") != null) {
                 rewriteTriggerWhen(trigger, triggerEntity, subject + " trigger when");
             }
+            Map<String, String> rowEntities = rowEntitiesByStep(process);
             for (Object stepNode : asList(process.get("steps"))) {
                 Map<?, ?> step = asMap(stepNode);
                 Map<?, ?> args = asMap(step == null ? null : step.get("args"));
                 if (args == null) {
                     continue;
                 }
+                // A step run per row (#9891) is about the row, and `record.` leads it to the document.
+                String rowEntity = rowEntities.get(text(step, "name"));
+                String entity = rowEntity == null ? triggerEntity : rowEntity;
+                String document = rowEntity == null ? null : triggerEntity;
                 String stepSubject = subject + " step [" + text(step, "name") + "]";
                 // A `wait` step's guard qualifies the event that RESUMES the parked instance, and it is
                 // read against the event entity's own record - not necessarily the trigger entity's
@@ -439,13 +446,13 @@ final class StatusSymbolResolver {
                 // on any to-one (a send method, a channel), and resolving against the entity's status
                 // would take an id out of the wrong nomenclature.
                 if ("decision".equals(lower(text(step, "kind"))) && args.get("if") instanceof String condition) {
-                    put(args, "if", rewriteRelationComparisons(condition, triggerEntity, null, this::toOneRelation, stepSubject + " if"));
+                    put(args, "if", rewriteRelationComparisons(condition, entity, null, this::toOneRelation, stepSubject + " if"));
                 }
                 // `setRelationField: <Relation>` + `value:` writes an id of THAT relation's target - the
                 // status in the canonical case, but the same shape serves any nomenclature FK.
                 String relationName = text(args, "setRelationField");
                 if (relationName != null && args.get("value") != null) {
-                    resolveSetterValue(args, "value", relationName, triggerEntity, false, stepSubject + " setRelationField");
+                    resolveSetterValue(args, "value", relationName, entity, document, false, stepSubject + " setRelationField");
                 }
                 // A user task's onClaim / onUnclaim (#8461) is a setRelationField of the trigger record,
                 // written when the task is claimed or unclaimed - its value names a seed the same way.
@@ -453,7 +460,7 @@ final class StatusSymbolResolver {
                     Map<?, ?> claimWrite = asMap(args.get(claimKey));
                     String claimRelation = claimWrite == null ? null : text(claimWrite, "setRelationField");
                     if (claimRelation != null && claimRelation.indexOf('.') < 0 && claimWrite.get("value") != null) {
-                        resolveSetterValue(claimWrite, "value", claimRelation, triggerEntity, false,
+                        resolveSetterValue(claimWrite, "value", claimRelation, entity, document, false,
                                 stepSubject + " " + claimKey + " setRelationField");
                     }
                 }
@@ -463,7 +470,7 @@ final class StatusSymbolResolver {
                 if (set != null) {
                     for (Object key : new ArrayList<>(set.keySet())) {
                         if (key instanceof String path && set.get(path) != null) {
-                            resolveSetterValue(set, path, path, triggerEntity, true, stepSubject + " set");
+                            resolveSetterValue(set, path, path, entity, document, true, stepSubject + " set");
                         }
                     }
                 }
@@ -478,10 +485,18 @@ final class StatusSymbolResolver {
      * that does not reach a local to-one target is the parser's to refuse, with a message about the
      * path.
      *
+     * @param document what a leading {@code record.} reads instead, on a step run per row (#9891), else
+     *        {@code null}
      * @param mayNameAField whether the path may name a field instead - a {@code set:} key, whose
      *        literal is then left alone
      */
-    private void resolveSetterValue(Map<?, ?> owner, String key, String path, String triggerEntity, boolean mayNameAField, String subject) {
+    private void resolveSetterValue(Map<?, ?> owner, String key, String path, String triggerEntity, String document, boolean mayNameAField,
+            String subject) {
+        String recordScope = RowFlowSupport.RECORD + ".";
+        if (document != null && path.startsWith(recordScope)) {
+            resolveSetterValue(owner, key, path.substring(recordScope.length()), document, null, mayNameAField, subject);
+            return;
+        }
         String writtenEntity = triggerEntity;
         String relationName = path;
         int dot = path.indexOf('.');
@@ -738,7 +753,8 @@ final class StatusSymbolResolver {
             for (Object node : asList(root.get("processes"))) {
                 Map<?, ?> process = asMap(node);
                 if (process != null && processName.equals(text(process, "name"))) {
-                    return triggerEntityOf(process);
+                    String rowEntity = rowEntitiesByStep(process).get(text(binding, "step"));
+                    return rowEntity == null ? triggerEntityOf(process) : rowEntity;
                 }
             }
         }
@@ -859,6 +875,37 @@ final class StatusSymbolResolver {
             put(report, "filter", rewriteExpression(text(report, "filter"), statusRelationName(source), statusOf(source),
                     "report [" + text(report, "name") + "] filter"));
         }
+    }
+
+    /** The entity whose rows each step of a row chain (#9891) is about, by step. */
+    private static Map<String, String> rowEntitiesByStep(Map<?, ?> process) {
+        List<StepIntent> steps = new ArrayList<>();
+        for (Object node : asList(process.get("steps"))) {
+            Map<?, ?> raw = asMap(node);
+            if (raw == null) {
+                continue;
+            }
+            StepIntent step = new StepIntent();
+            step.setName(text(raw, "name"));
+            step.setKind(text(raw, "kind"));
+            Map<?, ?> args = asMap(raw.get("args"));
+            if (args != null) {
+                args.forEach((key, value) -> step.getArgs()
+                                                 .put(String.valueOf(key), value));
+            }
+            steps.add(step);
+        }
+        Map<String, String> rowEntities = new LinkedHashMap<>();
+        for (StepIntent step : steps) {
+            Object rows = RowFlowSupport.isRowFlow(step) ? step.getArgs()
+                                                               .get(RowFlowSupport.ROWS)
+                    : null;
+            if (rows != null) {
+                RowFlowSupport.chain(steps, step)
+                              .forEach(name -> rowEntities.put(name, rows.toString()));
+            }
+        }
+        return rowEntities;
     }
 
     /**

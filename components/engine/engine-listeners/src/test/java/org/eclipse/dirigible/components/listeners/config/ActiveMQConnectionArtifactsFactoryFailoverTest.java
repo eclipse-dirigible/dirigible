@@ -59,7 +59,8 @@ class ActiveMQConnectionArtifactsFactoryFailoverTest {
 
     @AfterEach
     void stopBroker() throws Exception {
-        if (connection != null) {
+        // Without its broker there is nothing to close: the transport is disposed, and close() says so.
+        if (connection != null && broker.isStarted()) {
             connection.close();
         }
         if (broker.isStarted()) {

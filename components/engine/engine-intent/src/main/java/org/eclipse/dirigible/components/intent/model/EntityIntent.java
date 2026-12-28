@@ -152,8 +152,8 @@ public class EntityIntent {
      * the {@code ORDER BY} of the list endpoint (server side, so paging stays correct), hence also as
      * the sibling order of a {@code hierarchy:} tree, and as the option order of every to-one picker
      * targeting this entity - which overrides the display-text sort pickers otherwise default to. A
-     * header click still re-sorts the list; this is only the default. Absent or empty &rarr; rows come
-     * in whatever order the database returns them.
+     * header click still re-sorts the list; this is only the default. Rows with equal values follow the
+     * primary key; absent or empty &rarr; so does every row (#9890).
      */
     private List<OrderByIntent> orderBy = new ArrayList<>();
     /**

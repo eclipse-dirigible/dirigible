@@ -54,7 +54,11 @@
             <template x-for="instance in state.visibleInstances" :key="instance.id">
               <tr x-h-table-row data-hoverable="true" class="cursor-pointer"
                   :data-state="state.selectedId === instance.id ? 'selected' : ''" @click="state.select(instance)">
-                <td x-h-table-cell x-text="titleOf(instance)"></td>
+                <td x-h-table-cell>
+                  <span x-text="titleOf(instance)"></span>
+                  <span x-show="instance.nothingToWaitFor" x-h-badge data-variant="warning"
+                        x-text="T('monitoring:processes.nothingToWaitFor', 'Does not end')"></span>
+                </td>
                 <td x-h-table-cell x-text="instance.businessKey || ''"></td>
                 <td x-h-table-cell x-text="startedText(instance)"></td>
               </tr>
@@ -80,29 +84,43 @@
             </button>
           </div>
 
-          <!-- The incident is why this page exists, so it sits above the tabs, with its two actions. -->
+          <!-- The incident is why this page exists, so it sits above the tabs, with the two actions on it. -->
           <div x-show="state.incidents.length" x-cloak class="vbox gap-2 p-3">
             <div class="hbox items-center gap-2">
               <span x-h-badge data-variant="negative"
                     x-text="T('monitoring:processes.stuck', state.incidents.length === 1 ? 'Stuck: {{count}} dead-letter job' : 'Stuck: {{count}} dead-letter jobs', { count: state.incidents.length })"></span>
               <div class="flex-1"></div>
-              <button x-h-button data-variant="outline" data-size="sm" :disabled="state.acting"
+              <button x-show="state.incidents.length > 1" x-h-button data-variant="outline" data-size="sm" :disabled="state.acting"
                       @click="state.act('RETRY')">
-                <template x-if="state.acting"><span x-h-spinner class="size-4" :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span></template>
-                <svg role="presentation" x-h-lucide data-lucide="rotate-cw" x-show="!state.acting"></svg>
-                <span x-text="T('monitoring:processes.retry', 'Retry')"></span>
+                <svg role="presentation" x-h-lucide data-lucide="rotate-cw"></svg>
+                <span x-text="T('monitoring:processes.retryAll', 'Retry all')"></span>
               </button>
-              <button x-h-button data-variant="outline" data-size="sm" :disabled="state.acting"
-                      @click="state.act('SKIP')">
-                <svg role="presentation" x-h-lucide data-lucide="skip-forward"></svg>
-                <span x-text="T('monitoring:processes.skip', 'Skip step')"></span>
-              </button>
+              <span x-show="state.acting" x-h-spinner class="size-4" :aria-label="T('application-core:generated.defaults.loading', 'Loading')"></span>
             </div>
+            <!-- Several steps can have failed, side by side: each is named, and acted on by itself. -->
             <template x-for="incident in state.incidents" :key="incident.id">
-              <p class="text-xs text-muted-foreground" :title="incident.exceptionMessage"
-                 x-text="shorten(incident.exceptionMessage)"></p>
+              <div class="hbox items-center gap-2" data-incident>
+                <div class="vbox flex-1 min-w-0">
+                  <span class="text-sm font-medium" x-text="state.stepOf(incident)"></span>
+                  <p class="text-xs text-muted-foreground" :title="incident.exceptionMessage"
+                     x-text="shorten(incident.exceptionMessage)"></p>
+                </div>
+                <button x-h-button data-variant="outline" data-size="sm" :disabled="state.acting"
+                        @click="state.act('RETRY', incident)">
+                  <svg role="presentation" x-h-lucide data-lucide="rotate-cw"></svg>
+                  <span x-text="T('monitoring:processes.retry', 'Retry')"></span>
+                </button>
+                <button x-h-button data-variant="outline" data-size="sm" :disabled="state.acting"
+                        @click="state.act('SKIP', incident)">
+                  <svg role="presentation" x-h-lucide data-lucide="skip-forward"></svg>
+                  <span x-text="T('monitoring:processes.skip', 'Skip step')"></span>
+                </button>
+              </div>
             </template>
           </div>
+
+          <div x-show="state.selected.nothingToWaitFor" x-cloak class="p-3 text-sm"
+               x-text="T('monitoring:processes.nothingToWaitForHint', 'Every path of this instance has ended, but the instance stayed open. Nothing is left in it to wait for, so it never ends by itself.')"></div>
 
           <div x-show="state.actionResult" x-cloak class="px-3 pb-2">
             <span x-h-badge :data-variant="state.actionResult ? state.actionResult.variant : 'outline'"

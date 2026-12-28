@@ -842,7 +842,48 @@ class ModelParameterProcessorTest {
         assertEquals("e.Number asc, e.Date desc", entity.get("orderByHql"), "in the properties' own order");
     }
 
-    /** An entity declaring neither leaves no clause, so its queries are emitted exactly as before. */
+    /**
+     * The primary key ends a declared order (#9890), so that rows with equal values keep their place
+     * and a page means the same rows on every call - in both query shapes, whichever way it was
+     * authored.
+     */
+    @Test
+    void aDeclaredOrderEndsWithThePrimaryKey() {
+        Map<String, Object> declared = entity("Invoice", "Invoices", primaryKey("Id"), property("Date", "DATE"));
+        declared.put("orderBy", "Date desc");
+        Map<String, Object> date = property("Date", "DATE");
+        date.put("dataOrderBy", "DESC");
+        Map<String, Object> modeled = entity("Bill", "Bills", primaryKey("Id"), date);
+
+        ModelParameterProcessor.process(model(declared, modeled), parameters());
+
+        for (Map<String, Object> entity : List.of(declared, modeled)) {
+            assertEquals("e.Date desc, e.Id asc", entity.get("orderByHql"));
+            assertEquals(".orderByDesc(\"Date\").orderByAsc(\"Id\")", entity.get("orderByCriteria"));
+        }
+    }
+
+    /** An order that names the key keeps the author's place and direction for it (#9890). */
+    @Test
+    void aDeclaredOrderByThePrimaryKeyDoesNotRepeatIt() {
+        Map<String, Object> entity = entity("Invoice", "Invoices", primaryKey("Id"), property("IdNumber", "VARCHAR"));
+        entity.put("orderBy", "Id desc,IdNumber asc");
+        Map<String, Object> prefixed = entity("Bill", "Bills", primaryKey("Id"), property("IdNumber", "VARCHAR"));
+        prefixed.put("orderBy", "IdNumber asc");
+
+        ModelParameterProcessor.process(model(entity, prefixed), parameters());
+
+        assertEquals("e.Id desc, e.IdNumber asc", entity.get("orderByHql"));
+        assertEquals("e.IdNumber asc, e.Id asc", prefixed.get("orderByHql"), "a name that only starts like the key is not the key");
+    }
+
+    private static Map<String, Object> primaryKey(String name) {
+        Map<String, Object> key = property(name, "INTEGER");
+        key.put("dataPrimaryKey", "true");
+        return key;
+    }
+
+    /** An entity declaring neither leaves no clause; the templates order its rows by the key. */
     @Test
     void noDeclaredOrderLeavesTheQueriesAlone() {
         Map<String, Object> entity = entity("Invoice", "Invoices", property("Number", "VARCHAR"));

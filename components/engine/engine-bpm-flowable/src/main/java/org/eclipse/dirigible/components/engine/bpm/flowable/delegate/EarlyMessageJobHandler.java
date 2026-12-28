@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.components.engine.bpm.flowable.delegate;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -56,13 +57,24 @@ public class EarlyMessageJobHandler implements JobHandler {
                                                                    .findEventSubscriptionsByNameAndExecution(
                                                                            MessageEventHandler.EVENT_HANDLER_TYPE, messageName,
                                                                            job.getExecutionId());
-        if (subscriptions.isEmpty()) {
-            return;
-        }
-        LOGGER.debug("Process instance [{}] reached its catch event for message [{}] after the message arrived - delivering it now",
+        LOGGER.debug("Process instance [{}] reached its wait for message [{}] after the message arrived - delivering it if it still waits",
                 job.getProcessInstanceId(), messageName);
         // A kept message carries who sent it (issue #9695): the payload records them as the user who
         // resumed the process, as a message delivered on the spot does.
-        EventSubscriptionUtil.eventReceived(subscriptions.get(0), kept instanceof Map<?, ?> movedBy ? movedBy : null, false);
+        Map<?, ?> movedBy = kept instanceof Map<?, ?> sender ? sender : null;
+        if (subscriptions.isEmpty()) {
+            // No subscription: the wait is a receive task (#9904), or was resumed meanwhile.
+            ReceiveTaskMessages.receiveAt(commandContext, job.getExecutionId(), messageName, variables(movedBy));
+            return;
+        }
+        EventSubscriptionUtil.eventReceived(subscriptions.get(0), movedBy, false);
+    }
+
+    private static Map<String, Object> variables(Map<?, ?> movedBy) {
+        Map<String, Object> variables = new HashMap<>();
+        if (movedBy != null) {
+            movedBy.forEach((name, value) -> variables.put(String.valueOf(name), value));
+        }
+        return variables;
     }
 }

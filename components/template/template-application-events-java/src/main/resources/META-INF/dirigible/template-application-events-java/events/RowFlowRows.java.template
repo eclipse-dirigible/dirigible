@@ -1,0 +1,34 @@
+package gen.events.${javaGenFolderName};
+
+import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
+import org.eclipse.dirigible.sdk.bpm.RowFlows;
+import org.flowable.engine.delegate.DelegateExecution;
+import org.flowable.engine.delegate.JavaDelegate;
+
+import gen.${javaGenFolderName}.data.${javaRowPerspective}.${rowEntity}Entity;
+import gen.${javaGenFolderName}.data.${javaRowPerspective}.${rowEntity}Repository;
+
+/**
+ * Reads the ${rowEntity} rows the ${process} process runs the steps of "${step}" for - once per row.
+ * Generated from the intent .glue file - do not edit; it is re-generated with the application.
+ * <p>
+ * Runs as a BPMN service task (flowable:delegateExpression="\${JavaTask}") right before the step, so
+ * the rows are the ones that exist when it is entered: a row added later runs nothing. Without a row
+ * the process goes on at once.
+ */
+public class ${handler} implements JavaDelegate {
+
+    @Override
+    public void execute(DelegateExecution execution) {
+        java.util.List<Number> rows = new java.util.ArrayList<>();
+        Object ownerKey = execution.getVariable("${ownerKeyProperty}");
+        if (ownerKey instanceof Number) {
+            for (${rowEntity}Entity row : new ${rowEntity}Repository().findAll(Criteria.create()
+                                                                                       .eq("${rowFkProperty}", ((Number) ownerKey).${ownerKeyAccessor}())
+                                                                                       .orderByAsc("${rowKeyProperty}"))) {
+                rows.add(row.${rowKeyProperty});
+            }
+        }
+        RowFlows.publish(execution, "${variablePrefix}", rows);
+    }
+}

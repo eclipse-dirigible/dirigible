@@ -10,15 +10,19 @@
 package org.eclipse.dirigible.components.data.structures.synchronizer.schema;
 
 import java.sql.SQLException;
+import java.util.List;
+import java.util.Set;
 
 import org.eclipse.dirigible.components.data.structures.domain.Schema;
 import org.eclipse.dirigible.components.data.structures.domain.Table;
+import org.eclipse.dirigible.components.data.structures.domain.View;
 import org.eclipse.dirigible.components.data.structures.synchronizer.table.TableAlterProcessor;
 import org.eclipse.dirigible.components.data.structures.synchronizer.table.TableCreateProcessor;
 import org.eclipse.dirigible.components.data.structures.synchronizer.table.TableForeignKeysCreateProcessor;
 import org.eclipse.dirigible.database.sql.SqlFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
 
 /**
  * The Schema Create Processor.
@@ -39,8 +43,42 @@ public class SchemaCreateProcessor {
      */
     public static void execute(SchemaPassConnection connection, Schema schemaModel) throws SQLException {
         RefusedStructures refused = new RefusedStructures();
+        createTables(connection, schemaModel, schemaModel.getTables(), refused);
+        SchemaViews.recreate(connection, schemaModel, schemaModel.getViews(), refused);
+        refused.throwIfAny(schemaModel);
+    }
 
-        for (Table tableModel : schemaModel.getTables()) {
+    /**
+     * Attempts again only what the database refused before, so a schema that keeps failing costs its
+     * other structures nothing (#9860). The views read the tables: once a refused table is accepted,
+     * all of them are created again.
+     *
+     * @param connection the connection of the schema pass
+     * @param schemaModel the schema model
+     * @param refusedBefore the names of the refused tables and views
+     * @throws SQLException naming what is refused again, or when no connection can be acquired
+     */
+    public static void retry(SchemaPassConnection connection, Schema schemaModel, Set<String> refusedBefore) throws SQLException {
+        RefusedStructures refused = new RefusedStructures(Level.DEBUG);
+        List<Table> tables = schemaModel.getTables()
+                                        .stream()
+                                        .filter(table -> refusedBefore.contains(table.getName()))
+                                        .toList();
+        createTables(connection, schemaModel, tables, refused);
+        boolean tableAccepted = tables.stream()
+                                      .anyMatch(table -> !refused.contains(table.getName()));
+        List<View> views = tableAccepted ? schemaModel.getViews()
+                : schemaModel.getViews()
+                             .stream()
+                             .filter(view -> refusedBefore.contains(view.getName()))
+                             .toList();
+        SchemaViews.retry(connection, schemaModel, views, refused);
+        refused.throwIfAny(schemaModel);
+    }
+
+    private static void createTables(SchemaPassConnection connection, Schema schemaModel, List<Table> tables, RefusedStructures refused)
+            throws SQLException {
+        for (Table tableModel : tables) {
             try {
                 if (!SqlFactory.getNative(connection.get())
                                .existsTable(connection.get(), tableModel.getName())) {
@@ -53,13 +91,15 @@ public class SchemaCreateProcessor {
                     TableAlterProcessor.execute(connection.get(), tableModel);
                 }
             } catch (SQLException | RuntimeException ex) {
-                logger.error("Failed to create or alter table [{}] of schema [{}]", tableModel.getName(), schemaModel.getName(), ex);
+                logger.atLevel(refused.logLevel())
+                      .setCause(ex)
+                      .log("Failed to create or alter table [{}] of schema [{}]", tableModel.getName(), schemaModel.getName());
                 refused.add(tableModel.getName(), ex);
                 connection.recoverAfterRefusal();
             }
         }
 
-        for (Table tableModel : schemaModel.getTables()) {
+        for (Table tableModel : tables) {
             try {
                 TableForeignKeysCreateProcessor.execute(connection.get(), tableModel);
             } catch (SQLException e) {
@@ -69,10 +109,6 @@ public class SchemaCreateProcessor {
                 connection.recoverAfterRefusal();
             }
         }
-
-        SchemaViews.recreate(connection, schemaModel, refused);
-
-        refused.throwIfAny(schemaModel);
     }
 
 }

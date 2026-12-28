@@ -52,9 +52,10 @@ import tools.jackson.databind.ObjectMapper;
  * What one more child row of a scheduled {@code generate} with {@code children:} costs in
  * statements (dirigible #9525), counted on the thread that runs the job as the difference between a
  * run of {@value #MANY} lines and one of {@value #FEW}. The cost of a row must not depend on how
- * many there are, and a unit of work asks once for what it already knows: the parent is locked
- * once, the rows two guards sum are summed once, and the events are recorded in batches. What the
- * job does not wait for is not counted: its events are sent, and cleared, on the outbox's thread.
+ * many there are, and a unit of work asks once for what it already knows: the parent is locked and
+ * read once, the rows two guards sum are summed once, and the events are recorded in batches. What
+ * the job does not wait for is not counted: its events are sent, and cleared, on the outbox's
+ * thread.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ScheduledGenerateStatementsIT extends IntegrationTest {
@@ -188,7 +189,7 @@ class ScheduledGenerateStatementsIT extends IntegrationTest {
         generate("MonthsJob", DAY_LINES, FEW); // the first run prepares what every later one finds
         generate("SheetsJob", SHEET_ITEMS, FEW);
 
-        assertAll(() -> assertPerLine("a line under a capped parent", "MonthsJob", DAY_LINES, 3),
+        assertAll(() -> assertPerLine("a line under a capped parent", "MonthsJob", DAY_LINES, 2),
                 () -> assertPerLine("a line of a document", "SheetsJob", SHEET_ITEMS, 5));
 
         // The job does not wait for its events, and none of them is lost: the roll-ups they drive catch up.

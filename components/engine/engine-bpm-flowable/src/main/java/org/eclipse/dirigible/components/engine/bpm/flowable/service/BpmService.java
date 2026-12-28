@@ -20,6 +20,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.apache.commons.io.IOUtils;
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.api.security.UserFacade;
@@ -347,9 +348,15 @@ public class BpmService {
         // is unbounded - the Monitoring shell polls it every 30 s with no key (#7250).
         Map<String, List<String>> activityIds = bpmProviderFlowable.getProcessInstanceActivityIds(processInstances);
 
+        Set<String> nothingToWaitFor = bpmProviderFlowable.getProcessInstancesWithNothingToWaitFor(processInstances);
+
         return processInstances.stream()
-                               .map(processInstance -> mapProcessInstance(processInstance,
-                                       activityIds.getOrDefault(processInstance.getId(), List.of())))
+                               .map(processInstance -> {
+                                   ProcessInstanceData data = mapProcessInstance(processInstance,
+                                           activityIds.getOrDefault(processInstance.getId(), List.of()));
+                                   data.setNothingToWaitFor(nothingToWaitFor.contains(processInstance.getId()));
+                                   return data;
+                               })
                                .toList();
     }
 
@@ -420,7 +427,10 @@ public class BpmService {
      */
     public ProcessInstanceData getProcessInstanceById(String id) {
         ProcessInstance processInstance = bpmProviderFlowable.getProcessInstance(id);
-        return mapProcessInstance(processInstance, bpmProviderFlowable.getProcessInstanceActivityIds(processInstance));
+        ProcessInstanceData data = mapProcessInstance(processInstance, bpmProviderFlowable.getProcessInstanceActivityIds(processInstance));
+        data.setNothingToWaitFor(!bpmProviderFlowable.getProcessInstancesWithNothingToWaitFor(List.of(processInstance))
+                                                     .isEmpty());
+        return data;
     }
 
     /**
@@ -496,13 +506,54 @@ public class BpmService {
     }
 
     /**
-     * Retry dead-letter job by moving it back to active state.
+     * Repeats failed steps of a process instance - several when parallel branches, or the flows of
+     * several rows (#9891), failed.
      *
-     * @param job the job instance
-     * @param numberOfRetries desired number of retries
+     * @param processInstanceId the process instance id
+     * @param jobId the dead-letter job of the one step to repeat, or null for all of them
      */
-    public void retryDeadLetterJob(Job job, int numberOfRetries) {
-        bpmProviderFlowable.retryDeadLetterJob(job.getId(), numberOfRetries);
+    public void retryFailedSteps(String processInstanceId, String jobId) {
+        failedSteps(processInstanceId, jobId).forEach(bpmProviderFlowable::retryDeadLetterJob);
+    }
+
+    /**
+     * Passes over one failed step of a process instance. Refused, changing nothing, when several failed
+     * and none is named, and for a step the ones after it cannot go without - so nothing is ever passed
+     * over that nobody asked to skip (#8963, #9891).
+     *
+     * @param processInstanceId the process instance id
+     * @param jobId the step's dead-letter job, or null when it is the only one
+     */
+    public void skipFailedStep(String processInstanceId, String jobId) {
+        List<Job> jobs = failedSteps(processInstanceId, jobId);
+        if (jobs.size() > 1) {
+            throw Refusal.conflict("application-core:refusals.bpm.chooseFailedStep",
+                    "Several steps of this process instance have failed. Choose the one to skip.");
+        }
+        Job job = jobs.get(0);
+        if (!bpmProviderFlowable.isSkippable(job)) {
+            throw Refusal.conflict("application-core:refusals.bpm.notSkippable", "The step \"{step}\" cannot be skipped, only retried.",
+                    "step", job.getElementName() == null ? job.getElementId() : job.getElementName());
+        }
+        bpmProviderFlowable.skipDeadLetterJob(job);
+    }
+
+    private List<Job> failedSteps(String processInstanceId, String jobId) {
+        List<Job> jobs = getDeadLetterJobs(processInstanceId);
+        if (jobs.isEmpty()) {
+            throw Refusal.conflict("application-core:refusals.bpm.nothingToRetry", "This process instance has no failed step to retry.");
+        }
+        if (jobId == null) {
+            return jobs;
+        }
+        List<Job> named = jobs.stream()
+                              .filter(job -> jobId.equals(job.getId()))
+                              .toList();
+        if (named.isEmpty()) {
+            throw Refusal.conflict("application-core:refusals.bpm.failedStepGone",
+                    "This step is no longer among the failed steps of the process instance. Refresh the page.");
+        }
+        return named;
     }
 
     /**
@@ -581,6 +632,7 @@ public class BpmService {
 
     public void claimTask(String taskId, String userId) {
         refuseSeparated(taskId, Optional.empty());
+        refuseAnswered(taskId);
         bpmProviderFlowable.getTaskService()
                            .claimTask(taskId, userId);
     }
@@ -653,10 +705,35 @@ public class BpmService {
      * SDK's {@code Tasks.complete} (issue #9691). A completion without a user (a job, a system step) is
      * neither separated nor held to the claim, which is about a person, and records no completer.
      *
+     * <p>
+     * A task asked once per row (issue #9891) is one of several answered at the same time: an answer
+     * that met another one being recorded is repeated against the new state, while its task still
+     * waits, and one person answers a step once.
+     *
      * @param taskId the task id
      * @param variables the completion's variables, as the caller sent them
      */
     public void completeTask(String taskId, Map<String, Object> variables) {
+        if (!bpmProviderFlowable.isAskedPerRow(taskId)) {
+            completeOnce(taskId, variables, false);
+            return;
+        }
+        for (int attempt = 1;; attempt++) {
+            try {
+                refuseAnswered(taskId);
+                completeOnce(taskId, variables, true);
+                return;
+            } catch (RuntimeException e) {
+                if (!bpmProviderFlowable.isWorthRepeating(taskId, e, attempt)) {
+                    throw e;
+                }
+                LOGGER.debug("Task [{}] was completed while another answer was being recorded - repeating", LogSanitizer.sanitize(taskId),
+                        e);
+            }
+        }
+    }
+
+    private void completeOnce(String taskId, Map<String, Object> variables, boolean askedPerRow) {
         Object action = variables == null ? null : variables.get(ACTION_VARIABLE);
         refuseSeparated(taskId, Optional.of(action == null ? "" : action.toString()));
         Optional<String> user = UserFacade.findName();
@@ -672,8 +749,24 @@ public class BpmService {
             writable.put(BpmProviderFlowable.LAST_COMPLETED_LANGUAGE, UserFacade.findLanguage()
                                                                                 .orElse(null));
         }
+        if (askedPerRow) {
+            // The variables are the instance's, so without these an answer that names no action, or no
+            // user, would be counted with those of the answer before it.
+            writable = writable == null ? new HashMap<>() : writable;
+            writable.putIfAbsent(ACTION_VARIABLE, null);
+            writable.putIfAbsent(BpmProviderFlowable.COMPLETED_BY_PREFIX + key, null);
+        }
         bpmProviderFlowable.getTaskService()
                            .completeTask(taskId, writable);
+    }
+
+    /** A 409 when the current user already gave one of the answers the task's step counts (#9891). */
+    private void refuseAnswered(String taskId) {
+        if (bpmProviderFlowable.hasAnsweredStepOf(taskId, UserFacade.findName()
+                                                                    .orElse(null))) {
+            throw Refusal.conflict("application-core:refusals.bpm.answeredAlready",
+                    "You have already answered this request - someone else has to answer this task.");
+        }
     }
 
     /** A 409 when the task completes only claimed and nobody has claimed it (issue #8461). */

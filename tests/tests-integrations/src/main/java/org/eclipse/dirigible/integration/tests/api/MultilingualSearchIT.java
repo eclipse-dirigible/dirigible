@@ -104,7 +104,7 @@ class MultilingualSearchIT extends IntegrationTest {
         synchronizationProcessor.forceProcessSynchronizers();
 
         // GET / and GET /{id} come back in the caller's language - the list through the ordered
-        // findAll(limit, offset, order) that orderBy: switches it to (#8670).
+        // findAll(limit, offset, order) (#8670).
         // ordered by the Bulgarian names, in the query (#9165)
         assertList("bg", contains("Албания", "Афганистан", "България"));
         assertList(null, contains("Afghanistan", "Albania", "Bulgaria"));

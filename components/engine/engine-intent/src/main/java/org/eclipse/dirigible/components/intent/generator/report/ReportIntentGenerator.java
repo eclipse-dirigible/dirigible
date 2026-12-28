@@ -3165,11 +3165,11 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
      * entry's credit side by amount; cash paid is the cash credited, spread over its debit side. Over a
      * balanced entry (total debit {@code T} = total credit) the shares of the NON-cash postings add up
      * to exactly the entry's net cash movement: {@code (Dc * Cn - Cc * Dn) / T = Dc - Cc}, since
-     * {@code Cn = T - Cc} and {@code Dn = T - Dc}. That identity is what makes a complete cash-flow
-     * statement reconcile with the change in the cash accounts' balance, and it is why the share is
-     * taken over the WHOLE counter side, cash postings included: the cash postings' own shares are the
-     * transfers between cash accounts, which are no cash flow and are dropped by excluding the cash
-     * accounts from the ledger the lines read.
+     * {@code Cn = T - Cc} and {@code Dn = T - Dc} ({@link #cashShare} says what holds when {@code T} is
+     * zero). That identity is what makes a complete cash-flow statement reconcile with the change in
+     * the cash accounts' balance, and it is why the share is taken over the WHOLE counter side, cash
+     * postings included: the cash postings' own shares are the transfers between cash accounts, which
+     * are no cash flow and are dropped by excluding the cash accounts from the ledger the lines read.
      *
      * <p>
      * The per-entry totals are parameter-free, so they are the second structural view of the statement
@@ -3229,8 +3229,11 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         String viewName = IntentNaming.tableName(context, report.getName()) + "_CASH_TOTALS";
         Join join = new Join(viewName, CASH_TOTALS_ALIAS,
                 CASH_TOTALS_ALIAS + "." + quote(CASH_TOTALS_ENTRY) + " = " + entryColumn + " AND NOT " + isCash, "INNER");
-        String cashPaid = cashShare(debitAmount, CASH_TOTALS_CASH_CREDIT, CASH_TOTALS_TOTAL_DEBIT);
-        String cashReceived = cashShare(creditAmount, CASH_TOTALS_CASH_DEBIT, CASH_TOTALS_TOTAL_CREDIT);
+        boolean exact = isExact(source, report.getDebit()) && isExact(source, report.getCredit());
+        String cashPaid =
+                cashShare(debitAmount, creditAmount, CASH_TOTALS_CASH_CREDIT, CASH_TOTALS_TOTAL_DEBIT, CASH_TOTALS_TOTAL_CREDIT, exact);
+        String cashReceived =
+                cashShare(creditAmount, debitAmount, CASH_TOTALS_CASH_DEBIT, CASH_TOTALS_TOTAL_CREDIT, CASH_TOTALS_TOTAL_DEBIT, exact);
         return new CashBasis(new ViewArtifact(report.getName() + "CashTotals.view", viewName, view.toString()), join, cashPaid,
                 cashReceived);
     }
@@ -3238,11 +3241,38 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
     /**
      * A posting's share of its entry's cash movement: its amount times the entry's cash on the opposite
      * side over the entry's total on its own side - multiplied before the division so the result
-     * carries no avoidable rounding. An entry whose side totals 0 attributes nothing.
+     * carries no avoidable rounding.
+     *
+     * <p>
+     * A side that totals zero has nothing to share the cash over (dirigible #9856). The cash is then on
+     * a side that totals zero too, since the entry balances, so the other postings of the cash's own
+     * side cancel it to the cent: each of them is attributed its own amount with the sign turned.
+     * Neither way leaves cash over, so the shares of a balanced entry add up to its net cash movement.
+     *
+     * @param amount the posting's amount on the side facing the cash
+     * @param cashSideAmount the posting's amount on the side the cash is on
+     * @param cashColumn the entry's cash
+     * @param totalColumn the entry's total on the side facing the cash
+     * @param cashSideTotalColumn the entry's total on the side the cash is on
+     * @param exact whether the amounts are stored exactly
      */
-    private static String cashShare(String amount, String cashColumn, String totalColumn) {
-        return "COALESCE(CAST(" + amount + " AS " + ALLOCATION_TYPE + ") * " + CASH_TOTALS_ALIAS + "." + quote(cashColumn) + " / NULLIF("
-                + CASH_TOTALS_ALIAS + "." + quote(totalColumn) + ", 0), 0)";
+    private static String cashShare(String amount, String cashSideAmount, String cashColumn, String totalColumn, String cashSideTotalColumn,
+            boolean exact) {
+        String cash = CASH_TOTALS_ALIAS + "." + quote(cashColumn);
+        String total = CASH_TOTALS_ALIAS + "." + quote(totalColumn);
+        String cashSideTotal = CASH_TOTALS_ALIAS + "." + quote(cashSideTotalColumn);
+        String divisor = exact ? "NULLIF(" + total + ", 0)" : "CASE WHEN " + entryTotal(total, false) + " <> 0 THEN " + total + " END";
+        return "COALESCE(CAST(" + amount + " AS " + ALLOCATION_TYPE + ") * " + cash + " / " + divisor + ", CASE WHEN "
+                + entryTotal(cashSideTotal, exact) + " = 0 AND " + entryTotal(cash, exact) + " <> 0 THEN -" + cashSideAmount
+                + " ELSE 0 END)";
+    }
+
+    /**
+     * An entry's total, to compare with zero: one of {@code double} amounts is rounded, as
+     * {@link #sideTotal} does, because it carries a remainder of its own.
+     */
+    private static String entryTotal(String total, boolean exact) {
+        return exact ? total : "ROUND(CAST(" + total + " AS " + ALLOCATION_TYPE + "), " + REMAINDER_DECIMALS + ")";
     }
 
     /**
@@ -4475,6 +4505,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             return;
         }
         Set<RestrictedField> read = new LinkedHashSet<>(restrictedFields(model, source, readExpressions(report)));
+        read.addAll(restrictedFields(model, source, notExistsSourcePaths(report)));
         for (ReportUnionMemberIntent member : report.getUnion()) {
             EntityIntent entity = member.getModel() == null ? entityByName(model, member.getSource()) : null;
             if (entity != null) {
@@ -4490,8 +4521,8 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
 
     /**
      * The expressions a report reads its source by: what it shows, sums, filters on, windows by,
-     * buckets by and compares a parameter with. The source fields of a {@code notExists:} are not among
-     * them (#9859).
+     * buckets by and compares a parameter with. What its {@code notExists:} compares is
+     * {@link #notExistsSourcePaths}.
      *
      * @param report the report
      * @return the expressions, as authored
@@ -4510,6 +4541,28 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
               .forEach(parameter -> expressions.add(parameter.getTarget()));
         expressions.removeIf(Objects::isNull);
         return expressions;
+    }
+
+    /**
+     * The paths a report's {@code notExists:} reads its source by: the source side of each
+     * {@code match} pair and the {@code between} value (dirigible #9859). Which rows the report lists
+     * depends on them. They are apart from {@link #readExpressions} because a bare to-one among them is
+     * compared by its key, while a dimension shows it by its target's label.
+     *
+     * @param report the report
+     * @return the paths, as authored; empty without a {@code notExists:}
+     */
+    public static List<String> notExistsSourcePaths(ReportIntent report) {
+        ReportNotExistsIntent notExists = report.getNotExists();
+        if (notExists == null) {
+            return List.of();
+        }
+        List<String> paths = new ArrayList<>(notExists.getMatch()
+                                                      .values());
+        paths.add(notExists.getBetween()
+                           .get("value"));
+        paths.removeIf(Objects::isNull);
+        return paths;
     }
 
     /**
@@ -4598,7 +4651,24 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         if (filter == null || filter.isBlank() || source == null) {
             return filter == null ? null : ReportMoments.rewrite(filter.trim());
         }
-        String where = rewriteDottedReferences(filter, (relationName, fieldName) -> {
+        String where = outsideLiterals(filter, text -> rewriteNames(context, model, source, baseAlias, joins, text));
+        // Authors used to the intent's guard syntax write `Status == 2`; SQL equality is a single
+        // `=` (H2 tolerates `==`, PostgreSQL rejects it), so normalize. `<=`/`>=`/`!=` are untouched.
+        // Normalize only OUTSIDE single-quoted string literals so a value literal that itself contains
+        // `==` (e.g. Code == 'A==B') is left intact.
+        where = normalizeEqualityOperator(where);
+        // Relative moments last (dirigible #8435): their SQL spells YEAR/MONTH/DAY, which the field
+        // rewriting above must never see.
+        return ReportMoments.rewrite(where.trim());
+    }
+
+    /**
+     * Rewrite the names in a piece of the filter that holds no string literal: a {@code Relation.Field}
+     * reference, a field of the source and a bare to-one relation each become their qualified column.
+     */
+    private static String rewriteNames(IntentGenerationContext context, IntentModel model, EntityIntent source, String baseAlias,
+            Map<String, Join> joins, String text) {
+        String where = rewriteDottedReferences(text, (relationName, fieldName) -> {
             RelationIntent relation = relationByName(source, relationName);
             if (relation == null || relation.getTo() == null) {
                 return null;
@@ -4631,14 +4701,33 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 }
             }
         }
-        // Authors used to the intent's guard syntax write `Status == 2`; SQL equality is a single
-        // `=` (H2 tolerates `==`, PostgreSQL rejects it), so normalize. `<=`/`>=`/`!=` are untouched.
-        // Normalize only OUTSIDE single-quoted string literals so a value literal that itself contains
-        // `==` (e.g. Code == 'A==B') is left intact.
-        where = normalizeEqualityOperator(where);
-        // Relative moments last (dirigible #8435): their SQL spells YEAR/MONTH/DAY, which the field
-        // rewriting above must never see.
-        return ReportMoments.rewrite(where.trim());
+        return where;
+    }
+
+    /**
+     * Rewrite a filter piece by piece, leaving its single-quoted string literals as written: they are
+     * values, whatever they spell (dirigible #9553). A doubled quote needs no care - it reads as two
+     * adjacent literals with nothing between them.
+     *
+     * @param filter the WHERE fragment
+     * @param rewrite what to apply to each piece between the literals
+     * @return the fragment with everything but its literals rewritten
+     */
+    private static String outsideLiterals(String filter, UnaryOperator<String> rewrite) {
+        StringBuilder out = new StringBuilder(filter.length());
+        int i = 0;
+        while (i < filter.length()) {
+            int start = filter.indexOf('\'', i);
+            if (start < 0) {
+                start = filter.length();
+            }
+            int close = filter.indexOf('\'', start + 1);
+            int end = close < 0 ? filter.length() : close + 1;
+            out.append(rewrite.apply(filter.substring(i, start)))
+               .append(filter, start, end);
+            i = end;
+        }
+        return out.toString();
     }
 
     /**

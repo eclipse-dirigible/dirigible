@@ -605,9 +605,9 @@ public final class ToolSupport {
 
     /**
      * What a report reads that is kept out of tools, as the authored paths: a field or relation
-     * declared {@code tools: false} that a dimension, a column, a measure, a condition or a parameter
-     * of the report names, on its source or one to-one hop away. A report over another model's entity
-     * is not looked into - that model declares its own tools.
+     * declared {@code tools: false} that a dimension, a column, a measure, a condition, a parameter or
+     * the {@code notExists:} of the report names, on its source or one to-one hop away. A report over
+     * another model's entity is not looked into - that model declares its own tools.
      *
      * @param report the report
      * @param model the intent
@@ -616,14 +616,20 @@ public final class ToolSupport {
     public static List<String> keptOutReads(ReportIntent report, IntentModel model) {
         Map<String, EntityIntent> byName = IntentEntities.byName(model);
         List<String> reads = new ArrayList<>();
-        collectKeptOut(ReportIntentGenerator.readExpressions(report), byName.get(report.getSource()), byName, reads);
+        EntityIntent source = byName.get(report.getSource());
+        collectKeptOut(ReportIntentGenerator.readExpressions(report), source, byName, true, reads);
+        collectKeptOut(ReportIntentGenerator.notExistsSourcePaths(report), source, byName, false, reads);
         report.getUnion()
               .forEach(member -> collectKeptOut(ReportIntentGenerator.readExpressions(member),
-                      member.getModel() == null ? byName.get(member.getSource()) : null, byName, reads));
+                      member.getModel() == null ? byName.get(member.getSource()) : null, byName, true, reads));
         return reads;
     }
 
-    private static void collectKeptOut(List<String> texts, EntityIntent source, Map<String, EntityIntent> byName, List<String> reads) {
+    /**
+     * @param byLabel whether a to-one the texts end at is read by its target's label, not by its key
+     */
+    private static void collectKeptOut(List<String> texts, EntityIntent source, Map<String, EntityIntent> byName, boolean byLabel,
+            List<String> reads) {
         if (source == null) {
             return;
         }
@@ -634,7 +640,7 @@ public final class ToolSupport {
             java.util.regex.Matcher paths = PATH.matcher(text);
             while (paths.find()) {
                 String path = paths.group();
-                if (readsKeptOut(path.split("\\."), source, byName) && !reads.contains(path)) {
+                if (readsKeptOut(path.split("\\."), source, byName, byLabel) && !reads.contains(path)) {
                     reads.add(path);
                 }
             }
@@ -642,7 +648,7 @@ public final class ToolSupport {
     }
 
     /** Whether a dotted path, read from an entity, reaches a member kept out of tools. */
-    private static boolean readsKeptOut(String[] segments, EntityIntent entity, Map<String, EntityIntent> byName) {
+    private static boolean readsKeptOut(String[] segments, EntityIntent entity, Map<String, EntityIntent> byName, boolean byLabel) {
         EntityIntent current = entity;
         for (int i = 0; i < segments.length && current != null; i++) {
             Member member = members(current).get(segments[i]);
@@ -661,7 +667,7 @@ public final class ToolSupport {
                                        .getTo());
             if (i == segments.length - 1 && current != null) {
                 // a bare to-one relation shows its target by the target's label
-                return labelReadsKeptOut(current, member.relation(), byName);
+                return byLabel && labelReadsKeptOut(current, member.relation(), byName);
             }
         }
         return false;

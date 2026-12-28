@@ -50,13 +50,13 @@ class GlueGenerator {
     private static final String REPORT_PERSPECTIVE = "Reports";
 
     /** The names of the collections this generator handles. */
-    private static final List<String> COLLECTIONS = List.of("triggers", "resolvers", "fieldLoaders", "assignees", "timerLoaders", "waits",
-            "taskEnds", "aborts", "deleteAborts", "setters", "claimListeners", "stampListeners", "writers", "notifications", "schedules",
-            "scheduleDelegates", "scheduleContinuations", "integrations", "inbound", "inboundMessages", "inboundFiles", "imports",
-            "captures", "outbound", "exports", "stepEvents", "rollups", "expansions", "expansionCleanups", "settlements",
-            "settlementListeners", "settlementCleanups", "generates", "generateEvents", "generateReopens", "generateLineReleases",
-            "createItems", "transitions", "personalTransitions", "sends", "posts", "aggregates", "postings", "postingReopens",
-            "postReopens", "periodReopenNotices", "printFeeders", "snapshots", "numbering", "resolves", "members");
+    private static final List<String> COLLECTIONS = List.of("triggers", "resolvers", "fieldLoaders", "assignees", "taskRows", "rowFlows",
+            "timerLoaders", "waits", "taskEnds", "aborts", "deleteAborts", "setters", "claimListeners", "stampListeners", "writers",
+            "notifications", "schedules", "scheduleDelegates", "scheduleContinuations", "integrations", "inbound", "inboundMessages",
+            "inboundFiles", "imports", "captures", "outbound", "exports", "stepEvents", "rollups", "expansions", "expansionCleanups",
+            "settlements", "settlementListeners", "settlementCleanups", "generates", "generateEvents", "generateReopens",
+            "generateLineReleases", "createItems", "transitions", "personalTransitions", "sends", "posts", "aggregates", "postings",
+            "postingReopens", "postReopens", "periodReopenNotices", "printFeeders", "snapshots", "numbering", "resolves", "members");
 
     /** The renderer. */
     private final ModelTemplateRenderer renderer;
@@ -98,6 +98,11 @@ class GlueGenerator {
             case "resolvers" -> each(collection, source, content, model, parameters, GlueGenerator::bindResolver);
             case "fieldLoaders" -> each(collection, source, content, model, parameters, GlueGenerator::bindFieldLoader);
             case "assignees" -> each(collection, source, content, model, parameters, GlueGenerator::bindAssignee);
+            // Rendered by two templates: the delegate reading the rows and the listener withdrawing one.
+            case "taskRows" -> each(collection, source, content, model, parameters, GlueGenerator::bindTaskRows);
+            // Rendered by three templates: the delegates reading the rows and opening a row's chain, and the
+            // listener ending the chain of a deleted row.
+            case "rowFlows" -> each(collection, source, content, model, parameters, GlueGenerator::bindRowFlow);
             case "timerLoaders" -> each(collection, source, content, model, parameters, GlueGenerator::bindTimerLoader);
             case "waits" -> each(collection, source, content, model, parameters, GlueGenerator::bindWait);
             case "taskEnds" -> each(collection, source, content, model, parameters, GlueGenerator::bindTaskEnd);
@@ -353,6 +358,46 @@ class GlueGenerator {
     }
 
     /**
+     * Binds a user task asked once per row (#9891) - the delegate that reads the rows, with the person
+     * each names, and the listener that withdraws a deleted one.
+     *
+     * @param item the descriptor
+     * @param context the template context
+     * @param parameters the generation parameters
+     */
+    private static void bindTaskRows(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
+        copy(context, item, "process", "step", "variablePrefix", "handler", "deletedHandler", "path", "ownerEntity", "ownerPerspective",
+                "ownerKeyProperty", "ownerKeyAccessor", "rowEntity", "rowPerspective", "rowKeyProperty", "rowFkProperty", "firstFkProperty",
+                "identityLocal", "identityProperty");
+        context.put("javaOwnerPerspective", sanitize(item, "ownerPerspective"));
+        context.put("javaRowPerspective", sanitize(item, "rowPerspective"));
+        context.put("hops", assigneeHops(item.get("hops"), parameters));
+    }
+
+    /**
+     * Binds a chain of steps run once per row (#9891): the row is named to its steps as a trigger names
+     * the record to those of the process.
+     *
+     * @param item the descriptor
+     * @param context the template context
+     * @param parameters the generation parameters
+     */
+    private static void bindRowFlow(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
+        copy(context, item, "process", "step", "variablePrefix", "handler", "openHandler", "deletedHandler", "ownerEntity",
+                "ownerPerspective", "ownerKeyProperty", "ownerKeyAccessor", "rowEntity", "rowPerspective", "rowKeyProperty",
+                "rowKeyAccessor", "rowFkProperty", "subjectFields", "personalFkProperty", "personalIdentityProperty", "written");
+        context.put("javaOwnerPerspective", sanitize(item, "ownerPerspective"));
+        context.put("javaRowPerspective", sanitize(item, "rowPerspective"));
+        if (truthy(item, "personalFkProperty")) {
+            context.put("personalIdentityRepositoryClass", personalIdentityRepositoryClass(item, parameters));
+        } else {
+            context.remove("personalIdentityRepositoryClass");
+        }
+        context.put("relationLinks", relationLinks(item.get("relationLinks"), parameters));
+        context.put("itemLinks", itemLinks(item.get("itemLinks"), parameters));
+    }
+
+    /**
      * Resolves each hop of an assignee walk to the generated classes it loads. The intent layer carries
      * only logical names; the package layout is known here, and a cross-model hop resolves against the
      * owner model's generation folder rather than this project's.
@@ -496,8 +541,10 @@ class GlueGenerator {
      */
     private static void bindStampListener(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
         copy(context, item, "process", "userTask", "className", "entity", "perspective", "keyProperty", "keyAccessor", "byField", "atField",
-                "byFkProperty", "byTargetEntity", "byIdentityProperty", "byTargetKey");
+                "byFkProperty", "byTargetEntity", "byIdentityProperty", "byTargetKey", "rowsOf", "outcomeField");
         context.put("javaPerspective", sanitize(item, "perspective"));
+        context.put("perRow", truthy(item, "rowsOf"));
+        context.put("outcome", !strOr(item, "outcomeField", "").isEmpty());
         context.put("byLogin", !strOr(item, "byField", "").isEmpty());
         context.put("stampsAt", !strOr(item, "atField", "").isEmpty());
         boolean byRecord = truthy(item, "byFkProperty");

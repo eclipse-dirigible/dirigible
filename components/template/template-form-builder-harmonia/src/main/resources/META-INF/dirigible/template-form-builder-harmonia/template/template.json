@@ -2,6 +2,7 @@
     "name": "Harmonia Generator from Form Model",
     "description": "Alpine.js + Harmonia Form Model Generator Template",
     "extension": "form",
+    "model": "form",
     "sources": [
         {
             "location": "/template-form-builder-harmonia/ui/translations.json.template",

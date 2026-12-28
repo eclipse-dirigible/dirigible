@@ -4435,9 +4435,9 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // entity-level orderBy (#7727): the declared row order has to reach BOTH query shapes of the
         // list endpoint - the paged read and the filtered search - because an unordered page is free
         // to be a different slice on every call, so ordering it after the fact orders the wrong rows.
-        assertTrue(partyCodeController.contains("repository.findAll(actualLimit, actualOffset, \"e.Code desc\")"),
+        assertTrue(partyCodeController.contains("repository.findAll(actualLimit, actualOffset, \"e.Code desc, e.Id asc\")"),
                 "the paged list must ask the database for the declared order: " + partyCodeController);
-        assertTrue(partyCodeController.contains("orderBy = \"e.Code desc\";"),
+        assertTrue(partyCodeController.contains("orderBy = \"e.Code desc, e.Id asc\";"),
                 "a filtered list must read in the same order as the unfiltered one");
         // ...and a picker whose target declares one keeps it rather than re-sorting by display text.
         String partyCodeForm = contentOf("gen/emission/js/components/pages/PartyCode/PartyCodeFormPage.js");
@@ -4767,9 +4767,9 @@ class IntentEmissionCoverageIT extends IntegrationTest {
         // first declaration to win - must now carry both, on the create and on the update path alike, and
         // for the row a delete or a move takes out of its parent (#8965).
         String pledgePaymentRepository = contentOf("gen/emission/data/pledge/PledgePaymentRepository.java");
-        assertTrue(pledgePaymentRepository.contains("PledgeEntity guardParent = new PledgeRepository().findById(entity.Pledge)"),
+        assertTrue(pledgePaymentRepository.contains("PledgeEntity guardParent = new PledgeRepository().lockAndFind(entity.Pledge)"),
                 "the pledge capacity must be guarded: " + pledgePaymentRepository);
-        assertTrue(pledgePaymentRepository.contains("PledgeFundEntity guardParent = new PledgeFundRepository().findById(entity.Fund)"),
+        assertTrue(pledgePaymentRepository.contains("PledgeFundEntity guardParent = new PledgeFundRepository().lockAndFind(entity.Fund)"),
                 "the fund capacity must be guarded alongside it - not dropped: " + pledgePaymentRepository);
         assertEquals(3, countOf(pledgePaymentRepository, "throw org.eclipse.dirigible.sdk.db.RecordRefusals.capacityExceeded("),
                 "the pledge guard runs on create, on update and on a removal: " + pledgePaymentRepository);

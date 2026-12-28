@@ -161,7 +161,8 @@ bpmProcessViewer.controller('BpmProcessViewerController', ($scope, $http, Dialog
         if (data.positive) {
             badges.push({
                 position: 'bottom-left',
-                label: data.positive.toString(),
+                // A step asked once per row shows how many of the people asked have answered: 2/3.
+                label: data.asked ? `${data.answered}/${data.asked}` : data.positive.toString(),
                 style: {
                     font: { color: 'var(--font_color)', size: 14 },
                     fill: { color: 'var(--badgePositive)' },

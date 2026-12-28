@@ -132,6 +132,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         List<Map<String, Object>> resolvers = buildResolvers(model, settings, context);
         List<Map<String, Object>> fieldLoaders = buildFieldLoaders(model, settings);
         List<Map<String, Object>> assignees = buildAssignees(model, settings, context);
+        List<Map<String, Object>> taskRows = buildTaskRows(model, settings, context);
+        List<Map<String, Object>> rowFlows = buildRowFlows(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> timerLoaders = buildTimerLoaders(model, settings);
         List<Map<String, Object>> waits = buildWaits(model, settings);
         List<Map<String, Object>> taskEnds = buildTaskEnds(model, settings);
@@ -191,14 +193,14 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 SnapshotSupport.buildSnapshots(model, byName, compositionParents, crossModelLookup(model, context));
         List<Map<String, Object>> numbering = NumberingSupport.buildNumbering(model, compositionParents);
 
-        if (triggers.isEmpty() && resolvers.isEmpty() && fieldLoaders.isEmpty() && assignees.isEmpty() && timerLoaders.isEmpty()
-                && waits.isEmpty() && aborts.isEmpty() && deleteAborts.isEmpty() && writers.isEmpty() && setters.isEmpty()
-                && notifications.isEmpty() && scheduled.isEmpty() && integrations.isEmpty() && inbound.isEmpty()
-                && inboundMessages.isEmpty() && inboundFiles.isEmpty() && imports.isEmpty() && captures.isEmpty() && outbound.isEmpty()
-                && exports.isEmpty() && stepEvents.isEmpty() && rollups.isEmpty() && expansions.isEmpty() && settlements.isEmpty()
-                && generates.isEmpty() && transitions.isEmpty() && printFeeders.isEmpty() && postings.isEmpty() && snapshots.isEmpty()
-                && numbering.isEmpty() && posts.isEmpty() && aggregates.isEmpty() && sends.isEmpty() && resolves.isEmpty()
-                && periodReopenNotices.isEmpty() && members.isEmpty() && createItems.isEmpty()) {
+        if (triggers.isEmpty() && resolvers.isEmpty() && fieldLoaders.isEmpty() && assignees.isEmpty() && taskRows.isEmpty()
+                && rowFlows.isEmpty() && timerLoaders.isEmpty() && waits.isEmpty() && aborts.isEmpty() && deleteAborts.isEmpty()
+                && writers.isEmpty() && setters.isEmpty() && notifications.isEmpty() && scheduled.isEmpty() && integrations.isEmpty()
+                && inbound.isEmpty() && inboundMessages.isEmpty() && inboundFiles.isEmpty() && imports.isEmpty() && captures.isEmpty()
+                && outbound.isEmpty() && exports.isEmpty() && stepEvents.isEmpty() && rollups.isEmpty() && expansions.isEmpty()
+                && settlements.isEmpty() && generates.isEmpty() && transitions.isEmpty() && printFeeders.isEmpty() && postings.isEmpty()
+                && snapshots.isEmpty() && numbering.isEmpty() && posts.isEmpty() && aggregates.isEmpty() && sends.isEmpty()
+                && resolves.isEmpty() && periodReopenNotices.isEmpty() && members.isEmpty() && createItems.isEmpty()) {
             // No process glue for this intent - any stale .glue is removed by the post-pass scrub.
             return;
         }
@@ -208,6 +210,14 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         glue.put("resolvers", resolvers);
         glue.put("fieldLoaders", fieldLoaders);
         glue.put("assignees", assignees);
+        // A user task's forEach (#9891). Emitted only when used, so every other intent's descriptor stays
+        // byte-identical.
+        if (!taskRows.isEmpty()) {
+            glue.put("taskRows", taskRows);
+        }
+        if (!rowFlows.isEmpty()) {
+            glue.put("rowFlows", rowFlows);
+        }
         glue.put("timerLoaders", timerLoaders);
         glue.put("waits", waits);
         // A user task's endOn (#9247). Emitted only when used, so every other intent's descriptor stays
@@ -1075,6 +1085,20 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // on the parent by the EDM generator (EdmIntentGenerator.displacedStatusProperty) under the
             // same name.
             base.put("statusDisplacedField", withStatus ? IntentNaming.displacedStatusProperty(rollup.getStatus()) : "");
+            // The statuses the roll-up leaves alone (#9883): the authored statusKeeps, and - with a lifecycle
+            // on the parent - every status no edge leads from into the roll-up's own. Emitted only when
+            // either says something, so every other roll-up renders as before.
+            EntityIntent statusParent = crossModelChild ? byName.get(rollup.getParent()) : crossModelParent ? null : parent;
+            if (withStatus) {
+                putStatusRestrictions(base, rollup, statusParent);
+                RollupStatusSupport.advisories(model, statusParent, rollup)
+                                   .forEach(advisory -> {
+                                       LOGGER.warn(LoggedValue.of(advisory));
+                                       if (context != null) {
+                                           context.addAdvisory(advisory);
+                                       }
+                                   });
+            }
             // WHICH of the child's rows this roll-up counts at all (#7542): the neutral clauses appended
             // to the recompute's own foreign-key query, so a cancelled or voided row stops consuming the
             // parent's capacity instead of holding it for ever. The SAME clauses are stamped on the
@@ -6786,22 +6810,119 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             entry.put("firstFkProperty", assignee.firstFkProperty());
             entry.put("identityLocal", assignee.identityLocal());
             entry.put("identityProperty", assignee.identityProperty());
-            List<Map<String, Object>> hops = new ArrayList<>();
-            for (ProcessAssigneeSupport.Hop hop : assignee.hops()) {
-                Map<String, Object> entryHop = new LinkedHashMap<>();
-                entryHop.put("local", hop.local());
-                entryHop.put("entity", hop.entity());
-                entryHop.put("perspective", hop.perspective());
-                entryHop.put("nextFkProperty", hop.nextFkProperty());
-                entryHop.put("crossModel", hop.crossModel());
-                entryHop.put("targetModel", hop.targetModel());
-                entryHop.put("targetProject", hop.targetProject());
-                hops.add(entryHop);
-            }
-            entry.put("hops", hops);
+            entry.put("hops", hopEntries(assignee.hops()));
             assignees.add(entry);
         }
         return assignees;
+    }
+
+    private static List<Map<String, Object>> hopEntries(List<ProcessAssigneeSupport.Hop> walk) {
+        List<Map<String, Object>> hops = new ArrayList<>();
+        for (ProcessAssigneeSupport.Hop hop : walk) {
+            Map<String, Object> entryHop = new LinkedHashMap<>();
+            entryHop.put("local", hop.local());
+            entryHop.put("entity", hop.entity());
+            entryHop.put("perspective", hop.perspective());
+            entryHop.put("nextFkProperty", hop.nextFkProperty());
+            entryHop.put("crossModel", hop.crossModel());
+            entryHop.put("targetModel", hop.targetModel());
+            entryHop.put("targetProject", hop.targetProject());
+            hops.add(entryHop);
+        }
+        return hops;
+    }
+
+    /**
+     * One entry per user task asked once per row (#9891): the delegate that reads the rows and the
+     * login each names right before the task, and the listener that withdraws a deleted row.
+     */
+    private static List<Map<String, Object>> buildTaskRows(IntentModel model, IntentSettings settings, IntentGenerationContext context) {
+        List<Map<String, Object>> taskRows = new ArrayList<>();
+        for (TaskForEachSupport.Rows rows : TaskForEachSupport.steps(model, assigneeCrossModelLookup(model, context))) {
+            if (!settings.shouldGenerate("taskRows", rows.rowsHandler())) {
+                LOGGER.info("Settings opt-out: keeping existing handlers for task rows [{}] (not generated)",
+                        LoggedValue.of(rows.rowsHandler()));
+                continue;
+            }
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("process", rows.process());
+            entry.put("step", rows.step());
+            entry.put("variablePrefix", rows.variablePrefix());
+            entry.put("handler", rows.rowsHandler());
+            entry.put("deletedHandler", rows.deletedHandler());
+            entry.put("ownerEntity", rows.owner()
+                                         .getName());
+            entry.put("ownerPerspective", rows.ownerPerspective());
+            entry.put("ownerKeyProperty", IntentEntities.keyFieldName(rows.owner()));
+            entry.put("ownerKeyAccessor", keyAccessor(rows.owner()));
+            entry.put("rowEntity", rows.rowEntity()
+                                       .getName());
+            entry.put("rowPerspective", rows.rowPerspective());
+            entry.put("rowKeyProperty", IntentEntities.keyFieldName(rows.rowEntity()));
+            entry.put("rowFkProperty", rows.fkProperty());
+            entry.put("path", rows.path());
+            List<ProcessAssigneeSupport.Hop> hops = rows.walk()
+                                                        .hops();
+            entry.put("firstFkProperty", rows.walk()
+                                             .firstFkProperty());
+            entry.put("identityLocal", hops.get(hops.size() - 1)
+                                           .local());
+            entry.put("identityProperty", rows.walk()
+                                              .identityProperty());
+            entry.put("hops", hopEntries(hops));
+            taskRows.add(entry);
+        }
+        return taskRows;
+    }
+
+    /**
+     * One entry per chain run once per row (#9891): the delegate reading the rows, the one opening the
+     * chain of a row - which names the row's record as a trigger names the document's - and the
+     * listener ending the chain of a deleted row.
+     */
+    private static List<Map<String, Object>> buildRowFlows(IntentModel model, Map<String, EntityIntent> byName,
+            Map<String, String> compositionParents, IntentSettings settings, IntentGenerationContext context) {
+        List<Map<String, Object>> rowFlows = new ArrayList<>();
+        List<Resolver> resolvers = ProcessResolverSupport.resolvers(model, resolverCrossModelLookup(model, context));
+        for (RowFlowSupport.RowFlow flow : RowFlowSupport.rowFlows(model, resolvers)) {
+            if (!settings.shouldGenerate("rowFlows", flow.rowsHandler())) {
+                LOGGER.info("Settings opt-out: keeping existing handlers for row flow [{}] (not generated)",
+                        LoggedValue.of(flow.rowsHandler()));
+                continue;
+            }
+            EntityIntent owner = flow.owner();
+            EntityIntent rows = flow.rowEntity();
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("process", flow.process());
+            entry.put("step", flow.step());
+            entry.put("variablePrefix", flow.variablePrefix());
+            entry.put("handler", flow.rowsHandler());
+            entry.put("openHandler", flow.openHandler());
+            entry.put("deletedHandler", flow.deletedHandler());
+            entry.put("ownerEntity", owner.getName());
+            entry.put("ownerPerspective", IntentEntities.resolvePerspective(owner.getName(), compositionParents, model));
+            entry.put("ownerKeyProperty", IntentEntities.keyFieldName(owner));
+            entry.put("ownerKeyAccessor", keyAccessor(owner));
+            entry.put("rowEntity", rows.getName());
+            entry.put("rowPerspective", IntentEntities.resolvePerspective(rows.getName(), compositionParents, model));
+            entry.put("rowKeyProperty", IntentEntities.keyFieldName(rows));
+            entry.put("rowKeyAccessor", keyAccessor(rows));
+            entry.put("rowFkProperty", IntentNaming.pascalCase(flow.relation()
+                                                                   .getName()));
+            entry.put("relationLinks", buildRelationLinks(rows, model, byName, compositionParents, context));
+            entry.put("itemLinks", buildItemLinks(flow.scope(), rows.getName(), model, compositionParents));
+            entry.put("subjectFields", TaskSubjectSupport.subjectFields(rows));
+            putPersonalOwner(entry, rows, model, byName, compositionParents, context);
+            entry.put("written", flow.written());
+            rowFlows.add(entry);
+        }
+        return rowFlows;
+    }
+
+    /** The {@link Number} accessor matching the entity's primary-key type. */
+    private static String keyAccessor(EntityIntent entity) {
+        FieldIntent key = IntentEntities.primaryKeyOf(entity);
+        return key != null && "long".equals(key.getType()) ? "longValue" : "intValue";
     }
 
     private static NotificationSupport.CrossModelLookup crossModelLookup(IntentModel model, IntentGenerationContext context) {
@@ -7503,7 +7624,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             for (SetFieldSupport.Assignment assignment : setter.assignments()) {
                 List<String> owned =
                         assignment.relation() ? rollupOwnedStatuses(model, byName, setter.writtenEntity(), assignment.field()) : List.of();
-                if (!owned.isEmpty()) {
+                // ...unless every such roll-up leaves the status this step writes alone (#9883): a void the
+                // roll-up must not undo is the row's status at once, not the one restored at a zero sum.
+                if (!owned.isEmpty() && !rollupsLeaveAlone(model, byName, setter.writtenEntity(), assignment.field(), assignment.value())) {
                     entry.put("rollupStatus", assignment.field());
                     entry.put("rollupDisplacedStatus", IntentNaming.displacedStatusProperty(assignment.field()));
                     entry.put("rollupOwnedStatuses", String.join(", ", owned));
@@ -7563,9 +7686,33 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 entry.put("byFkProperty", IntentNaming.pascalCase(byRelation.getName()));
                 entry.put("byTargetKey", putIdentityTarget(entry, "by", byRelation, model, byName, compositionParents, context));
             }
+            // A step asked per row (#9891) stamps the person's rows, not the record.
+            if (stamp.rowsOf() != null) {
+                entry.put("rowsOf", stamp.rowsOf());
+                entry.put("outcomeField", stamp.outcomeField() == null ? "" : stamp.outcomeField());
+            }
             listeners.add(entry);
         }
         return listeners;
+    }
+
+    /** The statuses a roll-up's status move leaves alone - see {@link RollupStatusSupport}. */
+    private static void putStatusRestrictions(Map<String, Object> base, RollupIntent rollup, EntityIntent parent) {
+        List<String> keeps = seeds(rollup.getStatusKeeps());
+        if (!keeps.isEmpty()) {
+            base.put("statusKeeps", keeps);
+        }
+        if (RollupStatusSupport.followsLifecycle(parent, rollup)) {
+            base.put("statusFollowsLifecycle", true);
+            base.put("statusDisplacesFull", seeds(RollupStatusSupport.displaceableInto(parent, rollup, rollup.getStatusWhenFull())));
+            base.put("statusDisplacesPartial", seeds(RollupStatusSupport.displaceableInto(parent, rollup, rollup.getStatusWhenPartial())));
+        }
+    }
+
+    private static List<String> seeds(List<Integer> ids) {
+        return ids.stream()
+                  .map(String::valueOf)
+                  .toList();
     }
 
     /**
@@ -7584,6 +7731,37 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
     private static List<String> rollupOwnedStatuses(IntentModel model, Map<String, EntityIntent> byName, String entity,
             String statusProperty) {
         Set<String> owned = new LinkedHashSet<>();
+        for (RollupIntent rollup : rollupsDriving(model, byName, entity, statusProperty)) {
+            for (Integer status : java.util.Arrays.asList(rollup.getStatusWhenFull(), rollup.getStatusWhenPartial())) {
+                if (status != null) {
+                    owned.add(status.toString());
+                }
+            }
+        }
+        return new ArrayList<>(owned);
+    }
+
+    /**
+     * Whether every capacity roll-up driving the status relation leaves the written status alone - see
+     * {@link RollupStatusSupport#leavesAlone}. A value that is not a seed id leaves nothing alone.
+     */
+    private static boolean rollupsLeaveAlone(IntentModel model, Map<String, EntityIntent> byName, String entity, String statusProperty,
+            String value) {
+        Integer status;
+        try {
+            status = value == null ? null : Integer.valueOf(value.trim());
+        } catch (NumberFormatException notASeedId) {
+            return false;
+        }
+        List<RollupIntent> rollups = rollupsDriving(model, byName, entity, statusProperty);
+        return !rollups.isEmpty() && rollups.stream()
+                                            .allMatch(rollup -> RollupStatusSupport.leavesAlone(byName.get(entity), rollup, status));
+    }
+
+    /** The capacity roll-ups that set the given status relation of the entity. */
+    private static List<RollupIntent> rollupsDriving(IntentModel model, Map<String, EntityIntent> byName, String entity,
+            String statusProperty) {
+        List<RollupIntent> driving = new ArrayList<>();
         for (RollupIntent rollup : model.getRollups()) {
             if (!"sum".equals(rollup.getOp()) || rollup.getCapacity() == null || rollup.getCapacity()
                                                                                        .isBlank()
@@ -7599,16 +7777,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 parent = via == null || (via.getModel() != null && !via.getModel()
                                                                        .isBlank()) ? null : via.getTo();
             }
-            if (!entity.equals(parent)) {
-                continue;
-            }
-            for (Integer status : java.util.Arrays.asList(rollup.getStatusWhenFull(), rollup.getStatusWhenPartial())) {
-                if (status != null) {
-                    owned.add(status.toString());
-                }
+            if (entity.equals(parent)) {
+                driving.add(rollup);
             }
         }
-        return new ArrayList<>(owned);
+        return driving;
     }
 
     /** The keys one member write carries - a single-member setter's, or one entry of a set: map's. */

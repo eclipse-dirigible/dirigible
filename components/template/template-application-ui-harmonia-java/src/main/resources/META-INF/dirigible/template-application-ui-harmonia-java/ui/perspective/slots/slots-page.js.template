@@ -39,17 +39,20 @@ document.addEventListener('alpine:init', () => {
     // Config object for x-h-slot-picker (shorthand start/end/step + disabled weekdays). fillEmptyDays
     // gives every day `slots` does not list - all of them while nothing is booked - the shorthand
     // schedule; without it an empty `slots` array means no slots at all (Harmonia 3.6.0+). Replacing
-    // `slots` keeps the days in view.
-    slotCfg: {
-      start: '${slotOpen}',
-      end: '${slotClose}',
-      step: ${slotStep},
+    // `slots` keeps the days in view. A getter, never kept in state: a booked slot is named by a
+    // translated text, which has to follow translations that arrive after the bookings (#9898).
+    get slotCfg() {
+      return {
+        start: '${slotOpen}',
+        end: '${slotClose}',
+        step: ${slotStep},
 #if($slotDisabledDays)
-      disabledDays: [${slotDisabledDays}],
+        disabledDays: [${slotDisabledDays}],
 #end
-      fillEmptyDays: true,
-      showNowIndicator: true,
-      slots: []
+        fillEmptyDays: true,
+        showNowIndicator: true,
+        slots: this.bookedSlots()
+      };
     },
 
     apiPath: '/${javaPerspectiveName}/${name}Controller',
@@ -80,7 +83,6 @@ document.addEventListener('alpine:init', () => {
         const map = { ...this.titleLookup };
         rows.forEach((r) => { map[r.${titleRelation.widgetDropDownKey}] = #labelOf($titleRelation "r"); });
         this.titleLookup = map;
-        this.slotCfg = { ...this.slotCfg, slots: this.bookedSlots() };
       } catch (e) {
         // Fail-soft: a booked slot keeps its "<Entity> #<id>" label.
         console.warn('[${name}SlotsPage] the slot titles could not be read', e);
@@ -127,7 +129,6 @@ document.addEventListener('alpine:init', () => {
         // A slower answer for a range the user already left must not paint over the current one.
         if (range !== this.range) return;
         this.items = items || [];
-        this.slotCfg = { ...this.slotCfg, slots: this.bookedSlots() };
         this.state = 'default';
 #if($titleRelation)
         this.loadTitleLookup();

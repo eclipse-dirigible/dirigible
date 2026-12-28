@@ -14,14 +14,18 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 
 import org.eclipse.dirigible.components.intent.generator.TestContexts;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
@@ -41,6 +45,11 @@ import org.junit.jupiter.api.Test;
  * ledger that holds the cases a naive counter-account sum gets wrong: a compound entry whose cash
  * covers only part of the counter side, an entry with cash on both sides, a transfer between two
  * cash accounts, an entry touching no cash at all, and one before the window.
+ *
+ * <p>
+ * The reconciliation holds entry by entry too, for any entry that balances (dirigible #9856): one
+ * whose sides total zero, a reversal posted with negative amounts, several cash lines, cash lines
+ * only, and cash that does not divide into cents.
  */
 class CashFlowStatementSqlTest {
 
@@ -132,6 +141,12 @@ class CashFlowStatementSqlTest {
                     // 9: cash on both sides - 80 into the bank against 60 receivable and 20 out of the desk.
                     + " (91, 80, NULL, 9, 2), (92, NULL, 60, 9, 3), (93, NULL, 20, 9, 1)"};
 
+    /** The types a ledger's amounts are declared as, with the column each is stored in. */
+    private static final String[] AMOUNT_TYPES = {"decimal", "double"};
+
+    /** The counter-accounts of the entries, each with a line per direction in {@link #complete}. */
+    private static final String[] COUNTER_ACCOUNTS = {"151", "401", "411", "412", "601", "602", "701", "702", "703"};
+
     @Test
     void theCashFlowStatementClassifiesEveryCashMovementByItsCounterAccount() throws SQLException {
         Map<String, BigDecimal> flows = run(report("CashFlow"));
@@ -157,6 +172,99 @@ class CashFlowStatementSqlTest {
                                    .add(flows.get("FIN"));
         assertEquals(0, sections.compareTo(movement.get("CHG")),
                 "operating + investing + financing should equal the change in the cash accounts: " + sections + " vs " + movement);
+    }
+
+    /**
+     * Entries whose own total is zero have nothing to share the cash over (dirigible #9856): the cash
+     * is attributed to the postings beside it, which cancel it.
+     */
+    @Test
+    void theCashOfAnEntryWhoseSidesTotalZeroIsAttributed() throws SQLException {
+        for (String type : AMOUNT_TYPES) {
+            assertFlows(type, "501 D 5, 411 D -5, 701 C 2, 701 C -2", "411 received 5");
+            // Two accounts that cancel each other out beside no cash of their own move no cash.
+            assertFlows(type, "501 D 5, 411 D -5, 701 C 2, 702 C -2", "411 received 5");
+            assertFlows(type, "501 D 5, 411 D -5", "411 received 5");
+            assertFlows(type, "501 C 7, 401 C -7, 601 D 3, 602 D -3", "401 paid 7");
+            assertFlows(type, "501 D 9, 411 D -6, 412 D -3", "411 received 6, 412 received 3");
+            // The reversal takes back what the entry gave.
+            assertFlows(type, "501 D -5, 411 D 5, 701 C -2, 701 C 2", "411 received -5");
+            // Cash on both sides, each side cancelled by postings of its own.
+            assertFlows(type, "501 D 8, 411 D -8, 503 C 3, 401 C -3", "411 received 8, 401 paid 3");
+            assertFlows(type, "501 D 5, 411 D -5, 503 C 5, 151 C -5", "411 received 5, 151 paid 5");
+        }
+    }
+
+    @Test
+    void theCashOfEveryOtherEntryIsSharedByAmount() throws SQLException {
+        for (String type : AMOUNT_TYPES) {
+            assertFlows(type, "501 D 60, 503 D 40, 411 C 75, 701 C 25", "411 received 75, 701 received 25");
+            assertFlows(type, "501 D -100, 411 C -100", "411 received -100");
+            assertFlows(type, "401 D -30, 501 C -30", "401 paid -30");
+            assertFlows(type, "501 D 100, 411 C 150, 412 C -50", "411 received 150, 412 received -50");
+            assertFlows(type, "503 D 50, 501 C 50", "");
+            assertFlows(type, "503 D 30, 505 D 20, 501 C 50", "");
+            assertFlows(type, "501 D 5, 503 D -5", "");
+            assertFlows(type, "411 D 5, 412 D -5", "");
+        }
+    }
+
+    /** Cash that does not divide into cents: a share keeps its fraction, so their sum loses nothing. */
+    @Test
+    void theSharesOfAnIndivisibleAmountAddUpToTheCent() throws SQLException {
+        for (String type : AMOUNT_TYPES) {
+            assertFlows(type, "501 D 100, 601 D 200, 411 C 100, 412 C 100, 701 C 100",
+                    "411 received 33.33, 412 received 33.33, 701 received 33.33");
+            assertFlows(type, "501 D 0.01, 601 D 0.06, 411 C 0.03, 412 C 0.04", "411 received 0, 412 received 0.01");
+        }
+    }
+
+    /** Amounts that cancel out as money, but as floating numbers leave 5.6E-17. */
+    @Test
+    void floatingAmountsThatCancelOutTotalZero() throws SQLException {
+        for (String type : AMOUNT_TYPES) {
+            assertFlows(type, "501 D 0.1, 503 D 0.2, 411 D -0.3, 701 C 0.1, 702 C 0.2, 703 C -0.3", "411 received 0.3");
+        }
+    }
+
+    /**
+     * Balanced entries of every mixture of signs, sides and accounts: each one's flows add up to its
+     * own cash movement, and the statement over all of them to the change in the cash accounts.
+     */
+    @Test
+    void theFlowsOfEveryBalancedEntryAddUpToItsCashMovement() throws SQLException {
+        Random random = new Random(9856);
+        String[] accounts = {"501", "503", "411", "412", "401", "701", "601"};
+        List<String> entries = new ArrayList<>();
+        for (int index = 0; index < 200; index++) {
+            long[] totals = new long[2];
+            StringBuilder entry = new StringBuilder();
+            for (int line = 1 + random.nextInt(6); line > 0; line--) {
+                int side = random.nextInt(2);
+                long cents = random.nextInt(2001) - 1000;
+                totals[side] += cents;
+                entry.append(posting(accounts[random.nextInt(accounts.length)], side, cents))
+                     .append(", ");
+            }
+            // Every other entry is closed side by side, so both of its sides total zero.
+            if (index % 2 == 0) {
+                entry.append(posting(accounts[random.nextInt(accounts.length)], 0, -totals[0]))
+                     .append(", ")
+                     .append(posting(accounts[random.nextInt(accounts.length)], 1, -totals[1]));
+            } else {
+                entry.append(posting(accounts[random.nextInt(accounts.length)], 1, totals[0] - totals[1]));
+            }
+            entries.add(entry.toString());
+        }
+        for (String type : AMOUNT_TYPES) {
+            BigDecimal total = BigDecimal.ZERO;
+            for (String entry : entries) {
+                BigDecimal moved = cashMovement(entry);
+                total = total.add(moved);
+                assertCents(moved, flows(type, List.of(entry)).get("NET"), type + ": " + entry);
+            }
+            assertCents(total, flows(type, entries).get("NET"), type + ": all entries");
+        }
     }
 
     @Test
@@ -217,6 +325,142 @@ class CashFlowStatementSqlTest {
                 message);
     }
 
+    /**
+     * Runs one entry through a statement covering every counter-account in both directions and compares
+     * the cash each received or paid, in cents, and their net with the entry's own cash movement.
+     *
+     * @param entry the postings, {@code <account> <D or C> <amount>}
+     * @param expected the accounts with a flow, {@code <account> <received or paid> <amount>}
+     */
+    private static void assertFlows(String type, String entry, String expected) throws SQLException {
+        Map<String, BigDecimal> attributed = new LinkedHashMap<>();
+        for (String flow : expected.isEmpty() ? new String[0] : expected.split(", ")) {
+            String[] parts = flow.split(" ");
+            attributed.put(parts[0] + "." + parts[1], new BigDecimal(parts[2]));
+        }
+        Map<String, BigDecimal> flows = flows(type, List.of(entry));
+        for (String account : COUNTER_ACCOUNTS) {
+            for (String direction : new String[] {"received", "paid"}) {
+                String code = account + "." + direction;
+                assertCents(attributed.getOrDefault(code, BigDecimal.ZERO), flows.get(code), type + ": " + entry + " - " + code);
+            }
+        }
+        assertCents(cashMovement(entry), flows.get("NET"), type + ": " + entry + " - net");
+    }
+
+    private static void assertCents(BigDecimal expected, BigDecimal actual, String message) {
+        assertEquals(expected.setScale(2, RoundingMode.HALF_UP), actual.setScale(2, RoundingMode.HALF_UP), message);
+    }
+
+    /** What the entry's postings on 50* change the cash accounts' balance by. */
+    private static BigDecimal cashMovement(String entry) {
+        BigDecimal moved = BigDecimal.ZERO;
+        for (String posting : entry.split(", ")) {
+            String[] parts = posting.split(" ");
+            if (parts[0].startsWith("50")) {
+                BigDecimal amount = new BigDecimal(parts[2]);
+                moved = "D".equals(parts[1]) ? moved.add(amount) : moved.subtract(amount);
+            }
+        }
+        return moved;
+    }
+
+    private static String posting(String account, int side, long cents) {
+        return account + (side == 0 ? " D " : " C ") + BigDecimal.valueOf(cents, 2);
+    }
+
+    /** The ledger with a cash-flow statement that leaves no account and no direction out. */
+    private static IntentModel complete(String type) {
+        StringBuilder lines = new StringBuilder();
+        List<String> received = new ArrayList<>();
+        List<String> paid = new ArrayList<>();
+        for (String account : COUNTER_ACCOUNTS) {
+            received.add(account + ".received");
+            paid.add(account + ".paid");
+            lines.append(leaf(account + ".received", account, "periodCredit"))
+                 .append(leaf(account + ".paid", account, "periodDebit"));
+        }
+        lines.append("      - { code: NET, label: Net cash flow, sum: " + received + ", less: " + paid + " }\n");
+        String reports = """
+                reports:
+                  - name: CashFlow
+                    kind: statement
+                    source: JournalEntryItem
+                    date: journalEntry.entryDate
+                    debit: debit
+                    credit: credit
+                    account: account.code
+                    cashAccounts: "50*"
+                    lines:
+                """;
+        return IntentParser.parse(INTENT.substring(0, INTENT.indexOf("reports:"))
+                                        .replace("type: decimal", "type: " + type)
+                + reports + lines);
+    }
+
+    private static String leaf(String code, String account, String measure) {
+        return "      - { code: " + code + ", label: " + code + ", accounts: \"" + account + "\", measure: " + measure + " }\n";
+    }
+
+    /** The complete statement's lines over a ledger holding only these entries. */
+    private static Map<String, BigDecimal> flows(String type, List<String> entries) throws SQLException {
+        IntentModel model = complete(type);
+        ReportIntent report = reportIntent(model, "CashFlow");
+        Map<String, BigDecimal> amounts = new LinkedHashMap<>();
+        try (Connection connection = DriverManager.getConnection("jdbc:h2:mem:"); Statement statement = connection.createStatement()) {
+            statement.execute(SCHEMA[0]);
+            statement.execute(SCHEMA[1]);
+            statement.execute("double".equals(type) ? SCHEMA[2].replace("DECIMAL(19,2)", "DOUBLE PRECISION") : SCHEMA[2]);
+            insertAccounts(connection);
+            insertEntries(connection, entries);
+            for (Map.Entry<String, String> view : ReportIntentGenerator.buildViewsForTest(TestContexts.context(model), report)
+                                                                       .entrySet()) {
+                statement.execute("CREATE VIEW \"" + view.getKey() + "\" AS " + view.getValue());
+            }
+            String query = (String) ReportIntentGenerator.buildForTest(TestContexts.context(model), report)
+                                                         .get("query");
+            try (ResultSet rows = statement.executeQuery(window(query))) {
+                while (rows.next()) {
+                    amounts.put(rows.getString("Code"), rows.getBigDecimal("Amount"));
+                }
+            }
+        }
+        return amounts;
+    }
+
+    private static void insertAccounts(Connection connection) throws SQLException {
+        try (PreparedStatement insert = connection.prepareStatement("INSERT INTO \"LEDGER_ACCOUNT\" VALUES (?, ?, NULL)")) {
+            for (String account : ("501 503 505 " + String.join(" ", COUNTER_ACCOUNTS)).split(" ")) {
+                insert.setInt(1, Integer.parseInt(account));
+                insert.setString(2, account);
+                insert.executeUpdate();
+            }
+        }
+    }
+
+    private static void insertEntries(Connection connection, List<String> entries) throws SQLException {
+        try (PreparedStatement header = connection.prepareStatement("INSERT INTO \"LEDGER_JOURNAL_ENTRY\" VALUES (?, DATE '2026-03-01')");
+                PreparedStatement item = connection.prepareStatement("INSERT INTO \"LEDGER_JOURNAL_ENTRY_ITEM\" VALUES (?, ?, ?, ?, ?)")) {
+            int line = 0;
+            for (int entry = 0; entry < entries.size(); entry++) {
+                header.setInt(1, entry);
+                header.executeUpdate();
+                for (String posting : entries.get(entry)
+                                             .split(", ")) {
+                    String[] parts = posting.split(" ");
+                    BigDecimal amount = new BigDecimal(parts[2]);
+                    boolean debit = "D".equals(parts[1]);
+                    item.setInt(1, ++line);
+                    item.setBigDecimal(2, debit ? amount : null);
+                    item.setBigDecimal(3, debit ? null : amount);
+                    item.setInt(4, entry);
+                    item.setInt(5, Integer.parseInt(parts[0]));
+                    item.executeUpdate();
+                }
+            }
+        }
+    }
+
     private static void assertAmount(String expected, Map<String, BigDecimal> amounts, String code, String message) {
         assertEquals(0, new BigDecimal(expected).compareTo(amounts.get(code)), message + " - line [" + code + "] read " + amounts);
     }
@@ -243,8 +487,12 @@ class CashFlowStatementSqlTest {
 
     /** The report's query with the window the generated repository would bind, as literals. */
     private static String report(String name) {
-        return query(name).replace(":fromDate", "DATE '2026-01-01'")
-                          .replace(":toDate", "DATE '2026-12-31'");
+        return window(query(name));
+    }
+
+    private static String window(String query) {
+        return query.replace(":fromDate", "DATE '2026-01-01'")
+                    .replace(":toDate", "DATE '2026-12-31'");
     }
 
     /** Run a statement and read its lines back, in the order the query returns them. */

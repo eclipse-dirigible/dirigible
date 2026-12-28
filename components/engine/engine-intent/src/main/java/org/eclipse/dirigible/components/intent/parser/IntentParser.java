@@ -45,8 +45,10 @@ import org.eclipse.dirigible.components.intent.generator.PickableSupport;
 import org.eclipse.dirigible.components.intent.generator.PostSetSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessAssigneeSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessParallelSupport;
+import org.eclipse.dirigible.components.intent.generator.ProcessTimerSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessResilienceSupport;
 import org.eclipse.dirigible.components.intent.generator.ClaimSupport;
+import org.eclipse.dirigible.components.intent.generator.RowFlowSupport;
 import org.eclipse.dirigible.components.intent.generator.SetFieldSupport;
 import org.eclipse.dirigible.components.intent.generator.CheckSupport;
 import org.eclipse.dirigible.components.intent.generator.CronSupport;
@@ -58,6 +60,7 @@ import org.eclipse.dirigible.components.intent.generator.IntentNaming;
 import org.eclipse.dirigible.components.intent.generator.ScheduleSupport;
 import org.eclipse.dirigible.components.intent.generator.SeedDates;
 import org.eclipse.dirigible.components.intent.generator.StampSupport;
+import org.eclipse.dirigible.components.intent.generator.TaskForEachSupport;
 import org.eclipse.dirigible.components.intent.generator.StatementSupport;
 import org.eclipse.dirigible.components.intent.generator.StepEventSupport;
 import org.eclipse.dirigible.components.intent.generator.ToOneWalk;
@@ -195,7 +198,8 @@ public final class IntentParser {
     private static final Set<String> FIELD_FUNCTIONS = Set.of("documenttitle");
     /** Implemented relation {@code function} values (lower-cased). */
     private static final Set<String> RELATION_FUNCTIONS = Set.of("entitystatus");
-    private static final Set<String> STEP_KINDS = Set.of("userTask", "serviceTask", "decision", "script", "wait", "parallel", "end");
+    private static final Set<String> STEP_KINDS =
+            Set.of("userTask", "serviceTask", "decision", "script", "wait", "parallel", "end", RowFlowSupport.KIND);
     /**
      * The args each step kind reads - the vocabulary {@code validateStepArgs} enforces. AUTHORED, not
      * reflected: {@code args} is a map, so nothing can derive it. Every entry mirrors what the parser,
@@ -206,7 +210,9 @@ public final class IntentParser {
      */
     private static final Map<String, Set<String>> STEP_ARGS_BY_KIND = Map.of("userTask",
             Set.of("assignee", "form", "timeout", "expire", "setRelationField", "set", "value", "next", "separateFrom", "extraRoles",
-                    "onClaim", "onUnclaim", "stamp", UserTaskEndSupport.ARG),
+                    "onClaim", "onUnclaim", "stamp", UserTaskEndSupport.ARG, TaskForEachSupport.FOR_EACH, TaskForEachSupport.VIA,
+                    TaskForEachSupport.OUTCOME, TaskForEachSupport.COMPLETE_WHEN, TaskForEachSupport.FAIL_WHEN,
+                    TaskForEachSupport.SEQUENTIAL),
             "serviceTask",
             Set.of("setField", "clearField", "setRelationField", "set", "value", "call", "delegate", "fields", "javaHandler", "notify",
                     "next", "retry", "onError", "produces", "uses"),
@@ -214,8 +220,8 @@ public final class IntentParser {
             Set.of("setField", "clearField", "setRelationField", "set", "value", "call", "delegate", "fields", "javaHandler", "notify",
                     "next"),
             "decision", Set.of("if", "then", "else", "next"), "wait",
-            Set.of("after", "onCreate", "onUpdate", "onTransition", "via", "when", "next"), "parallel", Set.of("branches", "next"), "end",
-            Set.of("next"));
+            Set.of("after", "onCreate", "onUpdate", "onTransition", "via", "when", "next"), "parallel", Set.of("branches", "next"),
+            RowFlowSupport.KIND, Set.of(RowFlowSupport.ROWS, RowFlowSupport.STEP, TaskForEachSupport.VIA, "next"), "end", Set.of("next"));
     /** Every arg the DSL knows, on any kind - anything else is a typo, not a misplacement. */
     private static final Set<String> KNOWN_STEP_ARGS = STEP_ARGS_BY_KIND.values()
                                                                         .stream()
@@ -2847,6 +2853,7 @@ public final class IntentParser {
             }
             validateRollupMembershipAndTiming(rollup, name, byName, issues);
             validateRollupEnforce(rollup, name, byName, issues);
+            validateRollupStatusKeeps(rollup, name, issues);
             if (rollup.isCrossModelChild()) {
                 validateCrossModelChildRollup(rollup, name, byName, usesAliases, issues);
                 continue;
@@ -3375,6 +3382,32 @@ public final class IntentParser {
             issues.add("rollup [" + name + "] declares status [" + rollup.getStatus()
                     + "] but neither statusWhenFull nor statusWhenPartial - name the status seed the roll-up sets when the sum"
                     + " reaches the capacity, the one it sets while the sum is below it, or both");
+        }
+    }
+
+    /**
+     * {@code statusKeeps:} names the parent statuses a roll-up leaves alone (#9883), so it means
+     * something only where the roll-up moves a status - a sum with {@code capacity:} and
+     * {@code status:} - and never names one of the roll-up's own seeds - the roll-up would then stop
+     * moving out of the band it set itself.
+     */
+    private static void validateRollupStatusKeeps(RollupIntent rollup, String name, List<String> issues) {
+        if (rollup.getStatusKeeps()
+                  .isEmpty()) {
+            return;
+        }
+        if (isBlank(rollup.getStatus()) || !"sum".equals(rollup.getOp()) || isBlank(rollup.getCapacity())) {
+            issues.add("rollup [" + name + "] declares statusKeeps without moving a status - it names the statuses the status of a"
+                    + " sum roll-up with capacity and status leaves alone");
+            return;
+        }
+        for (Integer kept : rollup.getStatusKeeps()) {
+            if (kept == null) {
+                issues.add("rollup [" + name + "] statusKeeps holds an empty entry - list the status seed ids the roll-up leaves alone");
+            } else if (kept.equals(rollup.getStatusWhenFull()) || kept.equals(rollup.getStatusWhenPartial())) {
+                issues.add("rollup [" + name + "] statusKeeps lists " + kept + ", which is the roll-up's own statusWhenFull or"
+                        + " statusWhenPartial - the roll-up sets that status itself, so it cannot leave it alone");
+            }
         }
     }
 
@@ -4382,7 +4415,7 @@ public final class IntentParser {
                     + "] - only a userTask or a serviceTask has a moment to observe");
             return null;
         }
-        String triggerEntity = TriggerSupport.triggerEntity(process);
+        String triggerEntity = StepEventSupport.stepEntity(model, process, binding.step());
         if (triggerEntity == null) {
             issues.add(subject + " " + kind + " references process [" + binding.process()
                     + "], which has no trigger entity - a step event is about the record the process runs on");
@@ -11332,23 +11365,39 @@ public final class IntentParser {
                 }
                 validateStepArgs(process, step, issues);
             }
-            validateDecisionTargets(process, issues);
-            validateSetFieldSteps(process, triggerEntity, byName, model, issues);
-            validateWaitSteps(process, triggerEntity, byName, issues);
-            validateUserTaskTimers(process, triggerEntity, byName, issues);
-            validateUserTaskEnds(process, triggerEntity, byName, issues);
-            validateStepResilience(process, issues);
             validateProcessVars(process, issues);
-            validateAbortOn(process, triggerEntity, byName, issues);
-            validateWhenDeleted(process, triggerEntity, byName, issues);
-            validateParallelSteps(process, issues);
-            validateTaskFormActions(process, model, issues);
-            validateTaskAssigneePaths(process, triggerEntity, byName, model, issues);
             validateTaskCandidateGroupLists(process, issues);
-            validateTaskSeparation(process, model, issues);
-            validateTaskClaim(process, triggerEntity, byName, issues);
-            validateTaskStamp(process, triggerEntity, byName, issues);
+            List<String> rowFlowIssues = RowFlowValidator.validate(process, model, byName);
+            issues.addAll(rowFlowIssues);
+            if (!rowFlowIssues.isEmpty()) {
+                continue; // which steps are about a row is not settled, so what they may name is not either
+            }
+            // A chain run once per row (#9891) is held to the rules of a process on the row entity.
+            List<ProcessIntent> scopes = RowFlowSupport.scopes(process, byName);
+            validateTaskSeparation(process, scopes, model, issues);
+            ProcessIntent document = scopes.get(0);
+            validateAbortOn(document, triggerEntity, byName, issues);
+            validateWhenDeleted(document, triggerEntity, byName, issues);
+            for (ProcessIntent scope : scopes) {
+                validateProcessScope(scope, triggerEntityName(scope), byName, model, issues);
+            }
         }
+    }
+
+    private static void validateProcessScope(ProcessIntent process, String triggerEntity, Map<String, EntityIntent> byName,
+            IntentModel model, List<String> issues) {
+        validateDecisionTargets(process, issues);
+        validateSetFieldSteps(process, triggerEntity, byName, model, issues);
+        validateWaitSteps(process, triggerEntity, byName, issues);
+        validateUserTaskTimers(process, triggerEntity, byName, issues);
+        validateUserTaskEnds(process, triggerEntity, byName, issues);
+        validateStepResilience(process, issues);
+        validateParallelSteps(process, issues);
+        validateTaskFormActions(process, model, issues);
+        validateTaskAssigneePaths(process, triggerEntity, byName, model, issues);
+        validateTaskClaim(process, triggerEntity, byName, issues);
+        validateTaskStamp(process, triggerEntity, byName, issues);
+        validateTaskForEach(process, triggerEntity, byName, model, issues);
     }
 
     /**
@@ -11360,7 +11409,7 @@ public final class IntentParser {
      * record is for, kept off its approval when no task before it was theirs (issue #8560) - and is
      * refused when the trigger entity has no personal relation to resolve that owner from.
      */
-    private static void validateTaskSeparation(ProcessIntent process, IntentModel model, List<String> issues) {
+    private static void validateTaskSeparation(ProcessIntent process, List<ProcessIntent> scopes, IntentModel model, List<String> issues) {
         Set<String> userTasks = new HashSet<>();
         for (StepIntent step : process.getSteps()) {
             if ((step.getKind() == null || "userTask".equals(step.getKind())) && step.getName() != null) {
@@ -11384,7 +11433,11 @@ public final class IntentParser {
                 String other = String.valueOf(name)
                                      .trim();
                 if (SEPARATE_FROM_PERSONAL.equals(other)) {
-                    if (!triggerHasPersonalOwner(process, model)) {
+                    ProcessIntent owning = scopes.stream()
+                                                 .filter(scope -> StepEventSupport.step(scope, step.getName()) != null)
+                                                 .findFirst()
+                                                 .orElse(process);
+                    if (!triggerHasPersonalOwner(owning, model)) {
                         issues.add(subject + " separateFrom names [" + SEPARATE_FROM_PERSONAL
                                 + "] but the trigger entity has no personal relation to resolve the owner from");
                     }
@@ -11494,10 +11547,16 @@ public final class IntentParser {
      */
     private static void validateTaskStamp(ProcessIntent process, String triggerEntity, Map<String, EntityIntent> byName,
             List<String> issues) {
-        EntityIntent trigger = triggerEntity == null ? null : byName.get(triggerEntity);
+        EntityIntent record = triggerEntity == null ? null : byName.get(triggerEntity);
         for (StepIntent step : process.getSteps()) {
             if (step.getArgs() == null || (step.getKind() != null && !"userTask".equals(step.getKind()))) {
                 continue;
+            }
+            // A step asked per row stamps the row it was answered for (#9891).
+            boolean perRow = TaskForEachSupport.declaresForEach(step);
+            EntityIntent trigger = perRow ? TaskForEachSupport.rowEntity(step, byName) : record;
+            if (perRow && trigger == null) {
+                continue; // the unknown row entity is reported by validateTaskForEach
             }
             Object stamp = step.getArgs()
                                .get(StampSupport.STAMP);
@@ -11528,6 +11587,200 @@ public final class IntentParser {
             }
             if (!isBlank(at) && StampSupport.timestampField(trigger, at) == null) {
                 issues.add(subject + " stamp at [" + at + "] must be a timestamp field of [" + trigger.getName() + "]");
+            }
+        }
+    }
+
+    /** The quoted literal a condition compares a variable with: {@code approveResult == 'complete'}. */
+    private static java.util.regex.Pattern comparisonOf(String variable) {
+        return java.util.regex.Pattern.compile("\\b" + java.util.regex.Pattern.quote(variable) + "\\s*(?:==|!=|eq|ne)\\s*(['\"])(.*?)\\1");
+    }
+
+    /**
+     * A user task's {@code forEach} (issue #9891) asks it once per row of an entity whose to-one
+     * relation points at the trigger record. The rows, the person each names, the fields an answer
+     * writes and the rules must all resolve, because a rule nobody can meet - an action the form does
+     * not offer, a count below one - would only show as a process that never moves on.
+     */
+    private static void validateTaskForEach(ProcessIntent process, String triggerEntity, Map<String, EntityIntent> byName,
+            IntentModel model, List<String> issues) {
+        for (StepIntent step : process.getSteps()) {
+            if (step.getArgs() == null || step.getName() == null || (step.getKind() != null && !"userTask".equals(step.getKind()))) {
+                continue;
+            }
+            String subject = "process [" + process.getName() + "] step [" + step.getName() + "]";
+            Map<String, Object> args = step.getArgs();
+            if (!args.containsKey(TaskForEachSupport.FOR_EACH)) {
+                for (String companion : TaskForEachSupport.COMPANIONS) {
+                    if (args.containsKey(companion)) {
+                        issues.add(subject + " declares " + companion + " without forEach - it is about a task asked once per row");
+                    }
+                }
+                continue;
+            }
+            if (!TaskForEachSupport.declaresForEach(step) || !(args.get(TaskForEachSupport.FOR_EACH) instanceof String)) {
+                issues.add(subject + " forEach must name an entity, on a step declaring `kind: userTask`");
+                continue;
+            }
+            EntityIntent trigger = triggerEntity == null ? null : byName.get(triggerEntity);
+            EntityIntent rows = TaskForEachSupport.rowEntity(step, byName);
+            if (trigger == null) {
+                issues.add(subject + " declares forEach but the process has no trigger entity whose rows it could ask");
+                continue;
+            }
+            if (rows == null) {
+                issues.add(subject + " forEach references unknown entity [" + args.get(TaskForEachSupport.FOR_EACH) + "]");
+                continue;
+            }
+            validateForEachRelation(subject, step, rows, trigger, issues);
+            if (ProcessAssigneeSupport.pathAssignee(step) == null) {
+                issues.add(subject + " declares forEach, so its assignee must be the person each row names: { path: <to-one of ["
+                        + rows.getName() + "]>, fallback: <role> }");
+            }
+            String outcome = TaskForEachSupport.text(step, TaskForEachSupport.OUTCOME);
+            if (outcome != null && StampSupport.textField(rows, outcome) == null) {
+                issues.add(subject + " outcome [" + outcome + "] must be a string field of [" + rows.getName() + "]");
+            }
+            if (args.containsKey(TaskForEachSupport.SEQUENTIAL) && !(args.get(TaskForEachSupport.SEQUENTIAL) instanceof Boolean)) {
+                issues.add(subject + " sequential must be true or false");
+            }
+            for (String claim : List.of(ClaimSupport.ON_CLAIM, ClaimSupport.ON_UNCLAIM)) {
+                if (args.containsKey(claim)) {
+                    issues.add(subject + " declares " + claim + " with forEach - several people hold the record's tasks at once, so one"
+                            + " claim cannot move it");
+                }
+            }
+            FormIntent form = RowFlowSupport.formOf(step, model);
+            if (form != null && form.getEditable() != null && !form.getEditable()
+                                                                   .isEmpty()) {
+                issues.add(subject + " declares forEach but its form [" + form.getName() + "] has editable fields " + form.getEditable()
+                        + " - they are the record's, and each answer would overwrite the one before it");
+            }
+            validateForEachRules(subject, args, form, issues);
+            validateForEachVariables(process, step, subject, trigger, issues);
+        }
+    }
+
+    private static boolean isBetween(Object value, int least, int most) {
+        Integer number = TaskForEachSupport.wholeNumber(value);
+        return number != null && number >= least && number <= most;
+    }
+
+    /**
+     * The one to-one relation of the row entity that selects the rows, named by {@code via} when there
+     * are several.
+     */
+    private static void validateForEachRelation(String subject, StepIntent step, EntityIntent rows, EntityIntent trigger,
+            List<String> issues) {
+        String via = TaskForEachSupport.text(step, TaskForEachSupport.VIA);
+        int candidates = TaskForEachSupport.backReferences(step, rows, trigger.getName())
+                                           .size();
+        if (via != null && candidates != 1) {
+            issues.add(subject + " via [" + via + "] is not a to-one relation of [" + rows.getName() + "] to [" + trigger.getName() + "]");
+        } else if (candidates == 0) {
+            issues.add(subject + " forEach [" + rows.getName() + "] has no to-one relation to [" + trigger.getName()
+                    + "] - that relation is what selects the rows to ask");
+        } else if (candidates > 1) {
+            issues.add(subject + " forEach [" + rows.getName() + "] has several to-one relations to [" + trigger.getName()
+                    + "] - name the one that selects the rows with `via`");
+        }
+    }
+
+    private static void validateForEachRules(String subject, Map<String, Object> args, FormIntent form, List<String> issues) {
+        List<String> actions = form == null || form.getActions() == null ? List.of()
+                : form.getActions()
+                      .stream()
+                      .filter(action -> !isBlank(action) && !"close".equalsIgnoreCase(action))
+                      .toList();
+        Object completeWhen = args.get(TaskForEachSupport.COMPLETE_WHEN);
+        if (completeWhen == null) {
+            issues.add(subject + " declares forEach without completeWhen - when is the step decided: all, any, or"
+                    + " { action: <action>, count: <n> } / { action: <action>, percent: <n> }");
+        } else if (!"all".equals(completeWhen) && !"any".equals(completeWhen)) {
+            validateForEachRule(subject + " " + TaskForEachSupport.COMPLETE_WHEN, completeWhen, "all, any, or ", actions, issues);
+        }
+        Object failWhen = args.get(TaskForEachSupport.FAIL_WHEN);
+        if (args.containsKey(TaskForEachSupport.FAIL_WHEN)) {
+            validateForEachRule(subject + " " + TaskForEachSupport.FAIL_WHEN, failWhen, "", actions, issues);
+            if (failWhen instanceof Map<?, ?> map && map.get("action") == null) {
+                issues.add(subject + " failWhen must name the action that fails the step");
+            }
+        }
+    }
+
+    private static void validateForEachRule(String subject, Object rule, String alternatives, List<String> actions, List<String> issues) {
+        if (!(rule instanceof Map<?, ?> map)) {
+            issues.add(subject + " [" + rule + "] must be " + alternatives + "{ action: <action>, count: <n> } or"
+                    + " { action: <action>, percent: <n> }");
+            return;
+        }
+        Object count = map.get("count");
+        Object percent = map.get("percent");
+        if ((count == null) == (percent == null)) {
+            issues.add(subject + " must declare one of count and percent");
+        } else if (count != null && !isBetween(count, 1, Integer.MAX_VALUE)) {
+            issues.add(subject + " count [" + count + "] must be a whole number, 1 or more");
+        } else if (percent != null && !isBetween(percent, 1, 100)) {
+            issues.add(subject + " percent [" + percent + "] must be a whole number from 1 to 100");
+        }
+        Object action = map.get("action");
+        if (action != null && !actions.contains(action.toString()
+                                                      .trim())) {
+            issues.add(
+                    subject + " counts the action [" + action + "], which the step's form does not offer (its actions: " + actions + ")");
+        }
+    }
+
+    /**
+     * The variables a step asked per row publishes: nothing else of the process may carry their names,
+     * and the decisions after it branch on its result - {@code action} holds only the last answer, and
+     * a result it never has is a branch no instance takes.
+     */
+    private static void validateForEachVariables(ProcessIntent process, StepIntent step, String subject, EntityIntent trigger,
+            List<String> issues) {
+        String prefix = TaskForEachSupport.variablePrefix(step.getName());
+        Set<String> taken = new LinkedHashSet<>();
+        trigger.getFields()
+               .forEach(field -> taken.add(field.getName()));
+        if (trigger.getRelations() != null) {
+            trigger.getRelations()
+                   .forEach(relation -> taken.add(relation.getName()));
+        }
+        process.getVars()
+               .forEach(variable -> taken.add(variable.getName()));
+        for (String suffix : List.of("Rows", "Row", "Decided", "Result")) {
+            for (String name : taken) {
+                if ((prefix + suffix).equalsIgnoreCase(name)) {
+                    issues.add(subject + " declares forEach, which publishes the process variable [" + prefix + suffix
+                            + "] - rename the step, or the [" + name + "] that already carries that name");
+                }
+            }
+        }
+        for (ProcessVarIntent variable : process.getVars()) {
+            if (variable.getClearAfter() != null && step.getName()
+                                                        .equals(variable.getClearAfter()
+                                                                        .trim())) {
+                issues.add(subject + " declares forEach, so var [" + variable.getName()
+                        + "] cannot be cleared after it - the first answer would clear it for the others");
+            }
+        }
+        StepIntent successor = successorStep(step, process.getSteps(), process.getSteps()
+                                                                              .indexOf(step));
+        List<String> branched =
+                successor == null || !"decision".equals(successor.getKind()) ? null : actionValues(stepArg(successor, "if"));
+        if (branched != null && !branched.isEmpty()) {
+            issues.add("process [" + process.getName() + "] decision [" + successor.getName() + "] tests the action, which after step ["
+                    + step.getName() + "] is only that of its last answer - test [" + prefix + "Result == 'complete']");
+        }
+        java.util.regex.Pattern comparison = comparisonOf(prefix + "Result");
+        for (StepIntent decision : process.getSteps()) {
+            String condition = "decision".equals(decision.getKind()) ? stepArg(decision, "if") : null;
+            java.util.regex.Matcher matcher = condition == null ? null : comparison.matcher(condition);
+            while (matcher != null && matcher.find()) {
+                if (!TaskForEachSupport.RESULTS.contains(matcher.group(2))) {
+                    issues.add("process [" + process.getName() + "] decision [" + decision.getName() + "] compares [" + prefix
+                            + "Result] with [" + matcher.group(2) + "] - it is one of complete, failed, exhausted");
+                }
             }
         }
     }
@@ -11636,6 +11889,7 @@ public final class IntentParser {
             case "notify" -> NotificationIntent.BLOCK_KEYS;
             case "onClaim", "onUnclaim" -> Set.of("setRelationField", "value");
             case "stamp" -> Set.of(StampSupport.BY, StampSupport.AT);
+            case "completeWhen", "failWhen" -> Set.of("action", "count", "percent");
             default -> null;
         };
         if (vocabulary == null) {
@@ -11733,6 +11987,8 @@ public final class IntentParser {
     private static void validateParallelRouting(ProcessIntent process, Map<String, StepIntent> byName,
             ProcessParallelSupport.Regions regions, List<String> issues) {
         String prefix = "process [" + process.getName() + "] ";
+        Set<String> branchTokenPath = ProcessParallelSupport.branchTokenSteps(process.getSteps());
+        Set<String> reminderOnly = ProcessParallelSupport.timeoutOnlySteps(process.getSteps());
         for (StepIntent step : process.getSteps()) {
             if (step.getName() == null) {
                 continue;
@@ -11765,6 +12021,29 @@ public final class IntentParser {
                     issues.add(subject + " routes to `end` from inside a parallel branch - the join would wait for a token that"
                             + " never arrives; route to `join` instead");
                 }
+            }
+            if (join != null) {
+                validateReminderChain(step, subject, branchTokenPath, reminderOnly, issues);
+            }
+        }
+    }
+
+    /**
+     * A {@code timeout} leaves its task waiting, so inside a parallel branch its {@code then} chain is
+     * a second token beside the branch's own (#9882). The generator ends that chain where it reaches
+     * the join; a chain that routes back into the branch's own path would run those steps twice and
+     * hand the join one token too many.
+     */
+    private static void validateReminderChain(StepIntent step, String subject, Set<String> branchTokenPath, Set<String> reminderOnly,
+            List<String> issues) {
+        String timeoutThen = ProcessTimerSupport.timerAttribute(step, "timeout", "then");
+        List<String> reminderTargets = reminderOnly.contains(step.getName()) ? ProcessParallelSupport.routingTargets(step)
+                : timeoutThen == null ? List.of() : List.of(timeoutThen);
+        for (String target : reminderTargets) {
+            if (branchTokenPath.contains(target)) {
+                issues.add(subject + " routes the chain of a `timeout` to [" + target + "], which its parallel branch runs anyway - the"
+                        + " timeout does not withdraw its task, so [" + target + "] would run twice and the join would receive a token"
+                        + " too many; end the timeout's chain at `join` instead");
             }
         }
     }
@@ -11852,7 +12131,12 @@ public final class IntentParser {
                 issues.add(subject + "declares an assignee path but no fallback candidate group - an unresolvable"
                         + " path would leave a task nobody can claim");
             }
-            EntityIntent owner = triggerEntity == null ? null : byName.get(triggerEntity);
+            boolean perRow = TaskForEachSupport.declaresForEach(step);
+            EntityIntent owner =
+                    perRow ? TaskForEachSupport.rowEntity(step, byName) : triggerEntity == null ? null : byName.get(triggerEntity);
+            if (perRow && owner == null) {
+                continue; // the unknown row entity is reported by validateTaskForEach
+            }
             if (owner == null) {
                 issues.add(subject + "declares an assignee path but the process has no trigger entity to walk it off");
                 continue;
@@ -11940,6 +12224,9 @@ public final class IntentParser {
                 if (action != null && !action.isBlank() && !"close".equalsIgnoreCase(action)) {
                     completing.add(action);
                 }
+            }
+            if (TaskForEachSupport.declaresForEach(step)) {
+                continue; // the answers are counted; what follows branches on the step's result (#9891)
             }
             if (completing.size() <= 1) {
                 continue; // single (or no) completing action -> linear flow, no decision required
@@ -13371,7 +13658,7 @@ public final class IntentParser {
      */
     private static Map<String, Set<String>> taskFormTriggers(IntentModel model) {
         Map<String, Set<String>> triggers = new HashMap<>();
-        for (ProcessIntent process : model.getProcesses()) {
+        for (ProcessIntent process : RowFlowSupport.scopes(model)) {
             String triggerEntity = triggerEntityName(process);
             for (StepIntent step : process.getSteps()) {
                 if (!"userTask".equals(step.getKind())) {
@@ -15757,7 +16044,7 @@ public final class IntentParser {
     private static void validateStatusWritesAgainstLifecycle(IntentModel model, EntityIntent entity, RelationIntent status,
             Map<Integer, Set<Integer>> edges, Set<Integer> reachable, Map<Integer, String> statuses, List<String> issues) {
         Map<String, EntityIntent> byName = IntentEntities.byName(model);
-        for (ProcessIntent process : model.getProcesses()) {
+        for (ProcessIntent process : RowFlowSupport.scopes(model)) {
             EntityIntent trigger = byName.get(triggerEntityName(process));
             if (trigger == null) {
                 continue;

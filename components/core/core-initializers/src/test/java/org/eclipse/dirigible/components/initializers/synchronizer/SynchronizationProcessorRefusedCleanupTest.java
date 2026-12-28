@@ -21,8 +21,10 @@ import static org.mockito.Mockito.when;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.components.base.artefact.Artefact;
@@ -55,7 +57,10 @@ class SynchronizationProcessorRefusedCleanupTest {
 
     private final List<Artefact> registered = new ArrayList<>();
     private final List<String> attempts = new ArrayList<>();
+    private final Set<String> retired = new HashSet<>();
     private final Map<String, String> readBy = new HashMap<>();
+
+    private boolean sourceExists;
 
     private SynchronizationProcessor processor;
 
@@ -65,7 +70,9 @@ class SynchronizationProcessorRefusedCleanupTest {
         Configuration.set("DIRIGIBLE_SYNCHRONIZER_FAILED_RETRY_INTERVAL_SECONDS", "0");
         IRepository repository = mock(IRepository.class);
         when(repository.getInternalResourcePath(anyString())).thenReturn(registry.toString());
-        when(repository.getResource(anyString())).thenReturn(mock(IResource.class));
+        IResource source = mock(IResource.class);
+        when(source.exists()).thenAnswer(invocation -> sourceExists);
+        when(repository.getResource(anyString())).thenReturn(source);
 
         ArtefactService service = mock(ArtefactService.class);
         when(service.getAll()).thenAnswer(invocation -> List.copyOf(registered));
@@ -73,6 +80,8 @@ class SynchronizationProcessorRefusedCleanupTest {
         when(synchronizer.getService()).thenReturn(service);
         when(synchronizer.getArtefactType()).thenReturn(TYPE);
         when(synchronizer.isAccepted(TYPE)).thenReturn(true);
+        when(synchronizer.isRetired(any())).thenAnswer(invocation -> retired.contains(invocation.<Artefact>getArgument(0)
+                                                                                                .getName()));
         when(synchronizer.isCleanupRefused(any())).thenAnswer(invocation -> registered.contains(invocation.getArgument(0)));
         doAnswer(invocation -> {
             Artefact artefact = invocation.getArgument(0);
@@ -130,6 +139,18 @@ class SynchronizationProcessorRefusedCleanupTest {
 
         assertTrue(registered.isEmpty(), registered.toString());
         assertFalse(processor.isFailedRetryPending());
+    }
+
+    @Test
+    void onlyWhatItsFileNoLongerDeclaresIsCleanedUpWhileTheFileIsThere() {
+        sourceExists = true;
+        register("declared", "retired");
+        retired.add("retired");
+
+        processor.processSynchronizers();
+
+        assertEquals(List.of("retired"), attempts);
+        assertEquals(1, registered.size());
     }
 
     private void register(String... names) {

@@ -58,9 +58,13 @@ public final class StampSupport {
      * @param byField the PascalCase string property written with the completer's login, or null
      * @param byRelation the to-one relation written with the completer's identity record, or null
      * @param atField the PascalCase timestamp property written with the moment of completion, or null
+     * @param rowsOf what the variables of a step asked per row are named after - the entity is then the
+     *        row's and every row of the person is written - or null for a step deciding the record
+     * @param outcomeField the PascalCase text property written with the chosen action (a step asked per
+     *        row only), or null
      */
     public record Stamp(String process, String step, String className, String entity, String perspective, String keyProperty,
-            String keyAccessor, String byField, RelationIntent byRelation, String atField) {
+            String keyAccessor, String byField, RelationIntent byRelation, String atField, String rowsOf, String outcomeField) {
     }
 
     /**
@@ -75,43 +79,53 @@ public final class StampSupport {
         List<Stamp> stamps = new ArrayList<>();
         Map<String, EntityIntent> byName = IntentEntities.byName(model);
         Map<String, String> compositionParents = IntentEntities.compositionParents(model);
-        for (ProcessIntent process : model.getProcesses()) {
+        for (ProcessIntent process : RowFlowSupport.scopes(model)) {
             String triggerEntity = TriggerSupport.triggerEntity(process);
-            EntityIntent owner = triggerEntity == null ? null : byName.get(triggerEntity);
-            if (owner == null) {
+            EntityIntent trigger = triggerEntity == null ? null : byName.get(triggerEntity);
+            if (trigger == null) {
                 continue;
             }
             for (StepIntent step : process.getSteps()) {
-                Map<?, ?> stamp = step.getName() == null ? null : stampOf(step);
-                if (stamp == null) {
+                if (step.getName() == null || !declaresStamp(step)) {
                     continue;
                 }
+                boolean perRow = TaskForEachSupport.declaresForEach(step);
+                EntityIntent owner = perRow ? TaskForEachSupport.rowEntity(step, byName) : trigger;
+                if (owner == null) {
+                    continue;
+                }
+                Map<?, ?> stamp = stampOf(step) == null ? Map.of() : stampOf(step);
+                FieldIntent outcome = perRow ? TaskForEachSupport.outcomeField(step, owner) : null;
                 String by = text(stamp, BY);
                 String at = text(stamp, AT);
                 FieldIntent byField = by == null ? null : textField(owner, by);
                 RelationIntent byRelation = by == null || byField != null ? null : toOneRelation(owner, by);
                 FieldIntent atField = at == null ? null : timestampField(owner, at);
                 if ((by != null && byField == null && byRelation == null) || (at != null && atField == null)
-                        || (by == null && at == null)) {
+                        || (by == null && at == null && outcome == null)) {
                     continue;
                 }
                 stamps.add(new Stamp(process.getName(), step.getName(), className(process.getName(), step.getName()), owner.getName(),
-                        IntentEntities.resolvePerspective(triggerEntity, compositionParents, model), IntentEntities.keyFieldName(owner),
+                        IntentEntities.resolvePerspective(owner.getName(), compositionParents, model), IntentEntities.keyFieldName(owner),
                         idAccessor(owner), byField == null ? null : IntentNaming.pascalCase(byField.getName()), byRelation,
-                        atField == null ? null : IntentNaming.pascalCase(atField.getName())));
+                        atField == null ? null : IntentNaming.pascalCase(atField.getName()),
+                        perRow ? TaskForEachSupport.variablePrefix(step.getName()) : null,
+                        outcome == null ? null : IntentNaming.pascalCase(outcome.getName())));
             }
         }
         return stamps;
     }
 
     /**
-     * Whether the step is a user task declaring a stamp - what gives it a {@code complete} listener.
+     * Whether the step is a user task declaring a stamp - or, asked per row, an {@code outcome} - what
+     * gives it a {@code complete} listener.
      *
      * @param step the step
-     * @return true when the step declares {@code stamp}
+     * @return true when its completion writes something
      */
     public static boolean declaresStamp(StepIntent step) {
-        return stampOf(step) != null;
+        return stampOf(step) != null
+                || (TaskForEachSupport.declaresForEach(step) && TaskForEachSupport.text(step, TaskForEachSupport.OUTCOME) != null);
     }
 
     /**

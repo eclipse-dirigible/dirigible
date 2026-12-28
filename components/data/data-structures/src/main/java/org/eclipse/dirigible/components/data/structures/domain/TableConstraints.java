@@ -33,25 +33,25 @@ public class TableConstraints {
     private Long id;
 
     /** The primary key. */
-    @OneToOne(mappedBy = "constraints", fetch = FetchType.LAZY, cascade = CascadeType.ALL, optional = true)
+    @OneToOne(mappedBy = "constraints", fetch = FetchType.LAZY, cascade = CascadeType.ALL, optional = true, orphanRemoval = true)
     @Nullable
     @Expose
     private TableConstraintPrimaryKey primaryKey;
 
     /** The foreign keys. */
-    @OneToMany(mappedBy = "constraints", fetch = FetchType.EAGER, cascade = CascadeType.ALL)
+    @OneToMany(mappedBy = "constraints", fetch = FetchType.EAGER, cascade = CascadeType.ALL, orphanRemoval = true)
     @Nullable
     @Expose
     private List<TableConstraintForeignKey> foreignKeys = new ArrayList<TableConstraintForeignKey>();
 
     /** The unique indices. */
-    @OneToMany(mappedBy = "constraints", fetch = FetchType.EAGER, cascade = CascadeType.ALL)
+    @OneToMany(mappedBy = "constraints", fetch = FetchType.EAGER, cascade = CascadeType.ALL, orphanRemoval = true)
     @Nullable
     @Expose
     private List<TableConstraintUnique> uniqueIndexes = new ArrayList<TableConstraintUnique>();
 
     /** The checks. */
-    @OneToMany(mappedBy = "constraints", fetch = FetchType.EAGER, cascade = CascadeType.ALL)
+    @OneToMany(mappedBy = "constraints", fetch = FetchType.EAGER, cascade = CascadeType.ALL, orphanRemoval = true)
     @Nullable
     @Expose
     private List<TableConstraintCheck> checks = new ArrayList<TableConstraintCheck>();

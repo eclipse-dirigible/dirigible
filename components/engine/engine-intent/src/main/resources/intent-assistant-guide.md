@@ -773,7 +773,8 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   open-ended, both inclusive) to cover the source date - e.g. entries outside every fiscal year of their company:
   `notExists: { entity: FiscalYear, match: { Company: Company }, between: { start: startDate, end: endDate, value: date } }`;
   `filter:` narrows the target's own rows (`filter: "reversed = false"`). A source row whose match value is empty is
-  listed. Combines with `having:`; not with `union:` or a ledger `kind:`.
+  listed. Combines with `having:`; not with `union:` or a ledger `kind:`. The source fields it compares count as read
+  by the report: one with `visibleTo:` is warned about, one with `tools: false` keeps the report from being a tool.
 - `where` (on a user-picked to-one relation) - **a static option filter**: a single
   `<target property>: <literal>` pair that permanently narrows the dropdown's option list to matching
   target rows. Unlike `dependsOn` (which reacts to a sibling selection) the condition is constant.
@@ -1431,7 +1432,10 @@ a `required` text field is refused when it is blank after that trim - spaces alo
 - `calculatedOnCreate` / `calculatedOnUpdate` - an expression the generated repository assigns to the
   property on insert / update. Prefer a **neutral arithmetic expression** for numeric totals
   (`"Quantity * Price"`, `"round(Net * 0.2, 2)"`) - the SDK `Calc` evaluator runs it on the server and
-  the UI previews it live with the same evaluator. A non-numeric field's expression is emitted verbatim
+  the UI previews it live with the same evaluator. The functions are `round(x)` / `round(x, n)`,
+  `abs(x)`, `ceil(x)`, `floor(x)`, `min(a, ...)` / `max(a, ...)` over any number of arguments, and the
+  date functions below, each over two; any other number of arguments fails Generate, naming the
+  entity, the field and the function. A non-numeric field's expression is emitted verbatim
   into the runtime, so it must be valid Java for the Java DAO (e.g.
   `calculatedOnCreate: "java.util.UUID.randomUUID().toString()"`).
 - `calculatedActionOnCreate` / `calculatedActionOnUpdate` - the **server-side action call-out**
@@ -1665,8 +1669,9 @@ control order, as before.
 
 **Default row order (`orderBy:` on an entity):** `list:` says WHICH columns a list shows, `order:` the
 sequence of the form's controls - neither says anything about the order of the ROWS, which without
-`orderBy:` is whatever the database returns (a chart of accounts reads "mixed"). Name the properties
-the rows sort by, each optionally with a direction:
+`orderBy:` is the primary key's, so the order of creation (a chart of accounts reads "mixed"). Name the
+properties the rows sort by, each optionally with a direction; rows with equal values follow the
+primary key:
 
 ```yaml
 - name: Account
@@ -2418,8 +2423,8 @@ processes:
 ```
 
 **Rules:** step `kind` is one of `userTask` / `serviceTask` / `decision` / `script` / `wait` /
-`parallel` / `end`. A `decision` must have `if` + `then`; `else` is optional. `then` / `else` must name
-a declared step or the literal `end` (or, inside a parallel branch, `join` - see below). The `trigger` fires on exactly one lifecycle event of a declared
+`parallel` / `forEach` / `end`. A `decision` must have `if` + `then`; `else` is optional. `then` / `else` must name
+a declared step or the literal `end` (or, inside a parallel branch or a `forEach` chain, `join` - see below). The `trigger` fires on exactly one lifecycle event of a declared
 entity - `onCreate`, `onUpdate` or `onDelete` - and may carry a `when` guard so the process starts only
 when the guard holds, e.g. `trigger: { onUpdate: Loan, when: "status == 'OVERDUE'" }`. A trigger may
 also start on a status change - `trigger: { onTransition: Invoice }` - which is what to use when the
@@ -2471,7 +2476,11 @@ join` above); `join` means nothing outside a branch, and no step may be named `j
 never route to `end`: the join would wait forever for a token that ended. A step may belong to only one
 branch, and only its fork may route into a branch - in particular a branch converges on `join`, never
 on the fork's own `next` directly. A top-level fork needs a `next` (a declared step or `end`); a
-**nested** fork may omit it, and then joins into its own enclosing join.
+**nested** fork may omit it, and then joins into its own enclosing join. A `timeout` inside a branch
+does not withdraw its task, so its `then` chain runs beside the branch: it ends where it reaches the
+join without counting as the branch's arrival, and it must never route back into a step the branch
+runs anyway (that step would run twice). A reminder chain that waits for a person keeps the process
+open until that task is done, even after the rest of the flow ended.
 
 **Business key on the trigger.** By default a started process instance's BPM business key is the
 record's primary key (a bare number in the Processes admin view). Name a more readable trigger-entity
@@ -2568,6 +2577,75 @@ delegate for it:
 entity that declares `identity:` (the completer's record, e.g. `by: ApprovedBy` to an `Employee`);
 `at` names a timestamp field; either may stand alone. Both are written when the task completes, by the
 platform, so declare the fields `readOnly: true` - nobody edits them through a form.
+
+**Several named people decide together: `forEach` on a user task.** For "two of the three people named
+on the order must approve", model the people as rows (an entity with a to-one to the record and a
+to-one to the identity entity) and ask the task once per row - never write one step per approver:
+
+```yaml
+- name: approve
+  kind: userTask
+  args:
+    forEach: OrderApprover                       # rows whose to-one points at the trigger record
+    assignee: { path: Approver, fallback: manager }   # walked from the ROW
+    form: ApproveOrder                           # shows the trigger record; no `editable` fields
+    stamp: { at: decidedAt }                     # written on the ROW
+    outcome: decision                            # string field of the ROW: the action chosen
+    completeWhen: { action: approve, count: 2 }  # or: all | any | { action: approve, percent: 50 }
+    failWhen: { action: reject, count: 1 }       # optional
+- { name: decide, kind: decision, args: { if: "approveResult == 'complete'", then: activate, else: refuse } }
+```
+
+- Branch on `<step>Result`, never on `action` (that is only the last answer): `complete`
+  (`completeWhen` met), `failed` (`failWhen` met, checked first) or `exhausted` (everybody answered,
+  or there were no rows, and neither was met). When a rule is met the remaining tasks disappear.
+- `all` / `any` count every answer whichever action it is; name the `action` when a refusal must not
+  count. `percent` is of the people asked, rounded up.
+- The rows are read when the step is entered; rows added later are not asked, and a deleted row's task
+  ends and counts as not answered. A process started `onCreate` of the record runs before its rows are
+  added, so put a user task (submit) before this step.
+- A person named by two rows gets one task. Nobody answers a step twice, so two rows that fall back to
+  the group need two different members of it.
+- `sequential: true` asks one after another in row order. `via: <relation>` names the row's relation to
+  the record when it has several.
+- Not with it: `onClaim` / `onUnclaim`, a role or `personal` assignee, a form with `editable` fields.
+  `timeout`, `expire`, `endOn` and `setRelationField` act on the step as a whole; `separateFrom` applies
+  to each person.
+
+**A few steps for each line: `kind: forEach`.** When every row of a list needs steps of its own - reserve
+each order line, ask about the one that is out of stock - run a chain of steps once per row. Do not write
+one step that loops over the lines in a delegate: there, one failed line holds up all the others.
+
+```yaml
+- { name: lines,    kind: forEach,     args: { rows: OrderLine, step: reserve, next: decide } }
+- { name: reserve,  kind: serviceTask, args: { delegate: custom.orders.ReserveLine,
+                                               retry: { count: 3, every: PT30S }, onError: ask, next: reserved } }
+- { name: ask,      kind: userTask,    args: { assignee: warehouse, form: ResolveLine, next: asked } }   # form forEntity: OrderLine
+- { name: asked,    kind: decision,    args: { if: "action == 'retry'", then: reserve, else: join } }
+- { name: reserved, kind: serviceTask, args: { setField: outcome, value: reserved, next: join } }        # writes the LINE
+- { name: decide,   kind: decision,    args: { if: "linesResult == 'complete'", then: done, else: nothing } }
+```
+
+- `rows` is an entity with one to-one relation to the trigger entity (`via: <relation>` when it has
+  several), `step` the first step of the chain, `next` the step once every row is through.
+- The chain follows the rules of a `parallel` branch: every step names its `next` (a decision its `then`
+  and `else`), `join` ends the row, and no step routes to `end`. It is entered only through the `forEach`
+  step.
+- Inside the chain everything is about the ROW: conditions, `setField` / `setRelationField` / `set`, the
+  assignee walk, notify, `stamp`, a task's form (`forEntity` is the row's entity). The document is
+  `record.<field>`: in a condition (`if: "quantity > 10 && record.priority > 1"` - its fields only, not its
+  to-ones), as what a setter writes (`setField: record.state`), and in a notify's `to`, `subject` and `body`.
+  Never as a `value` or in `fields:` - those are literals, and it is refused there; copy with a `delegate`.
+- Branch afterwards on `<step>Result`: `complete` (at least one row went through) or `exhausted` (no rows,
+  or all were deleted meanwhile). To act on how the rows ended, write it on each row.
+- The rows are read when the step is entered; rows added later are not run, a deleted row's steps end. A
+  process started `onCreate` runs before its rows are added, so put a user task (submit) before this step.
+- A failed row does not hold up the others; `retry` / `onError` are per row. A delegate may be run again
+  after a failure, so make it safe to repeat.
+- Data a delegate hands to a later step of the row is declared in `vars` / `produces`, and only the steps of
+  that chain can read it.
+- Not in the chain: another `forEach` (step or user task), `endOn`, an event `wait` (a timed one works),
+  `script`, a `call` of a script, a notify with `forEach`.
 
 **Approve/Reject on a user task = branch on the chosen `action`.** A task form's button (e.g. Approve,
 Reject) completes the task with an `action` variable; put a `decision` immediately after the task that
@@ -4461,7 +4539,11 @@ On the cash basis a line's accounts are the **counter-accounts**: `periodCredit`
 from them, `periodDebit` the cash paid to them. An entry whose cash covers only part of its counter
 side is spread over it by amount (100 cash against 75 receivable and 25 sales gives the customer 75
 and sales 25), so a complete statement's sections add up exactly to the change in the cash accounts'
-balance over the window. A transfer between two cash accounts is no cash flow, and an entry that
+balance over the window. An entry whose debits and credits each total zero has nothing to spread the
+cash over: the postings beside the cash on its own side are its counter-accounts (501 debit 5 against
+411 debit -5 is 5 received from the customer). A statement is complete when its lines select every
+counter-account in both directions - cash paid *to* customers needs a `periodDebit` line over `41*`.
+A transfer between two cash accounts is no cash flow, and an entry that
 touches no cash account is not read at all. **Rules:** only the four `period*` measures apply (a cash
 flow is a movement within the window); `date` must be a `<relation>.<field>` path over the source's
 relation to its journal entry, because the cash an entry moved is a fact about the entry; and the
@@ -4849,7 +4931,8 @@ tools:
   tools.
 - **`tools: false`** on a field or a to-one relation keeps it out of every tool: it is in no tool's
   result, no tool proposes a value for it, it cannot be named in `by` / `text` / `fields`, and a
-  report that reads it cannot be offered as a tool. Use it for personal data (a tax number, a birth date, a salary). The application's own
+  report that reads it cannot be offered as a tool - also one that only compares it in a filter, a
+  parameter or the source side of a `notExists:`. Use it for personal data (a tax number, a birth date, a salary). The application's own
   pages and REST API are unchanged by it. The primary key cannot be kept out.
 - An `endpoint:` class is scaffolded once under `custom/` (a controller with the tool's name and
   description on one read operation) and is the developer's from then on; one tool per class. Use it
@@ -6614,7 +6697,14 @@ the only allocation deleted, amended to 0, re-parented away - restores it, so th
 (or ISSUED, if it was paid from there) again instead of PAID with nothing paid. A parent that already
 held `statusWhenPartial` when the sum first moved displaced nothing; at zero its `statusWhenFull` falls
 back to `statusWhenPartial`, so a full status never outlives its sum. Only a status the
-roll-up itself set is ever relinquished; a manual void or cancel stays. Either seed may be left out:
+roll-up itself set is ever relinquished. A positive sum takes the status over from any status the
+roll-up may move from, so name the ones it must leave alone - a void, a cancel - in `statusKeeps:
+[<seed id>, ...]` (seed ids, never the two seeds above): a voided invoice then stays voided when a
+payment is deleted or arrives, whether a transition or a process step voided it, while `paid` and
+`balance` keep following the payments. With a `lifecycle:` on the parent that has an edge into
+`statusWhenFull` or `statusWhenPartial`, the roll-up moves only along such an edge and needs no list;
+a lifecycle with no edge into those two restricts nothing, so it does not protect a void either.
+Generate warns about a transition into a status the roll-up would take over. Either seed may be left out:
 naming only `statusWhenFull` (or only `statusWhenPartial`) makes the roll-up own just that band, and a
 sum outside it gives the status back as a zero sum does; naming neither is refused. Declare no
 `statusWhenEmpty` - there is none, the remembered status is always the right one:
@@ -6623,7 +6713,8 @@ rollups:
   # Invoice.paid = sum of its payment allocations; balance = total − paid; Status -> PAID / PARTIAL.
   - { name: invoicePaid, entity: SalesInvoiceCustomerPayment, via: SalesInvoice, field: paid,
       op: sum, of: amount,
-      capacity: total, balance: balance, status: Status, statusWhenFull: 7, statusWhenPartial: 6 }
+      capacity: total, balance: balance, status: Status, statusWhenFull: 7, statusWhenPartial: 6,
+      statusKeeps: [9] }   # 9 = VOIDED: a payment change never un-voids the invoice
 ```
 
 **Latest child value (`op: latest`).** Keeps `field` equal to the `of` value of the **most-recent**
@@ -6777,9 +6868,9 @@ with no capacity has no balance (null, not minus the sum). It needs `capacity:`,
 **Rules:** `via` must be a to-one (`manyToOne` / `oneToOne`) relation of the child entity; `field`
 must be an existing field on the parent (**integer** for `count`, **numeric** for `sum`). For the sum
 extras: `capacity`/`balance` are numeric parent fields, `status` a to-one relation of the parent, and
-`statusWhenFull`/`statusWhenPartial` its target seed ids. With a `lifecycle:` on the parent, the
-moves the roll-up makes - into its two statuses AND back to whatever they displaced - must be declared
-edges, or the generated repository refuses the recompute.
+`statusWhenFull`/`statusWhenPartial` its target seed ids; `statusKeeps` lists other seed ids of it and
+never one of those two. A `lifecycle:` on the parent does not refuse the roll-up's own writes, but it
+decides which statuses the roll-up may move the parent out of (above).
 
 **When it recomputes.** Every roll-up - `count`, `sum` and `latest` alike - recomputes on the child's
 create, update **and** delete. The update pass is what keeps a count right when an ordinary edit moves
@@ -7039,9 +7130,11 @@ or a seeded name.
 | field `type` | `string`, `text`, `integer`, `int`, `long`, `decimal`, `double`, `boolean`, `date`, `timestamp`, `uuid`, `month` (a `YYYY-MM` string, month picker), `week` (a `YYYY-Www` ISO-week string, week picker) |
 | primary-key `type` | `integer`, `int`, `long` (integer only) |
 | relation `kind` | `oneToMany`, `manyToOne`, `oneToOne`, `manyToMany`, `subset` |
-| step `kind` | `userTask`, `serviceTask`, `decision`, `script`, `wait`, `parallel`, `end` |
+| step `kind` | `userTask`, `serviceTask`, `decision`, `script`, `wait`, `parallel`, `forEach`, `end` |
 | wait event | `onCreate`, `onUpdate`, `onTransition` (never `onDelete`) - or `after: <ISO-8601 duration>` (a timed wait), never both |
 | userTask timers | `timeout: { after: <ISO-8601 duration>, then: <step> }`, `expire: { until: <date/timestamp field>, then: <step> }` |
+| userTask `forEach` | an entity with one to-one relation to the trigger entity (or `via:`); needs a walk `assignee` and `completeWhen: all \| any \| { action, count \| percent }`, optional `failWhen: { action, count \| percent }`, `outcome:` (string field of the row), `sequential: true`; result in `<step>Result`: `complete`, `failed`, `exhausted` |
+| step `kind: forEach` | `rows` (entity with one to-one relation to the trigger entity, or `via:`), `step` (first step of the chain), `next`; the chain ends with `join`; result in `<step>Result`: `complete`, `exhausted` |
 | serviceTask `retry` | `{ count: <integer >= 1>, every: <ISO-8601 duration> }` - `delegate:` and non-fan-out `notify:` steps only |
 | serviceTask `onError` | a declared step or `end` - `delegate:` and non-fan-out `notify:` steps only; `{error}` (a whole-value `setField` value) is readable on the route |
 | serviceTask `clearField` | a `string`/`text` field of the trigger entity - erases it; takes no `value`, not combinable with `setField`/`setRelationField` |

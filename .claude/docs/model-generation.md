@@ -14,15 +14,19 @@ rides on — runs entirely in Java, in `components/ide/ide-template`
   in its parts with `{"include": "<descriptor>.json"}` entries in `sources` / `parameters` (replaced in
   place, parameters then deduplicated by name, first wins). **The template id is still the `.js` path**
   its `.extension` registers (`template-application-dao-java/template/template.js`): intent recipes,
-  `ModelTemplateAdapters` and every committed `.gen` record it, so an id resolves to the `.json` next
+  every committed `.gen` record it, so an id resolves to the `.json` next
   to the module it names - do not rename the ids. A descriptor still written as JavaScript (a user
   project's) is called through the `ExtensionModuleEvaluator` SPI where the JavaScript engine is
   deployed; headless generation has none and refuses it by name. `project.json` is a Velocity source
   with `"overwrite": false`: a non-blank file the project has is kept. The catalogue the IDE dialogs
   read is `TemplateCatalogueEndpoint`, mapped on the retired scripts' URLs
-  (`/services/js/service-template/api/templates.js`). The per-template pre-logic lives in
-  `ModelTemplateAdapters`, keyed by template id, and a template the pipeline does not know is
-  **refused by name** rather than half-generated. Add a template → add its adapter entry.
+  (`/services/js/service-template/api/templates.js`). The pre-logic lives in
+  `ModelTemplateAdapters`, keyed by the **preparation** the descriptor names in its `"model"` key
+  (`application`, `entity`, `entity-java`, `report`, `form`, `glue`, `mapping`, `mapping-source`), so a template a
+  project brings generates like a shipped one (#9892); one that names none is **refused** with the list
+  rather than half-generated. The key is read off the descriptor itself, never off an `include`d part.
+  What a template of each preparation can read is documented for template authors in
+  [`components/ide/ide-template/README.md`](../../components/ide/ide-template/README.md) - keep it in step.
 - **Every number in the parameter graph is a `Double`** and an absent key is not a null one
   (`ModelValues.putNumber` / `remove`) — the graph reaches the engines through a `Map` deserialization
   that types every JSON number as `Double`, so `minLength` renders as `0.0` and always did.
@@ -40,6 +44,9 @@ rides on — runs entirely in Java, in `components/ide/ide-template`
 - **The intent Generate is one call**: `IntentGenerationService` writes the model files and then runs
   the `.settings` recipes through this pipeline itself, reporting each one's outcome in
   `codeGenerations` (`generated`, plus `error`). No client replays a plan any more.
+  A recipe's `further` list (the project's own templates, #9892) runs after ALL recipes through
+  `generateFurther`: within one `GenerationPass` it does not clear a `gen/` subfolder the pass wrote
+  into (and clears none once a generation failed), and it leaves the model's `.gen` descriptor alone.
 - **A retired template is answered with its successor, not refused bare (#8051).** The AngularJS and
   TypeScript stacks went in 14.16.0 (#6588), but projects still record them in their `.gen`.
   `RetiredTemplates` maps each to its Java successor (or to none); `GenerationEndpoint` answers such a
@@ -51,7 +58,9 @@ rides on — runs entirely in Java, in `components/ide/ide-template`
   Harmonia adapters) rewrites the `entity["X"]` / `entity.X` reads of TypeScript-era models to bare
   names and **refuses the generation**, naming every field, for anything that is not arithmetic over
   the entity's properties - a JavaScript or Java expression used to generate a repository that did
-  not compile, or failed on every save. A details layout without a composition master is generated
+  not compile, or failed on every save. A function called with a number of arguments it does not take is
+  refused the same way (#9887): `FormulaFunctions` holds the one arity table, which `CheckSupport` reads
+  for a `compare` over another record too; `min` / `max` take any number. A details layout without a composition master is generated
   as the plain layout (`ModelParameterProcessor.resolveDetailLayoutWithoutMaster`).
 - `ModelGenerationIT` is the regression harness (it replaced the JS-vs-Java parity harness): every
   template renders, twice, with the descriptor and the cross-project entity extension asserted.

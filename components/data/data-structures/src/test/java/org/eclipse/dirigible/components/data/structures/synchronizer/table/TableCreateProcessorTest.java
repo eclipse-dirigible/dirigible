@@ -12,6 +12,7 @@ package org.eclipse.dirigible.components.data.structures.synchronizer.table;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.sql.Connection;
@@ -20,6 +21,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -28,6 +30,7 @@ import org.eclipse.dirigible.components.data.structures.domain.Table;
 import org.eclipse.dirigible.components.data.structures.domain.TableColumn;
 import org.eclipse.dirigible.components.data.structures.domain.TableConstraintUnique;
 import org.eclipse.dirigible.components.data.structures.domain.TableConstraints;
+import org.eclipse.dirigible.components.data.structures.domain.TableIndex;
 import org.junit.jupiter.api.Test;
 
 class TableCreateProcessorTest {
@@ -180,6 +183,90 @@ class TableCreateProcessorTest {
             assertEquals(Set.of("ENTRY_ID", "STATE"), uniqueColumns(connection, "T_Entry_State"),
                     "an index over part of the primary key and another column is its own key");
         }
+    }
+
+    /**
+     * #9761: an entry of {@code indexes} with {@code unique: true} was handed from one builder to the
+     * other and created by none of them.
+     */
+    @Test
+    void aUniqueEntryOfIndexesIsCreatedWithTheTable() throws SQLException {
+        try (Connection connection = connect("create_unique_entry")) {
+            Table tableModel = products();
+            declareIndex(tableModel, "PRODUCTS_SKU", true, "SKU");
+
+            TableCreateProcessor.execute(connection, tableModel);
+
+            assertEquals(Set.of("SKU"), uniqueColumns(connection, "PRODUCTS_SKU"));
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("INSERT INTO \"PRODUCTS\" VALUES (1, 'a', 1, 'x')");
+                assertThrows(SQLException.class, () -> statement.execute("INSERT INTO \"PRODUCTS\" VALUES (2, 'a', 2, 'y')"),
+                        "a second row with the same SKU");
+            }
+        }
+    }
+
+    @Test
+    void aUniqueEntryOverSeveralColumnsAndAPlainOneAreBothCreated() throws SQLException {
+        try (Connection connection = connect("create_unique_and_plain_entry")) {
+            Table tableModel = products();
+            tableModel.setConstraints(null);
+            declareIndex(tableModel, "PRODUCTS_SKU_VENDOR", true, "SKU", "VENDOR");
+            declareIndex(tableModel, "PRODUCTS_NAME", false, "NAME");
+
+            TableCreateProcessor.execute(connection, tableModel);
+
+            assertEquals(Set.of("SKU", "VENDOR"), uniqueColumns(connection, "PRODUCTS_SKU_VENDOR"));
+            assertEquals(List.of("NAME"), indexColumns(connection, "PRODUCTS_NAME"));
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("INSERT INTO \"PRODUCTS\" VALUES (1, 'a', 1, 'x')");
+                statement.execute("INSERT INTO \"PRODUCTS\" VALUES (2, 'a', 2, 'x')");
+                assertThrows(SQLException.class, () -> statement.execute("INSERT INTO \"PRODUCTS\" VALUES (3, 'a', 2, 'y')"),
+                        "a second row with the same SKU and VENDOR");
+            }
+        }
+    }
+
+    @Test
+    void aKeyDeclaredInBothPlacesIsCreatedOnce() throws SQLException {
+        try (Connection connection = connect("create_unique_declared_twice")) {
+            Table tableModel = products();
+            declareUnique(tableModel, "PRODUCTS_KEY", "SKU", "VENDOR");
+            declareIndex(tableModel, "PRODUCTS_INDEX", true, "VENDOR", "SKU");
+
+            TableCreateProcessor.execute(connection, tableModel);
+
+            assertEquals(Set.of("SKU", "VENDOR"), uniqueColumns(connection, "PRODUCTS_KEY"));
+            assertEquals(Set.of(), uniqueColumns(connection, "PRODUCTS_INDEX"), "the key is there already");
+        }
+    }
+
+    private static Table products() {
+        Table tableModel = new Table("PRODUCTS");
+        tableModel.setSchema(null);
+        new TableColumn("ID", "INTEGER", null, false, true, tableModel);
+        new TableColumn("SKU", "VARCHAR", "20", tableModel);
+        new TableColumn("VENDOR", "INTEGER", null, tableModel);
+        new TableColumn("NAME", "VARCHAR", "20", tableModel);
+        return tableModel;
+    }
+
+    private static void declareIndex(Table tableModel, String name, boolean unique, String... columns) {
+        new TableIndex(name, "", unique, null, columns, tableModel);
+    }
+
+    private static List<String> indexColumns(Connection connection, String name) throws SQLException {
+        List<String> columns = new ArrayList<>();
+        try (PreparedStatement statement = connection.prepareStatement(
+                "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.INDEX_COLUMNS WHERE INDEX_NAME = ? ORDER BY ORDINAL_POSITION")) {
+            statement.setString(1, name);
+            try (ResultSet rs = statement.executeQuery()) {
+                while (rs.next()) {
+                    columns.add(rs.getString(1));
+                }
+            }
+        }
+        return columns;
     }
 
     private static void declareUnique(Table tableModel, String name, String... columns) {

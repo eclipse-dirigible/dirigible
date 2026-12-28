@@ -25,8 +25,8 @@ public class GenerationTemplateMetadata {
     /** The description. */
     private String description;
 
-    /** The model. */
-    private boolean model;
+    /** The preparation of the model the sources are rendered from. */
+    private String model;
 
     /** The sources. */
     private List<GenerationTemplateMetadataSource> sources;
@@ -89,20 +89,21 @@ public class GenerationTemplateMetadata {
     }
 
     /**
-     * Getter for the model flag.
+     * Gets the preparation of the model the sources are rendered from, for a template that generates
+     * from a model file.
      *
-     * @return true if it is model based
+     * @return the preparation's name, or null when the descriptor declares none
      */
-    public boolean isModel() {
+    public String getModel() {
         return model;
     }
 
     /**
-     * Sets the model flag.
+     * Sets the preparation of the model the sources are rendered from.
      *
-     * @param model the flag
+     * @param model the preparation's name
      */
-    public void setModel(boolean model) {
+    public void setModel(String model) {
         this.model = model;
     }
 

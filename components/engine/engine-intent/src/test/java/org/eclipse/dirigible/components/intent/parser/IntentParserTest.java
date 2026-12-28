@@ -1812,6 +1812,8 @@ class IntentParserTest {
         assertEquals("PurchaseInvoice.net - PurchaseInvoice.credited", check.getThan());
         assertEquals(2, check.getStatus());
         IntentParser.parse(yaml.replace("PurchaseInvoice.net - PurchaseInvoice.credited", "round(PurchaseInvoice.net * 0.2, 2)"));
+        IntentParser.parse(
+                yaml.replace("PurchaseInvoice.net - PurchaseInvoice.credited", "min(PurchaseInvoice.net, PurchaseInvoice.credited, 100)"));
 
         assertCompareIssue(yaml.replace(" status: ISSUED,", ""), "reads another record - declare the `status` it is checked at");
         assertCompareIssue(yaml.replace("field: base", "field: issuedOn"), "a formula over another record compares with a number");
@@ -1822,6 +1824,7 @@ class IntentParserTest {
         assertCompareIssue(yaml.replace("PurchaseInvoice.credited", "Status.id"), "every term reads the same to-one relation");
         assertCompareIssue(yaml.replace("PurchaseInvoice.credited", "base"), "every term is a <relation>.<field>");
         assertCompareIssue(yaml.replace("PurchaseInvoice.net - ", "sqrt(PurchaseInvoice.net) - "), "calls [sqrt]");
+        assertCompareIssue(yaml.replace("PurchaseInvoice.net - ", "abs(PurchaseInvoice.net, 2) - "), "[abs] takes 1 argument, not 2");
         assertCompareIssue(yaml.replace(" - PurchaseInvoice.credited", " % 2"), "has [%]");
     }
 
@@ -4225,6 +4228,42 @@ class IntentParserTest {
                      .stream()
                      .anyMatch(i -> i.contains("routes to `end` from inside a parallel branch")),
                 "expected an end-inside-a-branch issue, got: " + ex.getIssues());
+    }
+
+    /** A reminder that ends at the join runs beside its task (#9882). */
+    @Test
+    void aTimeoutChainEndingAtTheJoinInsideABranchParses() {
+        IntentParser.parse(parallelProcess(P_FORK
+                + "      - { name: techReview, kind: userTask, args: { assignee: manager, form: ReviewOrder, timeout: { after: P2D, then: remind } } }\n"
+                + "      - { name: remind, kind: serviceTask, args: { setRelationField: Status, value: 2 } }\n" + P_COMMERCIAL
+                + P_CONSOLIDATE));
+    }
+
+    @Test
+    void aTimeoutChainRoutingBackIntoItsBranchIsRejected() {
+        // The timeout leaves the review waiting: a reminder that continues into the branch's own path
+        // runs `techSignoff` twice and hands the join one token too many (#9882).
+        IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(parallelProcess(P_FORK
+                + "      - { name: techReview, kind: userTask, args: { assignee: manager, form: ReviewOrder, next: techSignoff, timeout: { after: P2D, then: remind } } }\n"
+                + "      - { name: remind, kind: serviceTask, args: { setRelationField: Status, value: 2, next: techSignoff } }\n"
+                + "      - { name: techSignoff, kind: serviceTask, args: { setRelationField: Status, value: 2 } }\n" + P_COMMERCIAL
+                + P_CONSOLIDATE)));
+        assertTrue(ex.getIssues()
+                     .stream()
+                     .anyMatch(i -> i.contains("step [remind] routes the chain of a `timeout` to [techSignoff]")),
+                "expected a reminder-chain issue, got: " + ex.getIssues());
+    }
+
+    @Test
+    void aTimeoutRoutedStraightIntoItsBranchsOwnPathIsRejected() {
+        IntentValidationException ex = assertThrows(IntentValidationException.class, () -> IntentParser.parse(parallelProcess(P_FORK
+                + "      - { name: techReview, kind: userTask, args: { assignee: manager, form: ReviewOrder, next: techSignoff, timeout: { after: P2D, then: techSignoff } } }\n"
+                + "      - { name: techSignoff, kind: serviceTask, args: { setRelationField: Status, value: 2 } }\n" + P_COMMERCIAL
+                + P_CONSOLIDATE)));
+        assertTrue(ex.getIssues()
+                     .stream()
+                     .anyMatch(i -> i.contains("step [techReview] routes the chain of a `timeout` to [techSignoff]")),
+                "expected a reminder-chain issue, got: " + ex.getIssues());
     }
 
     @Test

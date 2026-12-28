@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.dirigible.components.base.helpers.JsonHelper;
+import org.eclipse.dirigible.components.ide.template.service.model.GenerationPass;
 import org.eclipse.dirigible.components.ide.template.service.model.ModelGenerationService;
 import org.eclipse.dirigible.components.intent.LoggedValue;
 import org.eclipse.dirigible.components.intent.generator.edm.CrossModelSupport;
@@ -94,6 +95,9 @@ public class IntentGenerationService {
      */
     private static final List<String> RECIPE_ORDER = List.of("model", "glue", "form", "report");
 
+    /** Marks a plan entry of a template listed under a recipe's {@code further}. */
+    private static final String FURTHER = "further";
+
     /**
      * Outcome of a generation pass: the files emitted, the stale files scrubbed, and the model-to-code
      * generations it ran (which template + parameters against which generated model file, from the
@@ -103,8 +107,9 @@ public class IntentGenerationService {
      * @param scrubbed bare names of previously generated files removed because the intent no longer
      *        declares their slice
      * @param codeGenerations ordered entries, each {@code {path, templateId, parameters, generated}}
-     *        plus an {@code error} when that one failed - the pass runs them itself, so this is a
-     *        report of what it did, not a plan for the caller to replay
+     *        plus an {@code error} when that one failed and {@code further: true} on a template listed
+     *        under {@code further} - the pass runs them itself, so this is a report of what it did, not
+     *        a plan for the caller to replay
      * @param issues non-fatal generation issues (glue that could not be emitted) - the pass still
      *        succeeded, but a caller should surface these so the drop is not silent (dirigible #6360)
      */
@@ -309,6 +314,7 @@ public class IntentGenerationService {
      * @param projectName the project the models were written into
      */
     private void runCodeGenerations(List<Map<String, Object>> plan, String workspaceName, String projectName) {
+        GenerationPass pass = new GenerationPass();
         for (Map<String, Object> entry : plan) {
             String path = String.valueOf(entry.get("path"));
             String templateId = String.valueOf(entry.get("templateId"));
@@ -318,15 +324,27 @@ public class IntentGenerationService {
             Map<String, Object> recipeParameters = (Map<String, Object>) entry.get("parameters");
             Map<String, Object> parameters = recipeParameters == null ? new LinkedHashMap<>() : new LinkedHashMap<>(recipeParameters);
             try {
-                modelGenerationService.generate(workspaceName, projectName, path, templateId, parameters);
+                if (isFurther(entry)) {
+                    if (entry.get("templateId") == null) {
+                        throw new IllegalArgumentException("A further template in the .settings names no templateId.");
+                    }
+                    modelGenerationService.generateFurther(workspaceName, projectName, path, templateId, parameters, pass);
+                } else {
+                    modelGenerationService.generate(workspaceName, projectName, path, templateId, parameters, pass);
+                }
                 entry.put("generated", Boolean.TRUE);
             } catch (IOException | RuntimeException e) {
                 LOGGER.error("Failed to generate code from [{}/{}] with template [{}]", LoggedValue.of(projectName), LoggedValue.of(path),
                         LoggedValue.of(templateId), e);
                 entry.put("generated", Boolean.FALSE);
                 entry.put("error", e.getMessage());
+                pass.failed();
             }
         }
+    }
+
+    private static boolean isFurther(Map<String, Object> entry) {
+        return Boolean.TRUE.equals(entry.get(FURTHER));
     }
 
     /**
@@ -343,7 +361,8 @@ public class IntentGenerationService {
      * Reported as an advisory, not an issue: the fix is almost always in the template or the generator,
      * so the assistant's repair loop must not spend a round rewriting the document over it, while the
      * developer still sees it in the generate response. Only {@code .model} entries are audited - the
-     * glue / form / report recipes consume model files of an entirely different shape.
+     * glue / form / report recipes consume model files of an entirely different shape - and no further
+     * template is: it reads what it needs of a model the recipe before it already generates from.
      *
      * @param context the pass context, collecting the advisories
      * @param plan the code-generation plan that has just run
@@ -354,7 +373,7 @@ public class IntentGenerationService {
             String projectName) {
         for (Map<String, Object> entry : plan) {
             String path = String.valueOf(entry.get("path"));
-            if (!path.endsWith(".model") || !Boolean.TRUE.equals(entry.get("generated"))) {
+            if (!path.endsWith(".model") || isFurther(entry) || !Boolean.TRUE.equals(entry.get("generated"))) {
                 continue;
             }
             @SuppressWarnings("unchecked")
@@ -375,30 +394,48 @@ public class IntentGenerationService {
      * The model-to-code plan: for each generated model file whose type has a recipe in the
      * {@code .settings}, an entry naming the template + parameters to run against it. Ordered so the
      * full-stack {@code model} runs first, since it creates the entities and repositories the rest
-     * builds on.
+     * builds on. The further templates run last, in the same order: the generations before them publish
+     * the project, and with it the templates the project brings, as they are in the workspace now.
      */
     private List<Map<String, Object>> buildCodeGenerationPlan(IntentSettings settings, Set<String> written) {
         List<Map<String, Object>> plan = new ArrayList<>();
+        List<Map<String, Object>> further = new ArrayList<>();
         for (String recipeKey : RECIPE_ORDER) {
             IntentSettings.Recipe recipe = settings.getGeneration()
                                                    .get(recipeKey);
-            if (recipe == null || recipe.getTemplateId() == null || recipe.getTemplateId()
-                                                                          .isBlank()) {
+            if (recipe == null) {
                 continue;
             }
-            for (String fileName : written) {
-                int dot = fileName.lastIndexOf('.');
-                if (dot < 0 || !recipeKey.equals(EXTENSION_TO_RECIPE.get(fileName.substring(dot)))) {
-                    continue;
+            List<String> paths = written.stream()
+                                        .filter(fileName -> isGeneratedBy(recipeKey, fileName))
+                                        .toList();
+            if (recipe.getTemplateId() != null && !recipe.getTemplateId()
+                                                         .isBlank()) {
+                paths.forEach(path -> plan.add(planEntry(path, recipe)));
+            }
+            for (IntentSettings.Recipe furtherRecipe : recipe.getFurther()) {
+                for (String path : paths) {
+                    Map<String, Object> entry = planEntry(path, furtherRecipe);
+                    entry.put(FURTHER, Boolean.TRUE);
+                    further.add(entry);
                 }
-                Map<String, Object> entry = new LinkedHashMap<>();
-                entry.put("path", fileName);
-                entry.put("templateId", recipe.getTemplateId());
-                entry.put("parameters", recipe.getParameters());
-                plan.add(entry);
             }
         }
+        plan.addAll(further);
         return plan;
+    }
+
+    private static boolean isGeneratedBy(String recipeKey, String fileName) {
+        int dot = fileName.lastIndexOf('.');
+        return dot >= 0 && recipeKey.equals(EXTENSION_TO_RECIPE.get(fileName.substring(dot)));
+    }
+
+    private static Map<String, Object> planEntry(String path, IntentSettings.Recipe recipe) {
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("path", path);
+        entry.put("templateId", recipe.getTemplateId());
+        entry.put("parameters", recipe.getParameters());
+        return entry;
     }
 
     /**

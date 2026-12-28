@@ -79,6 +79,22 @@ class MonitoringShellFailureMessageIT {
     }
 
     /**
+     * An action on one of several failed steps names its job in the request and the step in the answer.
+     */
+    @Test
+    void an_action_on_one_failed_step_names_it() {
+        String incident = "{ id: 'job-2', elementId: 'reserve', elementName: 'Reserve' }";
+        try (Context context = load(200, "[]")) {
+            context.eval("js", "Alpine.store('overview', { refresh: function () {} }); " + RETRY.replace("'RETRY'", "'SKIP', " + incident)
+                    + ".then(() => { __result = Alpine.store('processes').actionResult.text; });");
+            assertEquals("The step \"Reserve\" was submitted to be skipped.", context.eval("js", "__result")
+                                                                                     .asString());
+            assertEquals("{\"action\":\"SKIP\",\"jobId\":\"job-2\"}", context.eval("js", "__posted")
+                                                                             .asString());
+        }
+    }
+
+    /**
      * The text of the store's action result once the action's request answered this status and body.
      */
     private static String actionResult(String store, String action, int status, String body) {
@@ -117,7 +133,9 @@ class MonitoringShellFailureMessageIT {
                   });
                 };
                 // Every request answers with the status and body the test gives.
-                var fetch = function () {
+                var __posted = null;
+                var fetch = function (url, options) {
+                  if (options && options.body) __posted = options.body;
                   return Promise.resolve({
                     ok: __status < 400, status: __status, statusText: '',
                     headers: { get: function () { return null; } },
