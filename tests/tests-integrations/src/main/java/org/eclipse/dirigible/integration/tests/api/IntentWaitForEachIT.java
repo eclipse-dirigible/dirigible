@@ -305,7 +305,7 @@ class IntentWaitForEachIT extends IntegrationTest {
             assertEquals(4, invitations.size());
             for (int invitation : invitations) {
                 assertRequest(request, "State", equalTo("enough"));
-                confirm(invitation, request);
+                confirm(invitation);
             }
             assertRequest(request, "State", equalTo("done"));
             assertInvitation(acmeAgain, "Confirmed", equalTo("yes"));
@@ -572,7 +572,7 @@ class IntentWaitForEachIT extends IntegrationTest {
             return ids.get();
         }
 
-        private void confirm(int invitation, int request) {
+        private void confirm(int invitation) {
             AtomicReference<Map<String, Object>> row = new AtomicReference<>();
             as(() -> row.set(given().when()
                                     .get(INVITATIONS + "/" + invitation)

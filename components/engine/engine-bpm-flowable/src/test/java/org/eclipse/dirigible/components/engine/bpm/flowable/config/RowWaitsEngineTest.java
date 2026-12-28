@@ -184,12 +184,12 @@ class RowWaitsEngineTest {
                     <subProcess id="quotes">
                       <extensionElements>
                         <flowable:property name="taskRows" value="quotes"></flowable:property>
-                        <flowable:property name="taskCompleteWhen" value="%6$s"></flowable:property>
+                        <flowable:property name="taskCompleteWhen" value="%5$s"></flowable:property>
                       </extensionElements>
                       <multiInstanceLoopCharacteristics isSequential="false" flowable:collection="${quotesRows}" flowable:elementVariable="quotesRow"><completionCondition>${quotesDecided}</completionCondition></multiInstanceLoopCharacteristics>
                       <startEvent id="quotesStart"></startEvent>
                       <receiveTask id="quotesAnswer"></receiveTask>
-                      %7$s
+                      %6$s
                       <endEvent id="quotesEnd" flowable:async="true"><extensionElements><flowable:executionListener event="start" expression="${execution.setVariable('quotesDecided', __over_quotes)}"></flowable:executionListener></extensionElements></endEvent>
                       <sequenceFlow id="r1" sourceRef="quotesStart" targetRef="quotesAnswer"></sequenceFlow>
                       <sequenceFlow id="r2" sourceRef="quotesAnswer" targetRef="quotesEnd"></sequenceFlow>
@@ -203,14 +203,14 @@ class RowWaitsEngineTest {
                     <sequenceFlow id="f1" sourceRef="hold" targetRef="before"></sequenceFlow>
                     <sequenceFlow id="f2" sourceRef="before" targetRef="quotesRows"></sequenceFlow>
                     <sequenceFlow id="f3" sourceRef="quotesRows" targetRef="quotes"></sequenceFlow>
-                    <sequenceFlow id="f4" sourceRef="quotes" targetRef="decided"><extensionElements><flowable:executionListener event="take" class="%8$s"></flowable:executionListener></extensionElements></sequenceFlow>
+                    <sequenceFlow id="f4" sourceRef="quotes" targetRef="decided"><extensionElements><flowable:executionListener event="take" class="%7$s"></flowable:executionListener></extensionElements></sequenceFlow>
                     <sequenceFlow id="f5" sourceRef="quotesExpire" targetRef="decided"></sequenceFlow>
                     <sequenceFlow id="f6" sourceRef="decided" targetRef="again"></sequenceFlow>
                     <sequenceFlow id="f7" sourceRef="again" targetRef="before"></sequenceFlow>
                   </process>
                 </definitions>
                 """.formatted(
-                key, Before.class.getName(), PublishRows.class.getName(), Decided.class.getName(), EnterRow.class.getName(), rule, reminder
+                key, Before.class.getName(), PublishRows.class.getName(), Decided.class.getName(), rule, reminder
                         ? """
                                 <boundaryEvent id="quotesTimeout" attachedToRef="quotesAnswer" cancelActivity="false"><timerEventDefinition><timeDuration>PT0.2S</timeDuration></timerEventDefinition></boundaryEvent>
                                 <serviceTask id="quotesOpen" flowable:async="true" flowable:class="%s"></serviceTask>
@@ -897,7 +897,7 @@ class RowWaitsEngineTest {
 
     private static Map<Integer, String> parties(Object... rowsAndParties) {
         Map<Integer, String> parties = new LinkedHashMap<>();
-        for (int i = 0; i < rowsAndParties.length; i += 2) {
+        for (int i = 0; i + 1 < rowsAndParties.length; i += 2) {
             parties.put((Integer) rowsAndParties[i], (String) rowsAndParties[i + 1]);
         }
         return parties;
