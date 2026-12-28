@@ -27,7 +27,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
-import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.apache.commons.io.IOUtils;
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
@@ -190,9 +189,6 @@ public class BpmProviderFlowable implements BpmProvider {
      * - that lost to a concurrent transaction is attempted in all.
      */
     static final int CONCURRENT_TRANSACTION_ATTEMPTS = 10;
-
-    /** The class of the SQL states of a violated integrity constraint. */
-    private static final String INTEGRITY_SQL_STATE_CLASS = "23";
 
     /** The pause before the second attempt; every further attempt waits that much longer. */
     static final long CONCURRENT_TRANSACTION_PAUSE_MILLIS = 50;
@@ -1070,24 +1066,24 @@ public class BpmProviderFlowable implements BpmProvider {
      */
     public boolean withdrawTaskRow(String processInstanceId, String taskDefinitionKey, Object rowId) {
         flowableArtefactsValidator.validateProcessInstanceId(processInstanceId);
-        return moveRow(processInstanceId, commandContext -> withdraw(processInstanceId, taskDefinitionKey, String.valueOf(rowId)),
-                BpmProviderFlowable::isLostToConcurrentTransaction);
+        return moveRow(processInstanceId, commandContext -> withdraw(processInstanceId, taskDefinitionKey, String.valueOf(rowId)));
     }
 
     /**
      * Counts an answer to a step that waits once per row (#9891): the wait for the party named by the
      * rows ends, and the step with it when enough parties have answered or none is left. An answer of a
      * party that has answered already, or for rows the step does not ask, changes nothing. One reaching
-     * the instance while it is not at the step is kept for it, as {@link #deliverMessageEvent} keeps a
+     * the instance before the step is kept for the party, as {@link #deliverMessageEvent} keeps a
      * message.
      *
      * @param processInstanceId the process instance id
      * @param step the step, as its variables are named
-     * @param rowIds the ids of the rows naming the party that answered
+     * @param party what names the party that answered, as the rows were published
+     * @param rowIds the ids of the rows naming it
      * @return true when the answer was counted
      * @throws IllegalArgumentException if the instance is not running in the current tenant
      */
-    public boolean deliverRowAnswer(String processInstanceId, String step, Collection<?> rowIds) {
+    public boolean deliverRowAnswer(String processInstanceId, String step, String party, Collection<?> rowIds) {
         flowableArtefactsValidator.validateProcessInstanceId(processInstanceId);
         if (getProcessInstance(processInstanceId) == null) {
             throw new IllegalArgumentException("Process instance [" + processInstanceId + "] is not running");
@@ -1099,8 +1095,8 @@ public class BpmProviderFlowable implements BpmProvider {
             return false;
         }
         Map<String, Object> movedBy = movedBy();
-        return moveRow(processInstanceId, commandContext -> RowWaits.deliver(processInstanceId, step, rows, movedBy, commandContext),
-                BpmProviderFlowable::isLostWhileWaiting);
+        return moveRow(processInstanceId,
+                commandContext -> RowWaits.deliver(processInstanceId, step, party, rows, movedBy, commandContext));
     }
 
     /**
@@ -1108,17 +1104,15 @@ public class BpmProviderFlowable implements BpmProvider {
      * transactions; false when the instance ended meanwhile. The event behind it comes once. So when
      * the database gives up waiting for a step that holds the instance, that is no attempt: the command
      * waits for as long as the step takes, as it does on a database without such a limit.
-     *
-     * @param lost whether a failure of the command means that another transaction won
      */
-    private boolean moveRow(String processInstanceId, Command<Boolean> command, Predicate<Throwable> lost) {
+    private boolean moveRow(String processInstanceId, Command<Boolean> command) {
         for (int attempt = 1;;) {
             try {
                 return processEngine.getManagementService()
                                     .executeCommand(command);
             } catch (RuntimeException e) {
                 boolean held = e instanceof ProcessInstanceRows.HeldException;
-                if (!(held || lost.test(e)) || attempt == CONCURRENT_TRANSACTION_ATTEMPTS
+                if (!(held || isLostToConcurrentTransaction(e)) || attempt == CONCURRENT_TRANSACTION_ATTEMPTS
                         || !pauseBeforeRetry(attempt)) {
                     throw e;
                 }
@@ -1130,26 +1124,6 @@ public class BpmProviderFlowable implements BpmProvider {
                 attempt += held ? 0 : 1;
             }
         }
-    }
-
-    /**
-     * Whether an answer to a step that waits per row, or a withdrawal from it, lost to a concurrent
-     * transaction - also when the job that ends the row's wait could not be written, because the
-     * deadline of the step has deleted the row's execution meanwhile. The engine writes the job before
-     * it compares revisions, so the database's integrity check is the first to notice. Repeating is
-     * safe for these alone: all that follows them runs in that job.
-     */
-    private static boolean isLostWhileWaiting(Throwable failure) {
-        if (isLostToConcurrentTransaction(failure)) {
-            return true;
-        }
-        for (Throwable cause = failure; cause != null; cause = cause.getCause() == cause ? null : cause.getCause()) {
-            if (cause instanceof SQLException sql && sql.getSQLState() != null && sql.getSQLState()
-                                                                                     .startsWith(INTEGRITY_SQL_STATE_CLASS)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**
@@ -1169,16 +1143,14 @@ public class BpmProviderFlowable implements BpmProvider {
         flowableArtefactsValidator.validateProcessInstanceId(processInstanceId);
         if (waitsPerRow(processInstanceId, step)) {
             return moveRow(processInstanceId,
-                    commandContext -> RowWaits.withdraw(processInstanceId, step, String.valueOf(rowId), commandContext),
-                    BpmProviderFlowable::isLostWhileWaiting);
+                    commandContext -> RowWaits.withdraw(processInstanceId, step, String.valueOf(rowId), commandContext));
         }
         // Asked without the lock, so not behind a step that runs. A flow that is not committed yet has its
         // first step ahead, and that one passes a deleted row.
         if (flowOf(processInstanceId, step, String.valueOf(rowId)).isEmpty()) {
             return false;
         }
-        return moveRow(processInstanceId, commandContext -> endRowFlow(processInstanceId, step, String.valueOf(rowId), commandContext),
-                BpmProviderFlowable::isLostToConcurrentTransaction);
+        return moveRow(processInstanceId, commandContext -> endRowFlow(processInstanceId, step, String.valueOf(rowId), commandContext));
     }
 
     private boolean waitsPerRow(String processInstanceId, String step) {

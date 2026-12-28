@@ -28,11 +28,12 @@ public final class RowWaitAnswers {
      * @param engine the engine
      * @param processInstanceId the process instance id
      * @param step the step, as its variables are named
+     * @param party what names the party, as published
      * @param rows the ids of the rows
      * @return true when it was counted
      */
-    public static boolean deliver(ProcessEngine engine, String processInstanceId, String step, List<String> rows) {
+    public static boolean deliver(ProcessEngine engine, String processInstanceId, String step, String party, List<String> rows) {
         return engine.getManagementService()
-                     .executeCommand(context -> RowWaits.deliver(processInstanceId, step, rows, Map.of(), context));
+                     .executeCommand(context -> RowWaits.deliver(processInstanceId, step, party, rows, Map.of(), context));
     }
 }

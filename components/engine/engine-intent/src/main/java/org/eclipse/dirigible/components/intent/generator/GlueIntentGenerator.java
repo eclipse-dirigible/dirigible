@@ -6940,6 +6940,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
     private static List<Map<String, Object>> buildRowWaits(IntentModel model, Map<String, String> compositionParents,
             IntentSettings settings) {
         List<Map<String, Object>> rowWaits = new ArrayList<>();
+        Map<String, EntityIntent> byName = IntentEntities.byName(model);
         for (RowWaitSupport.RowWait rowWait : RowWaitSupport.rowWaits(model)) {
             if (!settings.shouldGenerate("rowWaits", rowWait.rowsHandler())) {
                 LOGGER.info("Settings opt-out: keeping existing handlers for wait per row [{}] (not generated)",
@@ -6949,6 +6950,8 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             EntityIntent owner = rowWait.owner();
             EntityIntent rows = rowWait.rowEntity();
             Map<String, Object> entry = waitEntry(rowWait.event());
+            // Typed by the member each comparison reads, as every guard the parser holds to it is.
+            entry.put("guardTerms", NotificationSupport.guardTerms(rowWait.when(), rowWait.eventRecord(), byName));
             entry.put("step", rowWait.event()
                                      .step());
             entry.put("variablePrefix", rowWait.variablePrefix());

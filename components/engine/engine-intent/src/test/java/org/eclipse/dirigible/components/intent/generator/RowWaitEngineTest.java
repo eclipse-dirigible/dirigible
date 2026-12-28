@@ -253,7 +253,9 @@ class RowWaitEngineTest {
                                     .activityId("quotesAnswer")
                                     .unfinished()
                                     .count() > 0
-                               && RowWaitAnswers.deliver(engine, instance.getId(), "quotes", List.of(String.valueOf(row)));
+                               && RowWaitAnswers.deliver(engine, instance.getId(), "quotes", List.of("a", "b", "c")
+                                                                                                 .get(row - 1),
+                                       List.of(String.valueOf(row)));
                    } catch (FlowableOptimisticLockingException concurrentJob) {
                        return false; // a reminder moved the instance meanwhile - the next poll answers
                    }

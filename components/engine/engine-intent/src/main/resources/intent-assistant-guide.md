@@ -2898,18 +2898,21 @@ suppliers and close when three have answered or on Friday" - an event of ANOTHER
 - Branch afterwards on `<step>Result`: `complete` (enough have answered) or `exhausted` (nobody is left to
   answer, there were no rows, or it expired). Give `expire` the same `then` as `next` to go on in one way.
 - `match` pairs compare exactly: two to-ones to the same entity, a to-one to the row's entity with the row's
-  key (`{ Invitation: id }`), two `string` / `integer` / `long` / `uuid` fields, or - when the answer is a
+  key (`{ Invitation: id }`), two `string` / `integer` / `long` fields (never `uuid`), or - when the answer is a
   change of the row itself (`onUpdate: InvitedSupplier, when: "answered == 'yes'"`) - `{ id: id }`. Several
-  pairs must all agree.
+  pairs must all agree; the relation to the trigger record alone tells no party from another.
+- `when` is `<member> ==|!= <value>` or a list of them (all must hold), on a member of the EVENT record; no
+  `>`, no `&&`. An event on the rows themselves always needs one, on a member no `timeout` step writes.
 - A party answers once: a second answer, or one from somebody not among the rows, changes nothing, and two
   rows naming the same party are one. An answer counts when it arrives; changing or deleting its record later
-  takes nothing back.
+  takes nothing back. An answer arriving after the step does not count when the process comes back to it.
 - The rows are read when the step is entered; rows added later are not waited for, and a deleted row counts
   as not answered. `percent` and `all` are of the parties the rows named then. Put a user task (submit) before this step when the
   process starts `onCreate` of the record, because its rows are added afterwards.
 - The steps `timeout` leads to are a chain about the ROW, with the rules of a `forEach` chain (above); they
   run beside the waiting and end at `join`. They run once for each row that has not answered by then.
-- Always write `match`, `completeWhen` and `next`. Not with it: `after`, `failWhen`, `outcome`,
+- Always write `match`, `completeWhen` and `next`. Never name the step `end` or let `expire` lead
+  back to it. Not with it: `after`, `failWhen`, `outcome`,
   `sequential`, an event on the trigger record itself, a cross-model `via`, and not inside a `forEach` chain.
 
 **Waiting for a time: a timed `wait`.** `after: <ISO-8601 duration>` (`PT10S`, `PT5M`, `P1D`, longer

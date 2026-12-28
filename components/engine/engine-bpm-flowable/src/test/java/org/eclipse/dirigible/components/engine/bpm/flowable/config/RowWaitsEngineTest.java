@@ -31,10 +31,12 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -66,6 +68,7 @@ import org.flowable.engine.impl.persistence.entity.ExecutionEntity;
 import org.flowable.engine.impl.util.CommandContextUtil;
 import org.flowable.engine.impl.bpmn.parser.factory.DefaultListenerFactory;
 import org.flowable.engine.impl.cfg.StandaloneInMemProcessEngineConfiguration;
+import org.flowable.engine.runtime.Execution;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.job.service.impl.asyncexecutor.AsyncExecutor;
 import org.flowable.task.api.Task;
@@ -211,7 +214,9 @@ class RowWaitsEngineTest {
                         ? """
                                 <boundaryEvent id="quotesTimeout" attachedToRef="quotesAnswer" cancelActivity="false"><timerEventDefinition><timeDuration>PT0.2S</timeDuration></timerEventDefinition></boundaryEvent>
                                 <serviceTask id="quotesOpen" flowable:async="true" flowable:class="%s"></serviceTask>
-                                <userTask id="call" flowable:assignee="call-${Id}"></userTask>
+                                <userTask id="call" flowable:assignee="call-${Id}">
+                                  <extensionElements><flowable:executionListener event="end" expression="${EarlyMessages.discardAll(execution)}"></flowable:executionListener></extensionElements>
+                                </userTask>
                                 <endEvent id="quotesReminded" flowable:async="true"></endEvent>
                                 <sequenceFlow id="t1" sourceRef="quotesTimeout" targetRef="quotesOpen"></sequenceFlow>
                                 <sequenceFlow id="t2" sourceRef="quotesOpen" targetRef="call"></sequenceFlow>
@@ -250,6 +255,9 @@ class RowWaitsEngineTest {
         deploy("all", process("all", "*:percent:100", false));
         deploy("any", process("any", "*:count:1", false));
         deploy("reminded", process("reminded", "*:percent:100", true));
+        // Entered again without a person completing a task in between.
+        deploy("looping", process("looping", "*:count:1", false).replaceAll("(?s)<userTask id=\"again\">.*?</userTask>",
+                "<receiveTask id=\"again\"></receiveTask>"));
 
         Tenant tenant = mock(Tenant.class);
         when(tenant.getId()).thenReturn(TENANT_ID);
@@ -422,13 +430,81 @@ class RowWaitsEngineTest {
         awaitWaiting(instance, 2);
         answer(instance, "ann", 1);
         Task again = awaitDecided(instance, "complete/7/null/ann");
-        assertFalse(answer(instance, "bob", 2), "kept, and forgotten with the task");
+        assertFalse(answer(instance, "bob", 2), "too late");
         DECIDED.clear();
         engine.getTaskService()
               .complete(again.getId());
 
         awaitWaiting(instance, 2);
         assertStatus(instance, 0, 2);
+        assertTrue(answer(instance, "bob", 2));
+        awaitDecided(instance, "complete/7/null/bob");
+    }
+
+    @Test
+    void anAnswerOfTheRoundThatIsOverDoesNotCountInTheNext() {
+        ProcessInstance instance = start("looping", 1, 2);
+        awaitWaiting(instance, 2);
+        answer(instance, "ann", 1);
+        await().atMost(PATIENCE)
+               .until(() -> executionAt(instance, "again") != null);
+
+        assertFalse(answer(instance, "ann", 1), "a second one");
+        assertFalse(answer(instance, "bob", 2), "a late one");
+        DECIDED.clear();
+        engine.getRuntimeService()
+              .trigger(executionAt(instance, "again"));
+
+        awaitWaiting(instance, 2);
+        assertStatus(instance, 0, 2);
+        assertTrue(DECIDED.isEmpty(), DECIDED.toString());
+    }
+
+    @Test
+    void anAnswerAfterAPersonHasCompletedATaskIsOneToTheNextRound() {
+        ProcessInstance instance = start("any", 1, 2);
+        awaitWaiting(instance, 2);
+        answer(instance, "ann", 1);
+        Task again = awaitDecided(instance, "complete/7/null/ann");
+        DECIDED.clear();
+        withoutJobs(() -> {
+            engine.getTaskService()
+                  .complete(again.getId());
+            assertFalse(answer(instance, "bob", 2), "the step is not reached yet");
+        });
+
+        awaitDecided(instance, "complete/7/null/bob");
+    }
+
+    @Test
+    void aTaskCompletedWhileTheStepWaitsDoesNotMakeALateAnswerOneToTheNextRound() {
+        ProcessInstance instance = start("reminded", 1);
+        await().atMost(PATIENCE)
+               .until(() -> assignees(instance), List.of("call-1")::equals);
+        engine.getTaskService()
+              .complete(taskOf(instance, "call-1"));
+        await().atMost(PATIENCE)
+               .until(() -> jobs(instance) == 0);
+        answer(instance, "ann", 1);
+        awaitDecided(instance, "complete/7/null/ann");
+
+        assertFalse(answer(instance, "ann", 1));
+        assertFalse(engine.getRuntimeService()
+                          .hasVariable(instance.getId(), EarlyMessages.variableName("quotes#")),
+                "kept for the next round");
+    }
+
+    @Test
+    void anEarlyAnswerIsKeptForThePartyWhateverBecomesOfItsRow() {
+        rows = parties(1, "a", 2, "b");
+        ProcessInstance instance = held("all");
+        assertFalse(answer(instance, "ann", 1));
+        // The row it was given for is deleted, and the party has another one by then.
+        rows = parties(2, "b", 3, "a");
+        release(instance);
+
+        awaitWaiting(instance, 1);
+        assertStatus(instance, 1, 2);
         assertTrue(answer(instance, "bob", 2));
         awaitDecided(instance, "complete/7/null/bob");
     }
@@ -516,28 +592,84 @@ class RowWaitsEngineTest {
         }
     }
 
+    /** Many at once for a step with as many rows as it may have: none may run out of attempts. */
+    @Test
+    void manyAnswersForManyRowsAllCount() throws Exception {
+        rows = IntStream.rangeClosed(1, 500)
+                        .boxed()
+                        .collect(Collectors.toMap(row -> row, row -> "row " + row));
+        ProcessInstance instance = start("all");
+        awaitWaiting(instance, 500);
+
+        together(IntStream.rangeClosed(1, 40)
+                          .<Runnable>mapToObj(row -> () -> assertTrue(answer(instance, "user" + row, row)))
+                          .toList());
+
+        assertStatus(instance, 40, 500);
+        provider.deleteProcess(instance.getId(), "enough");
+    }
+
+    /** Whoever comes first, the instance ends and nobody fails. */
+    @Test
+    void answersAndTheEndOfTheInstanceAtTheSameMoment() throws Exception {
+        for (int round = 0; round < 10; round++) {
+            ProcessInstance instance = start("reminded", 1, 2, 3, 4, 5, 6, 7, 8);
+            await().atMost(PATIENCE)
+                   .until(() -> assignees(instance).size() == 8);
+            List<Runnable> actions = new ArrayList<>();
+            for (int row = 1; row <= 8; row++) {
+                int answering = row;
+                actions.add(() -> {
+                    try {
+                        answer(instance, "user" + answering, answering);
+                    } catch (IllegalArgumentException ended) {
+                        assertTrue(ended.getMessage()
+                                        .endsWith("is not running"),
+                                ended.toString());
+                    }
+                });
+            }
+            actions.add(() -> provider.deleteProcess(instance.getId(), "cancelled"));
+
+            together(actions);
+
+            assertEquals(0, engine.getRuntimeService()
+                                  .createProcessInstanceQuery()
+                                  .processInstanceId(instance.getId())
+                                  .count());
+        }
+    }
+
     /**
-     * The answer that decides arrives while the job of an earlier one runs and knows the parties as
-     * they were: leaving the step on it would fail, and be repeated with what follows.
+     * An answer that arrives while a job of the instance runs waits for it, and then counts - also when
+     * the job takes longer than the database lets a transaction wait.
      */
     @Test
-    void onlyTheJobOfTheAnswerThatDecidedLeavesTheStep() {
+    void anAnswerWaitsForTheJobThatRuns() throws Exception {
         LEFT.set(0);
         ProcessInstance instance = start("two", 1, 2, 3);
         awaitWaiting(instance, 3);
+        CompletableFuture<Boolean> second = new CompletableFuture<>();
+        AtomicBoolean waited = new AtomicBoolean();
         AtomicBoolean first = new AtomicBoolean(true);
         ending = execution -> {
             if (first.getAndSet(false)) {
-                CommandContextUtil.getExecutionEntityManager()
-                                  .findChildExecutionsByProcessInstanceId(execution.getProcessInstanceId());
-                CompletableFuture.runAsync(() -> assertTrue(answer(instance, "bob", 2)))
-                                 .join();
+                second.completeAsync(() -> answer(instance, "bob", 2));
+                try {
+                    second.get(11, TimeUnit.SECONDS);
+                } catch (TimeoutException stillWaiting) {
+                    waited.set(true);
+                } catch (InterruptedException | ExecutionException e) {
+                    throw new IllegalStateException(e);
+                }
             }
         };
 
         assertTrue(answer(instance, "ann", 1));
 
+        assertTrue(second.get(PATIENCE.toSeconds(), TimeUnit.SECONDS));
         awaitDecided(instance, "complete/7/null/bob");
+        assertTrue(waited.get(), "it was counted on what the job was changing");
         assertEquals(1, LEFT.get(), "the step was left by another answer than the one that decided");
     }
 
@@ -562,9 +694,7 @@ class RowWaitsEngineTest {
     void theDeadlineOfADecidedStepIsDropped() {
         ProcessInstance instance = start("any", 1, 2);
         awaitWaiting(instance, 2);
-        AsyncExecutor executor = ((ProcessEngineConfigurationImpl) engine.getProcessEngineConfiguration()).getAsyncExecutor();
-        executor.shutdown();
-        try {
+        withoutJobs(() -> {
             assertTrue(answer(instance, "ann", 1));
             assertFalse(answer(instance, "bob", 2), "the step is over");
             assertTrue(DECIDED.isEmpty(), "what follows does not run with the answer");
@@ -572,9 +702,7 @@ class RowWaitsEngineTest {
                                   .createTimerJobQuery()
                                   .processInstanceId(instance.getId())
                                   .count());
-        } finally {
-            executor.start();
-        }
+        });
         awaitDecided(instance, "complete/7/null/ann");
     }
 
@@ -625,7 +753,6 @@ class RowWaitsEngineTest {
               .suspendProcessInstanceById(instance.getId());
 
         assertThrows(FlowableException.class, () -> answer(instance, "ann", 1));
-        assertThrows(FlowableException.class, () -> provider.withdrawRowFlow(instance.getId(), "quotes", 1));
 
         engine.getRuntimeService()
               .activateProcessInstanceById(instance.getId());
@@ -633,11 +760,30 @@ class RowWaitsEngineTest {
         awaitDecided(instance, "complete/7/null/ann");
     }
 
+    /** The event of a deletion comes once: refused, the step would wait for the row for ever. */
+    @Test
+    void aRowDeletedWhileTheInstanceIsSuspendedIsNotWaitedForAfterwards() throws Exception {
+        ProcessInstance instance = start("all", 1, 2);
+        awaitWaiting(instance, 2);
+        engine.getRuntimeService()
+              .suspendProcessInstanceById(instance.getId());
+
+        assertTrue(provider.withdrawRowFlow(instance.getId(), "quotes", 1));
+        assertTrue(provider.withdrawRowFlow(instance.getId(), "quotes", 2));
+        TimeUnit.MILLISECONDS.sleep(500);
+        assertEquals(2, waiting(instance), "a suspended instance does not move");
+        assertTrue(DECIDED.isEmpty());
+
+        engine.getRuntimeService()
+              .activateProcessInstanceById(instance.getId());
+        awaitDecided(instance, "exhausted/7/null/null");
+    }
+
     @Test
     void anInstanceThatHasEndedOrHasNoSuchStepTakesNoAnswer() {
         ProcessInstance instance = start("any", 1);
         awaitWaiting(instance, 1);
-        assertFalse(provider.deliverRowAnswer(instance.getId(), "offers", List.of(1)));
+        assertFalse(provider.deliverRowAnswer(instance.getId(), "offers", "row 1", List.of(1)));
         assertFalse(provider.withdrawRowFlow(instance.getId(), "offers", 1));
         engine.getRuntimeService()
               .deleteProcessInstance(instance.getId(), "cancelled");
@@ -662,6 +808,17 @@ class RowWaitsEngineTest {
         release(instance);
         assertTrue(read.await(PATIENCE.toSeconds(), TimeUnit.SECONDS));
         action.run();
+    }
+
+    /** Runs the action while no job runs. */
+    private static void withoutJobs(Runnable action) {
+        AsyncExecutor executor = ((ProcessEngineConfigurationImpl) engine.getProcessEngineConfiguration()).getAsyncExecutor();
+        executor.shutdown();
+        try {
+            action.run();
+        } finally {
+            executor.start();
+        }
     }
 
     private static void awaitQuietly(CountDownLatch latch) {
@@ -766,7 +923,7 @@ class RowWaitsEngineTest {
 
     private static boolean answer(ProcessInstance instance, String login, Integer... partyRows) {
         try (OriginatingUser.Binding user = OriginatingUser.bind(login)) {
-            return provider.deliverRowAnswer(instance.getId(), "quotes", List.of(partyRows));
+            return provider.deliverRowAnswer(instance.getId(), "quotes", String.valueOf(rows.get(partyRows[0])), List.of(partyRows));
         }
     }
 
@@ -785,6 +942,15 @@ class RowWaitsEngineTest {
     private static void awaitWaiting(ProcessInstance instance, int parties) {
         await().atMost(PATIENCE)
                .until(() -> waiting(instance) == parties);
+    }
+
+    private static String executionAt(ProcessInstance instance, String step) {
+        Execution execution = engine.getRuntimeService()
+                                    .createExecutionQuery()
+                                    .processInstanceId(instance.getId())
+                                    .activityId(step)
+                                    .singleResult();
+        return execution == null ? null : execution.getId();
     }
 
     private static long waiting(ProcessInstance instance) {

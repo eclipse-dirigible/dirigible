@@ -10,7 +10,6 @@
 package org.eclipse.dirigible.components.engine.bpm.flowable.config;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,6 +31,7 @@ import org.flowable.engine.impl.persistence.entity.ExecutionEntity;
 import org.flowable.engine.impl.persistence.entity.ExecutionEntityImpl;
 import org.flowable.engine.impl.persistence.entity.ExecutionEntityManager;
 import org.flowable.engine.impl.util.CommandContextUtil;
+import org.flowable.engine.impl.util.ProcessDefinitionUtil;
 import org.flowable.variable.service.impl.persistence.entity.VariableInstanceEntity;
 
 /**
@@ -48,10 +48,12 @@ import org.flowable.variable.service.impl.persistence.entity.VariableInstanceEnt
  *
  * <p>
  * An answer is recorded, counted against the rule and ends the party's wait in one transaction, and
- * the withdrawal of a deleted row is recorded in one. Each writes the recorded answers, so of two
- * at the same moment one fails and is repeated on what the other left. Neither moves the process
- * on: that is left to an exclusive job of the instance, so a repeat runs no step of the process
- * twice.
+ * the withdrawal of a deleted row is recorded in one. Each holds the row of the instance before it
+ * reads anything of it, as every exclusive job of the instance does, so those that arrive together
+ * wait for each other instead of failing: a repeat alone runs out of attempts when many do. Neither
+ * moves the process on: that is left to an exclusive job of the instance, so an answer that is
+ * repeated after all - a deletion of the instance takes the rows in another order - runs no step of
+ * the process twice.
  *
  * <p>
  * Only the job of the party whose answer decided the step leaves it. The one of another party may
@@ -61,11 +63,19 @@ import org.flowable.variable.service.impl.persistence.entity.VariableInstanceEnt
  * of the subprocess copies what its own party sees into {@code <step>Decided}.
  *
  * <p>
- * An answer reaching a running instance that is not at the step is kept, as a message for an
- * ordinary wait is ({@link EarlyMessages}): the step counts it when it is entered, unless a person
- * completes a task before that.
+ * An answer reaching a running instance before the step does is kept for its party, as a message
+ * for an ordinary wait is ({@link EarlyMessages}): the step counts it when it is entered, unless a
+ * person completes a task before that. One that arrives once the step is over is an answer to what
+ * the step asked, so it is not kept for the next time the process enters it - until a person has
+ * completed a task after the step, which is when the process may ask anew.
  */
 public final class RowWaits {
+
+    /** Ends the name of the variable keeping the answers that arrived before the step, by party. */
+    private static final String KEPT_SUFFIX = "#";
+
+    /** Ends the name of the variable telling that the step has asked. */
+    private static final String ASKED_SUFFIX = "!";
 
     private RowWaits() {}
 
@@ -84,30 +94,25 @@ public final class RowWaits {
         TaskRows.requireAllowed(execution, step, partyByRow.size());
         // An answer or a deletion that did not find the step waiting yet writes the instance as well, so
         // one of the two transactions fails and is repeated: neither is missed between here and the step.
+        ProcessInstanceRows.hold(CommandContextUtil.getCommandContext(), execution.getProcessInstanceId());
         touch(((ExecutionEntity) execution).getProcessInstance());
 
+        Map<String, Object> kept = namedValues(execution.getVariable(keptVariable(step)));
         List<List<String>> waiting = new ArrayList<>();
         List<List<String>> answered = new ArrayList<>();
         List<TaskRows.Answer> answers = new ArrayList<>();
         Map<String, Object> movedBy = Map.of();
-        for (List<String> party : parties(partyByRow)) {
-            Optional<Object> kept = party.stream()
-                                         .map(row -> execution.getVariable(keptVariable(step, row)))
-                                         .filter(marker -> marker != null)
-                                         .findFirst();
-            if (kept.isEmpty()) {
-                waiting.add(party);
+        for (Map.Entry<String, List<String>> party : parties(partyByRow).entrySet()) {
+            if (!kept.containsKey(party.getKey())) {
+                waiting.add(party.getValue());
                 continue;
             }
-            answered.add(party);
-            movedBy = movedBy(kept.get());
+            answered.add(party.getValue());
+            movedBy = namedValues(kept.get(party.getKey()));
             answers.add(answerOf(movedBy));
         }
-        execution.getVariableNames()
-                 .stream()
-                 .filter(name -> name.startsWith(keptVariable(step, "")))
-                 .toList()
-                 .forEach(execution::removeVariable);
+        execution.removeVariable(keptVariable(step));
+        execution.setVariable(askedVariable(step), Boolean.TRUE);
 
         int asked = waiting.size() + answered.size();
         boolean decided = !answers.isEmpty() && ruleOf(RowFlows.subProcessOf(execution, step)).isMet(answers, asked);
@@ -132,12 +137,15 @@ public final class RowWaits {
     }
 
     /** The rows of each party, in the order of their first row. */
-    private static Collection<List<String>> parties(Map<? extends Number, String> partyByRow) {
+    private static Map<String, List<String>> parties(Map<? extends Number, String> partyByRow) {
         Map<String, List<String>> parties = new LinkedHashMap<>();
-        partyByRow.forEach(
-                (row, party) -> parties.computeIfAbsent(party == null ? "row:" + row : "party:" + party, key -> new ArrayList<>())
-                                       .add(String.valueOf(row)));
-        return parties.values();
+        partyByRow.forEach((row, party) -> parties.computeIfAbsent(party == null ? "row:" + row : partyKey(party), key -> new ArrayList<>())
+                                                  .add(String.valueOf(row)));
+        return parties;
+    }
+
+    private static String partyKey(String party) {
+        return "party:" + party;
     }
 
     /**
@@ -146,18 +154,26 @@ public final class RowWaits {
      *
      * @param processInstanceId the process instance id
      * @param step the step, as its variables are named
-     * @param rows the ids of the rows of the party that answered
+     * @param party what names the party that answered, as published
+     * @param rows the ids of its rows
      * @param movedBy who answered, as {@link BpmProviderFlowable#movedBy()} records them
      * @param commandContext the current command
      * @return true when the answer was counted; false also when it was kept for the step
      */
-    static boolean deliver(String processInstanceId, String step, List<String> rows, Map<String, Object> movedBy,
+    static boolean deliver(String processInstanceId, String step, String party, List<String> rows, Map<String, Object> movedBy,
             CommandContext commandContext) {
-        ExecutionEntity instance = activeInstance(processInstanceId, commandContext);
+        ExecutionEntity instance = heldInstance(processInstanceId, commandContext);
+        if (instance.isSuspended()) {
+            throw new FlowableException("Process instance [" + processInstanceId + "] is suspended");
+        }
         List<ExecutionEntity> open = openRows(instance, step, commandContext);
         if (open.isEmpty()) {
-            touch(instance);
-            rows.forEach(row -> instance.setVariable(keptVariable(step, row), movedBy.isEmpty() ? Boolean.TRUE : new HashMap<>(movedBy)));
+            if (instance.getVariable(askedVariable(step)) == null) {
+                touch(instance);
+                Map<String, Object> kept = namedValues(instance.getVariable(keptVariable(step)));
+                kept.put(partyKey(party), new HashMap<>(movedBy));
+                instance.setVariable(keptVariable(step), kept);
+            }
             return false;
         }
         VariableInstanceEntity variable = recordedAnswers(instance, step);
@@ -194,7 +210,8 @@ public final class RowWaits {
     /**
      * Withdraws a deleted row. A party it was the only row of counts as not answered and is not waited
      * for any more; one with further rows is waited for through the next of them. An answer already
-     * counted stays counted.
+     * counted stays counted. The event of a deletion comes once, so a suspended instance takes it too
+     * and the step goes on from it when the instance is resumed.
      *
      * @param processInstanceId the process instance id
      * @param step the step, as its variables are named
@@ -203,7 +220,7 @@ public final class RowWaits {
      * @return true when the wait for a party ended
      */
     static boolean withdraw(String processInstanceId, String step, String row, CommandContext commandContext) {
-        ExecutionEntity instance = activeInstance(processInstanceId, commandContext);
+        ExecutionEntity instance = heldInstance(processInstanceId, commandContext);
         List<ExecutionEntity> open = openRows(instance, step, commandContext);
         if (open.isEmpty()) {
             if (isAboutToWait(instance, step, commandContext)) {
@@ -236,6 +253,29 @@ public final class RowWaits {
                .setVariableLocal(overVariable(step), Boolean.FALSE);
         RowWithdrawalJobHandler.schedule(waiting.get(), commandContext);
         return true;
+    }
+
+    /**
+     * Whether a variable of an instance marks a step that has asked and is not left yet. A person who
+     * completes a task meanwhile - in a parallel branch, or as a reminder - does not make its answers
+     * those of another round.
+     *
+     * @param execution an execution of the instance
+     * @param variable the variable's name
+     * @return true when the variable is the mark of a step under way
+     */
+    public static boolean isMarkOfStepUnderWay(DelegateExecution execution, String variable) {
+        String prefix = EarlyMessages.variableName("");
+        if (!variable.startsWith(prefix) || !variable.endsWith(ASKED_SUFFIX)) {
+            return false;
+        }
+        String step = variable.substring(prefix.length(), variable.length() - ASKED_SUFFIX.length());
+        return RowFlows.findSubProcess(ProcessDefinitionUtil.getProcess(execution.getProcessDefinitionId()), step)
+                       .filter(subProcess -> CommandContextUtil.getExecutionEntityManager()
+                                                               .findChildExecutionsByProcessInstanceId(execution.getProcessInstanceId())
+                                                               .stream()
+                                                               .anyMatch(running -> subProcess.equals(running.getCurrentFlowElement())))
+                       .isPresent();
     }
 
     /**
@@ -320,14 +360,13 @@ public final class RowWaits {
                    .findFirst();
     }
 
-    private static ExecutionEntity activeInstance(String processInstanceId, CommandContext commandContext) {
+    /** The instance, read while its row is held, so nothing of it changes until the command ends. */
+    private static ExecutionEntity heldInstance(String processInstanceId, CommandContext commandContext) {
+        ProcessInstanceRows.hold(commandContext, processInstanceId);
         ExecutionEntity instance = CommandContextUtil.getExecutionEntityManager(commandContext)
                                                      .findById(processInstanceId);
         if (instance == null || instance.isEnded()) {
             throw new IllegalArgumentException("Process instance [" + processInstanceId + "] is not running");
-        }
-        if (instance.isSuspended()) {
-            throw new FlowableException("Process instance [" + processInstanceId + "] is suspended");
         }
         return instance;
     }
@@ -381,8 +420,13 @@ public final class RowWaits {
         return "__over_" + step;
     }
 
-    private static String keptVariable(String step, String row) {
-        return EarlyMessages.variableName(step + "#" + row);
+    private static String keptVariable(String step) {
+        return EarlyMessages.variableName(step + KEPT_SUFFIX);
+    }
+
+    /** Named as a kept message, so that a task a person completes after the step clears it as well. */
+    private static String askedVariable(String step) {
+        return EarlyMessages.variableName(step + ASKED_SUFFIX);
     }
 
     private static TaskRows.Answer answerOf(Map<String, Object> movedBy) {
@@ -390,11 +434,11 @@ public final class RowWaits {
         return new TaskRows.Answer(by == null ? null : by.toString(), null, false);
     }
 
-    private static Map<String, Object> movedBy(Object marker) {
-        Map<String, Object> movedBy = new HashMap<>();
-        if (marker instanceof Map<?, ?> kept) {
-            kept.forEach((name, value) -> movedBy.put(String.valueOf(name), value));
+    private static Map<String, Object> namedValues(Object variable) {
+        Map<String, Object> values = new HashMap<>();
+        if (variable instanceof Map<?, ?> stored) {
+            stored.forEach((name, value) -> values.put(String.valueOf(name), value));
         }
-        return movedBy;
+        return values;
     }
 }

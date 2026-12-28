@@ -247,6 +247,73 @@ class RowWaitIntentTest {
         IntentParser.parse(match("{ id: id }").replace("onCreate: Quote", "onUpdate: InvitedSupplier, when: \"code != null\""));
     }
 
+    @Test
+    void aMatchTellsOnePartyFromAnother() {
+        assertIssue(match("{ Request: Request }"),
+                WAIT + "match names only the [Request] the rows belong to - all of them would be one party");
+        IntentParser.parse(match("{ Request: Request, Supplier: Supplier }"));
+    }
+
+    /** The server issues a uuid for every record, so an event never carries that of a row. */
+    @Test
+    void aUuidIsNotMatched() {
+        String uuids = match("{ token: token }").replace("name: lot, type: integer }", "name: token, type: uuid }")
+                                                .replace("name: lot, type: int }", "name: token, type: uuid }");
+        assertIssue(uuids, WAIT + "match [token: token] compares a uuid - the server issues one of its own for every record");
+        assertIssue(uuids.replace("token: token", "code: token"), WAIT + "match [code: token] compares a uuid");
+    }
+
+    /** What does not read would make every event an answer. */
+    @Test
+    void aConditionThatDoesNotReadIsRefused() {
+        assertIssue(answeredWhen("\"price > 3\""), WAIT + "when [price > 3] must be `<Property> ==|!= <literal>`");
+        assertIssue(answeredWhen("\"lot == 1 && lot == 2\""), WAIT + "when [lot == 1 && lot == 2] must be");
+        assertIssue(answeredWhen("[\"lot == 1\", \"price > 3\"]"), WAIT + "when [price > 3] must be");
+        assertIssue(answeredWhen("{ lot: 1 }"), WAIT + "when [{lot=1}] must be");
+        assertIssue(answeredWhen("true"), WAIT + "when [true] must be");
+        assertIssue(answeredWhen("\"\""), WAIT + "when [] must be");
+        assertIssue(answeredWhen("[null]"), WAIT + "when [] must be");
+        assertIssue(answeredWhen("[]"), WAIT + "when must not be empty");
+        assertIssue(answeredWhen(""), WAIT + "when must not be empty");
+        assertIssue(answeredWhen("\"prize == 1\""),
+                WAIT + "when [prize == 1] guards [prize], which is not a field or to-one relation of [Quote]");
+        assertIssue(answeredWhen("\"prize != null\""), WAIT + "when [prize != null] guards [prize]");
+        assertIssue(answeredWhen("\"Supplier.name == 'x'\""), WAIT + "when [Supplier.name == 'x'] guards [Supplier.name]");
+        assertIssue(answeredWhen("\"price == 3\""), WAIT + "when [price == 3] compares [price], which is a [decimal] field");
+        assertIssue(answeredWhen("\"lot == many\""), WAIT + "when [lot == many] compares [lot], a [int");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void everyComparisonOfTheConditionIsGeneratedInTheTypeItReads() {
+        Map<String, Object> glue = GsonHelper.fromJson(
+                generated(answeredWhen("[\"code == 7\", \"lot != 2\", \"Supplier == 3\", \"price != null\"]"), ".glue"), Map.class);
+
+        List<Map<String, Object>> terms = (List<Map<String, Object>>) ((List<Map<String, Object>>) glue.get("rowWaits")).get(0)
+                                                                                                                        .get("guardTerms");
+        assertEquals(List.of("Code", "Lot", "Supplier", "Price"), terms.stream()
+                                                                       .map(term -> term.get("property"))
+                                                                       .toList());
+        assertEquals("string", terms.get(0)
+                                    .get("type"),
+                "a text is compared with a text: " + terms);
+        assertEquals(true, terms.get(2)
+                                .get("numericKey"),
+                terms.toString());
+    }
+
+    /** The steps of a reminder write the row, and that is an event of it like any other. */
+    @Test
+    void anEventOnTheRowsThemselvesSaysWhichWriteAnswers() {
+        String onRow = match("{ id: id }").replace("onCreate: Quote", "onTransition: InvitedSupplier");
+        assertIssue(onRow, WAIT + "waits for an event on its own rows [InvitedSupplier] without `when`");
+        IntentParser.parse(onRow.replace("completeWhen:", "when: \"code != null\", completeWhen:"));
+    }
+
+    private static String answeredWhen(String when) {
+        return YAML.replace("completeWhen:", "when: " + when + ", completeWhen:");
+    }
+
     private static String match(String match) {
         return YAML.replace("match: { Supplier: Supplier }", "match: " + match);
     }
@@ -300,6 +367,8 @@ class RowWaitIntentTest {
         assertIssue(YAML.replace("next: close }", "next: remind }"), STEP + "routes to [remind], which step [quotes] runs per row");
         assertIssue(YAML.replace("expire: { until: answerBy, then: close }", "expire: { until: answerBy, then: remind }"),
                 STEP + "routes to [remind], which step [quotes] runs per row");
+        assertIssue(YAML.replace("then: close", "then: quotes"), WAIT + "expire `then` leads back to the step itself");
+        assertIssue(YAML.replace("name: quotes,", "name: end,"), "process [Tender] wait [end] uses the reserved name `end`");
     }
 
     @Test

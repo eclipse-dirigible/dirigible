@@ -25,8 +25,9 @@ import gen.${javaGenFolderName}.data.${javaRowPerspective}.${rowEntity}Repositor
  * Generated from the intent wait step - do not edit; it is re-generated with the application. The
  * record is found through ${viaFkProperty}, and its instance through the stamp of this process. The
  * ${rowEntity} rows of that record naming the same party say who answered: none, and the event is not
- * an answer to this request. The platform counts a party once, however many events it sends, and keeps
- * an answer for an instance that has not reached the step yet.
+ * an answer to this request, now or later. The platform counts a party once, however many events it
+ * sends, and keeps an answer for an instance that has not reached the step yet; one that arrives once
+ * the step is over changes nothing.
  * Fail-soft by design: no stamp, or an instance that has ended, is a no-op, never an error. An answer
  * that could not be counted for any other reason is logged with its cause, because the process goes on
  * waiting for a party that has answered.
@@ -77,6 +78,7 @@ public class ${className}Wait implements MessageHandler {
         if (instance == null || instance.isBlank()) {
             return;
         }
+        String party = null;
         java.util.List<Number> rows = new java.util.ArrayList<>();
         for (${rowEntity}Entity row : new ${rowEntity}Repository().findAll(Criteria.create()
                                                                                    .eq("${rowFkProperty}", entity.${viaFkProperty})#foreach($m in $matches)
@@ -84,13 +86,14 @@ public class ${className}Wait implements MessageHandler {
                                                                                    .eq("${m.rowProperty}", entity.${m.eventProperty})#end
 
                                                                                    .orderByAsc("${rowKeyProperty}"))) {
+            party = Json.stringify(java.util.List.of(#foreach($m in $matches)#if($foreach.count > 1), #{end}row.${m.rowProperty}#end));
             rows.add(row.${rowKeyProperty});
         }
         if (rows.isEmpty()) {
             return;
         }
         try {
-            if (RowWaits.deliver(instance, "${variablePrefix}", rows)) {
+            if (RowWaits.deliver(instance, "${variablePrefix}", party, rows)) {
                 LOG.debug("${process} instance [{}]: ${eventEntity} [{}] answers for ${rowEntity} {} in \"${step}\"", instance,
                         entity.${eventKeyProperty}, rows);
             }

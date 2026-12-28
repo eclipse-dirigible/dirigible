@@ -53,6 +53,9 @@ public final class RowWaitSupport {
     /** The arg pairing the members of the event record with those of the row it answers for. */
     public static final String MATCH = "match";
 
+    /** The arg saying which of the events answer. */
+    public static final String WHEN = "when";
+
     /** The arg running a chain of steps for a row that has not answered in time. */
     public static final String TIMEOUT = "timeout";
 
@@ -71,6 +74,8 @@ public final class RowWaitSupport {
      * One wait per row to generate the rows delegate and the two listeners of.
      *
      * @param event the event that answers, read as an ordinary wait's
+     * @param eventRecord the entity the event is on
+     * @param when which of the events answer - a comparison, a list of them, or null for all
      * @param variablePrefix what the step's variables are named after
      * @param rowsHandler the delegate reading the rows
      * @param deletedHandler the listener withdrawing a deleted row
@@ -79,8 +84,8 @@ public final class RowWaitSupport {
      * @param relation the row's relation to the trigger record
      * @param matches the pairs that name the party
      */
-    public record RowWait(ProcessWaitSupport.Wait event, String variablePrefix, String rowsHandler, String deletedHandler,
-            EntityIntent owner, EntityIntent rowEntity, RelationIntent relation, List<Match> matches) {
+    public record RowWait(ProcessWaitSupport.Wait event, EntityIntent eventRecord, Object when, String variablePrefix, String rowsHandler,
+            String deletedHandler, EntityIntent owner, EntityIntent rowEntity, RelationIntent relation, List<Match> matches) {
     }
 
     /**
@@ -122,9 +127,10 @@ public final class RowWaitSupport {
             if (back.size() != 1) {
                 continue;
             }
-            rowWaits.add(new RowWait(wait, TaskForEachSupport.variablePrefix(wait.step()),
-                    TaskForEachSupport.rowsHandler(wait.process(), wait.step()), wait.className() + "RowDeleted", owner, rows, back.get(0),
-                    matches(step)));
+            rowWaits.add(new RowWait(wait, byName.get(wait.eventEntity()), step.getArgs()
+                                                                               .get(WHEN),
+                    TaskForEachSupport.variablePrefix(wait.step()), TaskForEachSupport.rowsHandler(wait.process(), wait.step()),
+                    wait.className() + "RowDeleted", owner, rows, back.get(0), matches(step)));
         }
         return rowWaits;
     }

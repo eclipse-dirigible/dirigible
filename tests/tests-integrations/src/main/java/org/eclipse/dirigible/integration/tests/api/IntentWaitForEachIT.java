@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
+import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
@@ -23,6 +24,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -150,7 +152,7 @@ class IntentWaitForEachIT extends IntegrationTest {
                     args:
                       forEach: Invitation
                       onUpdate: Invitation
-                      when: "confirmed == 'yes'"
+                      when: ["confirmed == 'yes'", "Supplier != null"]
                       via: PurchaseRequest
                       match: { id: id }
                       completeWhen: all
@@ -163,7 +165,7 @@ class IntentWaitForEachIT extends IntegrationTest {
                 steps:
                   - { name: pause,  kind: wait, args: { after: PT8S, next: quotes } }
                   - { name: quotes, kind: wait, args: { forEach: Invitation, onCreate: Quote, via: PurchaseRequest,
-                      match: { Supplier: Supplier, lot: lot }, completeWhen: all, next: noted } }
+                      when: "price == 1", match: { Supplier: Supplier, lot: lot }, completeWhen: all, next: noted } }
                   - { name: noted,  kind: decision, args: { if: "quotesResult == 'complete'", then: heard, else: end } }
                   - { name: heard,  kind: serviceTask, args: { setField: surveyed, value: heard, next: end } }
 
@@ -420,8 +422,20 @@ class IntentWaitForEachIT extends IntegrationTest {
             assertAnswered(instance, "1/3");
             assertRequest(request, "State", nullValue());
 
-            // The last one open: nobody is left to answer.
+            // The last one open, deleted while an operator has suspended the instance: once it is resumed,
+            // nobody is left to answer.
+            processEngine.getRuntimeService()
+                         .suspendProcessInstanceById(instance);
             delete(INVITATIONS, last);
+            await().atMost(Duration.ofSeconds(TIMEOUT_SECONDS))
+                   .until(() -> processEngine.getManagementService()
+                                             .createSuspendedJobQuery()
+                                             .processInstanceId(instance)
+                                             .handlerType("dirigible-row-withdrawal")
+                                             .count() == 1);
+            assertRequest(request, "State", nullValue());
+            processEngine.getRuntimeService()
+                         .activateProcessInstanceById(instance);
             assertRequest(request, "State", equalTo("few"));
             assertRequest(request, "Rounds", equalTo(1));
         }

@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.engine.bpm.flowable.delegate;
 
 import java.util.List;
 
+import org.eclipse.dirigible.components.engine.bpm.flowable.config.RowWaits;
 import org.flowable.bpmn.model.Event;
 import org.flowable.bpmn.model.FlowElement;
 import org.flowable.bpmn.model.MessageEventDefinition;
@@ -104,7 +105,7 @@ public class EarlyMessages {
     public void discardAll(DelegateExecution execution) {
         List<String> kept = execution.getVariableNames()
                                      .stream()
-                                     .filter(name -> name.startsWith(VARIABLE_PREFIX))
+                                     .filter(name -> name.startsWith(VARIABLE_PREFIX) && !RowWaits.isMarkOfStepUnderWay(execution, name))
                                      .toList();
         kept.forEach(execution::removeVariable);
     }

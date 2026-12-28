@@ -42,16 +42,18 @@ public final class RowWaits {
     }
 
     /**
-     * Counts the answer of a party. A second one of the same party changes nothing; one that reaches a
-     * running instance before the step does is kept for it, until a person completes a task.
+     * Counts the answer of a party. A second one of the same party changes nothing, nor does one that
+     * arrives once the step is over; one that reaches a running instance before the step does is kept
+     * for it, until a person completes a task.
      *
      * @param processInstanceId the process instance id
      * @param step the step, as its variables are named
-     * @param rowIds the ids of the rows naming the party, empty when none does
+     * @param party what names the party, as in {@link #publish}
+     * @param rowIds the ids of the rows naming it, empty when none does
      * @return true when the answer was counted now
      * @throws IllegalArgumentException if the instance is not running in the current tenant
      */
-    public static boolean deliver(String processInstanceId, String step, Collection<?> rowIds) {
-        return BpmFacade.deliverRowAnswer(processInstanceId, step, rowIds);
+    public static boolean deliver(String processInstanceId, String step, String party, Collection<?> rowIds) {
+        return BpmFacade.deliverRowAnswer(processInstanceId, step, party, rowIds);
     }
 }
