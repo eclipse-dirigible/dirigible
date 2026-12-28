@@ -54,6 +54,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static java.text.MessageFormat.format;
@@ -80,6 +81,16 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
      * {@link #checksumContent}.
      */
     private static final String RELATION_INDEXES_MARKER = "\nrelation-indexes:1";
+
+    /**
+     * Appended to the content a schema with a large-text column is checksummed from, see
+     * {@link #checksumContent}.
+     */
+    private static final String LARGE_TEXT_MARKER = "\nlarge-text-widening:1";
+
+    /** A column declared as a large text, in a schema file. */
+    private static final Pattern LARGE_TEXT_COLUMN =
+            Pattern.compile("\"type\"\\s*:\\s*\"(CLOB|NCLOB|TEXT|CHARACTER LARGE OBJECT)\"", Pattern.CASE_INSENSITIVE);
 
     /**
      * The schema service.
@@ -504,18 +515,24 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
      * The bytes a schema's change detection is computed from. A schema that declares a foreign key is
      * told apart from the same file as a release before #9488 processed it, so the first pass after an
      * upgrade parses it again and its alter adds the relation indexes to the tables that already exist,
-     * in every tenant - with no regeneration and no republish.
+     * in every tenant - with no regeneration and no republish. A schema that declares a large-text
+     * column is told apart likewise from a release before #9910, so its alter widens a column an entity
+     * mapping cut to {@code VARCHAR(255)} before #9886.
      *
      * @param location the schema location
      * @param content the schema file
-     * @return the content, followed by the marker when the schema declares a foreign key
+     * @return the content, followed by the markers of what the schema declares
      */
     @Override
     public byte[] checksumContent(String location, byte[] content) {
-        if (!new String(content, StandardCharsets.UTF_8).contains("\"foreignKey\"")) {
+        String text = new String(content, StandardCharsets.UTF_8);
+        String markers = (text.contains("\"foreignKey\"") ? RELATION_INDEXES_MARKER : "") + (LARGE_TEXT_COLUMN.matcher(text)
+                                                                                                              .find() ? LARGE_TEXT_MARKER
+                                                                                                                      : "");
+        if (markers.isEmpty()) {
             return content;
         }
-        byte[] marker = RELATION_INDEXES_MARKER.getBytes(StandardCharsets.UTF_8);
+        byte[] marker = markers.getBytes(StandardCharsets.UTF_8);
         byte[] marked = Arrays.copyOf(content, content.length + marker.length);
         System.arraycopy(marker, 0, marked, content.length, marker.length);
         return marked;
