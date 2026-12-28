@@ -1087,14 +1087,16 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             base.put("statusDisplacedField", withStatus ? IntentNaming.displacedStatusProperty(rollup.getStatus()) : "");
             // The statuses the roll-up leaves alone (#9883): the authored statusKeeps, and - with a lifecycle
             // on the parent - every status no edge leads from into the roll-up's own. Emitted only when
-            // either says something, so every other roll-up renders as before.
+            // either says something, so every other roll-up renders as before. The statuses another roll-up
+            // on the same status relation sets are left alone too (#9978).
             EntityIntent statusParent = crossModelChild ? byName.get(rollup.getParent()) : crossModelParent ? null : parent;
+            List<Integer> othersStatuses = withStatus ? RollupStatusSupport.othersStatuses(model, byName, rollup) : List.of();
             if (withStatus) {
                 // A status entity keyed by long makes the status a Long (#9897): the seeds are then
                 // written as long literals, so the handler compiles and its comparisons hold.
                 IntentEntities.putLongKey(base, "statusKeyType",
                         statusKeySqlType(model, context, byName, statusParent, rollup.getStatus()));
-                putStatusRestrictions(base, rollup, statusParent);
+                putStatusRestrictions(base, rollup, statusParent, othersStatuses);
                 RollupStatusSupport.advisories(model, statusParent, rollup)
                                    .forEach(advisory -> {
                                        LOGGER.warn(LoggedValue.of(advisory));
@@ -1157,12 +1159,13 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // when the status it left was one the roll-up was kept from - only then: a move out of the
             // roll-up's own statuses (a paid invoice shipped) is the author's, and money leaving is a
             // child event. A roll-up that keeps nothing never leaves money behind, so it has no handler.
-            if (withStatus && statusParent != null && RollupStatusSupport.keepsAStatus(statusParent, rollup) && !(base.get("statusWhenFull")
-                                                                                                                      .toString()
-                                                                                                                      .isEmpty()
-                    && base.get("statusWhenPartial")
-                           .toString()
-                           .isEmpty())) {
+            if (withStatus && statusParent != null && RollupStatusSupport.keepsAStatus(statusParent, rollup, othersStatuses)
+                    && !(base.get("statusWhenFull")
+                             .toString()
+                             .isEmpty()
+                            && base.get("statusWhenPartial")
+                                   .toString()
+                                   .isEmpty())) {
                 FieldIntent parentKey = IntentEntities.primaryKeyOf(statusParent);
                 Map<String, Object> onParent = new LinkedHashMap<>(base);
                 onParent.put("onParent", true);
@@ -7732,9 +7735,16 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         return relation == null ? null : CrossModelSupport.keySqlType(relation, model, byName, context);
     }
 
-    /** The statuses a roll-up's status move leaves alone - see {@link RollupStatusSupport}. */
-    private static void putStatusRestrictions(Map<String, Object> base, RollupIntent rollup, EntityIntent parent) {
-        List<String> keeps = seeds(rollup.getStatusKeeps());
+    /**
+     * The statuses a roll-up's status move leaves alone - see {@link RollupStatusSupport}: the authored
+     * {@code statusKeeps} and the statuses the other roll-ups on its status relation set (#9978), which
+     * the emitter reads alike.
+     */
+    private static void putStatusRestrictions(Map<String, Object> base, RollupIntent rollup, EntityIntent parent,
+            List<Integer> othersStatuses) {
+        Set<Integer> kept = new LinkedHashSet<>(rollup.getStatusKeeps());
+        kept.addAll(othersStatuses);
+        List<String> keeps = seeds(new ArrayList<>(kept));
         if (!keeps.isEmpty()) {
             base.put("statusKeeps", keeps);
         }

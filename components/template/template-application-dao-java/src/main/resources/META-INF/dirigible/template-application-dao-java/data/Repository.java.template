@@ -1658,9 +1658,14 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // topic only the roll-up handler subscribes to, so a parent that leaves a status the roll-up was
         // kept from can be taken over at once - the roll-up's money did not move, so no child event would
         // ever do it - and only while it still holds what this move wrote. A derived write (the roll-up's
-        // own) announces nothing here.
+        // own) announces nothing here - except on a status two roll-ups move (#9978): a roll-up that
+        // hands the status back when its sum leaves moves the parent out of a status the other roll-up
+        // was kept from, and that one's money has not moved either. The handler of the roll-up that wrote
+        // never answers its own move - it left its own status or one it was not kept from - so the notice
+        // settles in one step.
+#set($rollupShared = ",$!{rollupSharedStatuses},")
         String rollupStatusMoved = null;
-        if (#foreach($status in $rollupStatuses.split(","))#if($foreach.count > 1) || #end(values.containsKey("${status}") && !org.eclipse.dirigible.components.data.store.java.repository.DerivedWrite.persists("${status}"))#end) {
+        if (#foreach($status in $rollupStatuses.split(","))#if($foreach.count > 1) || #end#if($rollupShared.contains(",${status},"))(values.containsKey("${status}"))#else(values.containsKey("${status}") && !org.eclipse.dirigible.components.data.store.java.repository.DerivedWrite.persists("${status}"))#end#end) {
             ${name}Entity statusRow = findBaseById(id);
             java.util.Map<String, Object> statusWritten = new java.util.LinkedHashMap<>();
 #foreach($status in $rollupStatuses.split(","))

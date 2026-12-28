@@ -57,6 +57,7 @@ import org.eclipse.dirigible.components.intent.generator.ResolvePathSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessWaitSupport;
 import org.eclipse.dirigible.components.intent.generator.UserTaskEndSupport;
 import org.eclipse.dirigible.components.intent.generator.IntentNaming;
+import org.eclipse.dirigible.components.intent.generator.RollupStatusSupport;
 import org.eclipse.dirigible.components.intent.generator.ScheduleSupport;
 import org.eclipse.dirigible.components.intent.generator.SeedDates;
 import org.eclipse.dirigible.components.intent.generator.StampSupport;
@@ -854,6 +855,7 @@ public final class IntentParser {
         validateOutbound(model, entityNames, issues);
         ExportSupport.validate(model, issues);
         validateRollups(model, usesAliases, issues);
+        validateRollupsOnOneStatus(model, issues);
         validateExpansions(model, issues);
         validateSettlements(model, issues);
         validateResolves(model, entityNames, issues);
@@ -3383,6 +3385,50 @@ public final class IntentParser {
                     + "] but neither statusWhenFull nor statusWhenPartial - name the status seed the roll-up sets when the sum"
                     + " reaches the capacity, the one it sets while the sum is below it, or both");
         }
+    }
+
+    /**
+     * Two status roll-ups on one status relation of one parent leave each other's statuses alone
+     * (#9978), so they cannot share a seed: each would own the status, and each would move the parent
+     * out of it when its own sum moved - payments' Paid relinquished because no credit note was left.
+     */
+    private static void validateRollupsOnOneStatus(IntentModel model, List<String> issues) {
+        Map<String, EntityIntent> byName = IntentEntities.byName(model);
+        List<RollupIntent> rollups = model.getRollups();
+        for (int i = 0; i < rollups.size(); i++) {
+            RollupIntent rollup = rollups.get(i);
+            String parent = RollupStatusSupport.statusParent(rollup, byName);
+            if (parent == null || isBlank(rollup.getName())) {
+                continue;
+            }
+            for (RollupIntent other : rollups.subList(i + 1, rollups.size())) {
+                if (isBlank(other.getName()) || !RollupStatusSupport.onTheSameStatus(rollup, parent, other, byName)
+                        || !RollupStatusSupport.onTheSameStatus(other, parent, rollup, byName)) {
+                    continue;
+                }
+                Set<Integer> shared = new LinkedHashSet<>(rollupSeeds(rollup));
+                shared.retainAll(rollupSeeds(other));
+                if (!shared.isEmpty()) {
+                    issues.add("rollups [" + rollup.getName() + "] and [" + other.getName() + "] both set status " + shared.iterator()
+                                                                                                                           .next()
+                            + " of [" + parent + "." + rollup.getStatus()
+                            + "] - two roll-ups on one status relation leave each other's statuses alone, so neither could hold a"
+                            + " status the other sets too; give each roll-up statusWhenFull / statusWhenPartial seeds of its own");
+                }
+            }
+        }
+    }
+
+    /** A roll-up's statusWhenFull / statusWhenPartial seeds. */
+    private static Set<Integer> rollupSeeds(RollupIntent rollup) {
+        Set<Integer> seeds = new LinkedHashSet<>();
+        if (rollup.getStatusWhenFull() != null) {
+            seeds.add(rollup.getStatusWhenFull());
+        }
+        if (rollup.getStatusWhenPartial() != null) {
+            seeds.add(rollup.getStatusWhenPartial());
+        }
+        return seeds;
     }
 
     /**

@@ -162,4 +162,78 @@ class GlueRollupStatusTest {
                              "rollup [billPaid] declares status [Status] but neither statusWhenFull nor statusWhenPartial")),
                 "got: " + ex.getIssues());
     }
+
+    /** Payments and credit notes on the one status relation of a bill, each with its own seeds. */
+    private static final String TWO_ON_ONE_STATUS = """
+            name: billing
+            entities:
+              - name: Bill
+                fields:
+                  - { name: id,       type: integer, primaryKey: true, generated: true }
+                  - { name: total,    type: decimal, precision: 18, scale: 2 }
+                  - { name: paid,     type: decimal, precision: 18, scale: 2 }
+                  - { name: credited, type: decimal, precision: 18, scale: 2 }
+                relations:
+                  - { name: Status, kind: manyToOne, to: BillStatus }
+              - name: BillStatus
+                kind: setting
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string,  required: true, length: 50 }
+              - name: BillPayment
+                fields:
+                  - { name: id,     type: integer, primaryKey: true, generated: true }
+                  - { name: amount, type: decimal, precision: 18, scale: 2, required: true }
+                relations:
+                  - { name: Bill, kind: manyToOne, to: Bill, required: true }
+              - name: Bill_Credit
+                fields:
+                  - { name: id,     type: integer, primaryKey: true, generated: true }
+                  - { name: amount, type: decimal, precision: 18, scale: 2, required: true }
+                relations:
+                  - { name: Bill, kind: manyToOne, to: Bill, required: true }
+            rollups:
+              - { name: billPaid, entity: BillPayment, via: Bill, field: paid, op: sum, of: amount,
+                  capacity: total, status: Status, statusWhenFull: 2, statusWhenPartial: 1 }
+              - { name: billCredited, entity: Bill_Credit, via: Bill, field: credited, op: sum, of: amount,
+                  capacity: total, status: Status, statusWhenFull: 7, statusWhenPartial: 6 }
+            """;
+
+    /**
+     * Two status roll-ups on one status relation leave each other's statuses alone (#9978): each lists
+     * the other's seeds among the statuses it keeps, so neither takes the other's status over and
+     * records it as displaced - and each listens on the parent's moves, since an authored move out of
+     * the other's status is a moment to take over.
+     */
+    @Test
+    void twoStatusRollupsOnOneStatusKeepEachOthersStatuses() {
+        List<Map<String, Object>> rollups = GlueIntentGenerator.buildRollupsForTest(IntentParser.parse(TWO_ON_ONE_STATUS));
+
+        assertTrue(rollups.stream()
+                          .filter(r -> "Paid".equals(r.get("countField")))
+                          .allMatch(r -> List.of("7", "6")
+                                             .equals(r.get("statusKeeps"))),
+                "payments keep the credit notes' statuses: " + rollups);
+        assertTrue(rollups.stream()
+                          .filter(r -> "Credited".equals(r.get("countField")))
+                          .allMatch(r -> List.of("2", "1")
+                                             .equals(r.get("statusKeeps"))),
+                "credit notes keep the payments' statuses: " + rollups);
+        assertEquals(List.of("BillPaymentBillRollupOnParentMove", "Bill_CreditBillRollupOnParentMove"), rollups.stream()
+                                                                                                               .filter(r -> Boolean.TRUE.equals(
+                                                                                                                       r.get("onParent")))
+                                                                                                               .map(r -> r.get("className"))
+                                                                                                               .toList());
+    }
+
+    /** A seed both roll-ups set could be left alone by neither (#9978), so the parser names both. */
+    @Test
+    void twoStatusRollupsOnOneStatusMayNotShareASeed() {
+        IntentValidationException ex = assertThrows(IntentValidationException.class,
+                () -> IntentParser.parse(TWO_ON_ONE_STATUS.replace("statusWhenFull: 7", "statusWhenFull: 2")));
+        assertTrue(ex.getIssues()
+                     .stream()
+                     .anyMatch(i -> i.startsWith("rollups [billPaid] and [billCredited] both set status 2 of [Bill.Status]")),
+                "got: " + ex.getIssues());
+    }
 }

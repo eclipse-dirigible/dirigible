@@ -249,6 +249,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         Set<String> languageLedgers = ExportSupport.languageLedgers(model);
         Map<String, List<String>> displacedStatuses = displacedStatusProperties(model, byName);
         Map<String, List<String>> keptFromRollups = keptRollupStatusProperties(model, byName);
+        Map<String, List<String>> sharedByRollups = sharedRollupStatusProperties(model, byName);
         Map<String, Set<String>> rollupTargets = rollupTargetProperties(model, byName);
         Map<String, Set<String>> systemBackReferences = systemBackReferences(model, byName);
         Map<String, Map<String, RollupIntent>> measuredBalances = measuredBalanceProperties(model, byName);
@@ -1032,6 +1033,12 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             List<String> keptStatuses = keptFromRollups.getOrDefault(name, List.of());
             if (!keptStatuses.isEmpty()) {
                 entityMap.put("rollupStatuses", String.join(",", keptStatuses));
+            }
+            // ...and those two or more roll-ups move (#9978): there a roll-up's own derived write announces
+            // its move too, since it can leave a status the other roll-up was kept from.
+            List<String> sharedStatuses = sharedByRollups.getOrDefault(name, List.of());
+            if (!sharedStatuses.isEmpty()) {
+                entityMap.put("rollupSharedStatuses", String.join(",", sharedStatuses));
             }
             entityMap.put("properties", properties);
             entityList.add(entityMap);
@@ -2506,9 +2513,33 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
                 continue;
             }
             String parentName = localRollupParent(rollup, byName);
-            if (parentName == null || !RollupStatusSupport.keepsAStatus(byName.get(parentName), rollup)) {
+            if (parentName == null || !RollupStatusSupport.keepsAStatus(byName.get(parentName), rollup,
+                    RollupStatusSupport.othersStatuses(model, byName, rollup))) {
                 continue;
             }
+            List<String> statuses = byParent.computeIfAbsent(parentName, ignored -> new ArrayList<>());
+            String statusProperty = IntentNaming.pascalCase(rollup.getStatus());
+            if (!statuses.contains(statusProperty)) {
+                statuses.add(statusProperty);
+            }
+        }
+        return byParent;
+    }
+
+    /**
+     * The status properties of each LOCAL parent that two or more status roll-ups move (#9978), by
+     * parent entity name: a roll-up handing such a status back can leave a status the other roll-up was
+     * kept from, so the parent announces the roll-ups' own derived moves of it too. One entry per
+     * status relation.
+     */
+    private static Map<String, List<String>> sharedRollupStatusProperties(IntentModel model, Map<String, EntityIntent> byName) {
+        Map<String, List<String>> byParent = new LinkedHashMap<>();
+        for (RollupIntent rollup : model.getRollups()) {
+            if (RollupStatusSupport.othersStatuses(model, byName, rollup)
+                                   .isEmpty()) {
+                continue;
+            }
+            String parentName = RollupStatusSupport.statusParent(rollup, byName);
             List<String> statuses = byParent.computeIfAbsent(parentName, ignored -> new ArrayList<>());
             String statusProperty = IntentNaming.pascalCase(rollup.getStatus());
             if (!statuses.contains(statusProperty)) {

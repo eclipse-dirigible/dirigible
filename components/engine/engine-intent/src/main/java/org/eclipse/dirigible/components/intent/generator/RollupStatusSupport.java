@@ -12,6 +12,7 @@ package org.eclipse.dirigible.components.intent.generator;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
@@ -49,18 +50,111 @@ public final class RollupStatusSupport {
     }
 
     /**
-     * Whether the roll-up leaves any status alone - a {@code statusKeeps} entry, or a lifecycle that
-     * restricts it. Only then can its parent hold money in a status it does not take over, and only
-     * then is the parent's move out of such a status a moment for the roll-up to take it over (#9896).
+     * Whether the roll-up leaves any status alone - a {@code statusKeeps} entry, a lifecycle that
+     * restricts it, or a status another roll-up on the same status relation sets (#9978). Only then can
+     * its parent hold money in a status it does not take over, and only then is the parent's move out
+     * of such a status a moment for the roll-up to take it over (#9896).
      *
      * @param parent the roll-up's local parent, or {@code null} when it belongs to another model
      * @param rollup the roll-up
+     * @param othersStatuses the statuses the other roll-ups on its status relation set
+     *        ({@link #othersStatuses})
      * @return whether some status is kept from the roll-up
      */
-    public static boolean keepsAStatus(EntityIntent parent, RollupIntent rollup) {
+    public static boolean keepsAStatus(EntityIntent parent, RollupIntent rollup, List<Integer> othersStatuses) {
         return !rollup.getStatusKeeps()
                       .isEmpty()
-                || followsLifecycle(parent, rollup);
+                || followsLifecycle(parent, rollup) || !othersStatuses.isEmpty();
+    }
+
+    /**
+     * The statuses the OTHER status roll-ups on the same status relation of the same local parent set -
+     * their {@code statusWhenFull} / {@code statusWhenPartial} - which this roll-up leaves alone
+     * (#9978). The parent has one displaced-status column per relation, so two roll-ups that each took
+     * the other's status over would each record it as displaced, and the status would be whichever
+     * handler ran last: payments' Paid replaced by credit notes' Partially credited, and back. Kept
+     * from each other, the roll-up that holds the status keeps it, and the displaced status stays the
+     * one it displaced. A seed both set is refused by the parser, since neither could leave it alone.
+     *
+     * @param model the whole intent
+     * @param byName the model's entities, by name
+     * @param rollup the roll-up
+     * @return the statuses, in declaration order, the roll-up's own excluded; empty for a roll-up that
+     *         moves no status of a local parent
+     */
+    public static List<Integer> othersStatuses(IntentModel model, Map<String, EntityIntent> byName, RollupIntent rollup) {
+        if (!movesAStatus(rollup)) {
+            return List.of();
+        }
+        String parent = statusParent(rollup, byName);
+        if (parent == null) {
+            return List.of();
+        }
+        Set<Integer> own = owned(rollup);
+        Set<Integer> others = new LinkedHashSet<>();
+        for (RollupIntent other : model.getRollups()) {
+            if (other != rollup && onTheSameStatus(rollup, parent, other, byName)) {
+                for (Integer status : owned(other)) {
+                    if (!own.contains(status)) {
+                        others.add(status);
+                    }
+                }
+            }
+        }
+        return new ArrayList<>(others);
+    }
+
+    /**
+     * Whether the other roll-up moves the same status relation of the same local parent as the roll-up
+     * does.
+     *
+     * @param rollup a roll-up that moves a status
+     * @param parent its local parent
+     * @param other the other roll-up
+     * @param byName the model's entities, by name
+     * @return whether both move one status
+     */
+    public static boolean onTheSameStatus(RollupIntent rollup, String parent, RollupIntent other, Map<String, EntityIntent> byName) {
+        return movesAStatus(other) && IntentNaming.pascalCase(other.getStatus())
+                                                  .equals(IntentNaming.pascalCase(rollup.getStatus()))
+                && parent.equals(statusParent(other, byName));
+    }
+
+    /**
+     * The local parent whose status the roll-up moves: the {@code parent:} of a cross-model child, the
+     * target of a local {@code via} otherwise.
+     *
+     * @param rollup the roll-up
+     * @param byName the model's entities, by name
+     * @return the parent entity name, or {@code null} for a cross-model or unknown parent
+     */
+    public static String statusParent(RollupIntent rollup, Map<String, EntityIntent> byName) {
+        String parent;
+        if (rollup.isCrossModelChild()) {
+            parent = rollup.getParent();
+        } else {
+            EntityIntent child = byName.get(rollup.getEntity());
+            RelationIntent via = child == null || rollup.getVia() == null ? null
+                    : child.getRelations()
+                           .stream()
+                           .filter(relation -> ("manyToOne".equals(relation.getKind()) || "oneToOne".equals(relation.getKind()))
+                                   && rollup.getVia()
+                                            .equals(relation.getName()))
+                           .findFirst()
+                           .orElse(null);
+            parent = via == null || via.getModel() != null && !via.getModel()
+                                                                  .isBlank() ? null : via.getTo();
+        }
+        return parent != null && byName.containsKey(parent) ? parent : null;
+    }
+
+    /** A capacity sum that moves a status through at least one seed of its own. */
+    private static boolean movesAStatus(RollupIntent rollup) {
+        return "sum".equals(rollup.getOp()) && rollup.getCapacity() != null && !rollup.getCapacity()
+                                                                                      .isBlank()
+                && rollup.getStatus() != null && !rollup.getStatus()
+                                                        .isBlank()
+                && !owned(rollup).isEmpty();
     }
 
     /**
@@ -92,7 +186,9 @@ public final class RollupStatusSupport {
      * Whether the roll-up never moves the parent out of the given status, into either of its own: a
      * {@code statusKeeps} entry, or, under a lifecycle, a status no edge leads from into the roll-up's
      * statuses. A workflow step writing such a status writes the status itself, not the status the
-     * roll-up restores.
+     * roll-up restores. A status another roll-up on the relation sets ({@link #othersStatuses}) is not
+     * counted here: its callers ask whether EVERY roll-up on the relation leaves a status alone, and
+     * the roll-up that sets it never does.
      *
      * @param parent the roll-up's local parent, or {@code null}
      * @param rollup the roll-up
@@ -135,6 +231,8 @@ public final class RollupStatusSupport {
             return advisories;
         }
         Set<Integer> owned = owned(rollup);
+        // A status another roll-up on the relation sets is left alone already (#9978).
+        owned.addAll(othersStatuses(model, IntentEntities.byName(model), rollup));
         Set<Integer> left = new LinkedHashSet<>();
         for (TransitionIntent transition : model.getTransitions()) {
             if (parent.getName()

@@ -5196,6 +5196,58 @@ class EdmIntentGeneratorTest {
         assertFalse(keepingNothing.containsKey("rollupStatuses"));
     }
 
+    /**
+     * A status two roll-ups move is named to the repository as shared (#9978), which then announces the
+     * roll-ups' own derived moves of it too; a status one roll-up moves is not, so its repository stays
+     * as it was.
+     */
+    @Test
+    void aStatusTwoRollupsMoveIsNamedAsSharedAndOneRollupsIsNot() {
+        String yaml = """
+                name: billing
+                entities:
+                  - name: Bill
+                    fields:
+                      - { name: id,       type: integer, primaryKey: true, generated: true }
+                      - { name: total,    type: decimal, precision: 18, scale: 2 }
+                      - { name: paid,     type: decimal, precision: 18, scale: 2 }
+                      - { name: credited, type: decimal, precision: 18, scale: 2 }
+                    relations:
+                      - { name: Status, kind: manyToOne, to: BillStatus }
+                  - name: BillStatus
+                    kind: setting
+                    fields:
+                      - { name: id,   type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string,  required: true, length: 50 }
+                  - name: BillPayment
+                    fields:
+                      - { name: id,     type: integer, primaryKey: true, generated: true }
+                      - { name: amount, type: decimal, precision: 18, scale: 2, required: true }
+                    relations:
+                      - { name: Bill, kind: manyToOne, to: Bill, required: true }
+                  - name: Bill_Credit
+                    fields:
+                      - { name: id,     type: integer, primaryKey: true, generated: true }
+                      - { name: amount, type: decimal, precision: 18, scale: 2, required: true }
+                    relations:
+                      - { name: Bill, kind: manyToOne, to: Bill, required: true }
+                rollups:
+                  - { name: billPaid, entity: BillPayment, via: Bill, field: paid, op: sum, of: amount,
+                      capacity: total, status: Status, statusWhenFull: 2, statusWhenPartial: 1, statusKeeps: [5] }
+                %s
+                """;
+        Map<String, Object> shared = entityByName(entities(EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml.formatted(
+                "  - { name: billCredited, entity: Bill_Credit, via: Bill, field: credited, op: sum, of: amount, capacity: total, status: Status, statusWhenFull: 7 }")),
+                "billing")), "Bill");
+        Map<String, Object> single =
+                entityByName(entities(EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml.formatted("")), "billing")), "Bill");
+
+        assertEquals("Status", shared.get("rollupStatuses"));
+        assertEquals("Status", shared.get("rollupSharedStatuses"));
+        assertEquals("Status", single.get("rollupStatuses"));
+        assertFalse(single.containsKey("rollupSharedStatuses"));
+    }
+
     /** The Java a check's neutral condition renders as - the template layer's half of #7405. */
     @SuppressWarnings("unchecked")
     private static String guardJava(Map<String, Object> check) {
