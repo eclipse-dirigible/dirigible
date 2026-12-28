@@ -6638,7 +6638,7 @@ payment is deleted or arrives, whether a transition or a process step voided it,
 `balance` keep following the payments. With a `lifecycle:` on the parent that has an edge into
 `statusWhenFull` or `statusWhenPartial`, the roll-up moves only along such an edge and needs no list;
 a lifecycle with no edge into those two restricts nothing, so it does not protect a void either.
-Money a kept status holds is not lost: when a transition or a process step moves the parent OUT of a
+Money a kept status holds is not lost: when a transition, a process step, an edit or your own code moves the parent OUT of a
 kept status into one the roll-up may move from (issuing a prepaid draft, reopening a void), the parent
 takes `statusWhenFull` / `statusWhenPartial` at once. A move out of those two (a paid order shipped)
 stays as the author made it.

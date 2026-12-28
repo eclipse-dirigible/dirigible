@@ -1127,13 +1127,17 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 
     @Override
     public ${name}Entity update(${name}Entity entity) {
-#if($hasSingleFlags || $documentItem || $preservedOnUpdate.size() > 0 || $hasGatedDuplicates || $hasCapacityGuards || $periodStatusProperty || $hasNotExistsChecks)
+#if($hasSingleFlags || $documentItem || $preservedOnUpdate.size() > 0 || $hasGatedDuplicates || $hasCapacityGuards || $periodStatusProperty || $hasNotExistsChecks || $rollupStatuses)
         // One unit with the header total(s) it moves - see save() (#8096) - with the row lock the
         // carried-over system-owned columns are read under (#8109), with the lock a capacity guard
         // holds on its parent (#7827), and with the lock a gated duplicate check holds until the write
         // commits (#7750).
 #if($periodStatusProperty)
         // A period row's overlap check holds the register locked until this write commits (#7829).
+#end
+#if($rollupStatuses)
+        // A deadlock victim reads the row it moves the status of again, so the "-statusMoved" notice
+        // names the move the repeat makes (#9977).
 #end
         // The unit owns the transaction, so it runs a deadlock victim again - see save() (#9618).
 #if($hasDuplicateKeys)
@@ -1310,6 +1314,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // and a translated value diffed against the stored one would report an edit nobody made.
         ${name}Entity historyBefore = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
 #end
+#if($rollupStatuses)
+        // A full-row write moves a status a roll-up keeps a status of as a targeted one does - hand-written
+        // code, and a PUT of a roll-up status that is not the EntityStatus relation (#9977).
+        java.util.List<DomainEvent> statusMovedEvents = statusMovedEvents(entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName}), entity);
+#end
 #if($groupingKeys && $groupingKeys.size() > 0)
         java.util.List<DomainEvent> rekeyEvents = new java.util.ArrayList<>();
         if (groupingMoved) {
@@ -1320,6 +1329,9 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
             // two separate publishes.
             rekeyEvents.add(new DomainEvent("${projectName}-${perspectiveName}-${name}-rekeyed", Json.stringify(groupingPrevious)));
         }
+#if($rollupStatuses)
+        rekeyEvents.addAll(statusMovedEvents);
+#end
 #if($hasReferenceChecks || $hasTreeEdges)
         // The reference check and the update are ONE transaction, the rows it names share-locked until
         // it commits - see save() (#8252).
@@ -1348,10 +1360,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($hasReferenceChecks)
             requireReferencesExist(entity, referencesStored);
 #end
-            return super.update(entity, "${projectName}-${perspectiveName}-${name}-updated");
+            return super.update(entity, "${projectName}-${perspectiveName}-${name}-updated"#if($rollupStatuses), statusMovedEvents#end);
         });
 #else
-        ${name}Entity updated = super.update(entity, "${projectName}-${perspectiveName}-${name}-updated");
+        ${name}Entity updated = super.update(entity, "${projectName}-${perspectiveName}-${name}-updated"#if($rollupStatuses), statusMovedEvents#end);
 #end
 #end
 #if($history == "true")
@@ -1466,10 +1478,13 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * re-fire onUpdate reactions (notifications, roll-ups, integrations) for a change the user never made.
      */
     public ${name}Entity updateWithoutEvent(${name}Entity entity) {
-#if($hasSingleFlags || $documentItem || $hasGatedDuplicates || $periodStatusProperty || $hasNotExistsChecks)
+#if($hasSingleFlags || $documentItem || $hasGatedDuplicates || $periodStatusProperty || $hasNotExistsChecks || $rollupStatuses)
         // One unit with the header total(s) it moves - see save() (#8096) - with the lock a gated
         // duplicate check holds until the write commits (#7750), and with the register lock a period
         // row's overlap check holds (#7829).
+#if($rollupStatuses)
+        // A deadlock victim reads the row it moves the status of again (#9977) - see update().
+#end
 #if($hasDuplicateKeys)
         try {
             return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> updateWithoutEventInUnit(entity));
@@ -1549,6 +1564,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         ${name}Entity documentBeforeRow = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
         Object documentBefore = documentBeforeRow == null ? null : documentBeforeRow.${documentItem.fkProperty};
 #end
+#if($rollupStatuses)
+        // The system's full-row write announces no "-updated", but a status it moves is a move (#9977).
+        java.util.List<DomainEvent> statusMovedEvents = statusMovedEvents(entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName}), entity);
+#end
 #if($history == "true")
         ${name}Entity historyBefore = entity.${pkPropertyName} == null ? null : findBaseById(entity.${pkPropertyName});
 #if($hasReferenceChecks || $hasTreeEdges)
@@ -1560,10 +1579,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($hasReferenceChecks)
             requireReferencesExist(entity, referencesStored);
 #end
-            return super.update(entity);
+            return super.update(entity#if($rollupStatuses), null, statusMovedEvents#end);
         });
 #else
-        ${name}Entity updated = super.update(entity);
+        ${name}Entity updated = super.update(entity#if($rollupStatuses), null, statusMovedEvents#end);
 #end
         // A system write (no user event), recorded as such so the trail separates what the application
         // did from what a person did.
@@ -1578,10 +1597,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($hasReferenceChecks)
             requireReferencesExist(entity, referencesStored);
 #end
-            return super.update(entity);
+            return super.update(entity#if($rollupStatuses), null, statusMovedEvents#end);
         });
 #else
-        ${name}Entity updated = super.update(entity);
+        ${name}Entity updated = super.update(entity#if($rollupStatuses), null, statusMovedEvents#end);
 #end
 #end
 #if($documentItem)
@@ -1668,12 +1687,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
                 statusWritten.put("${status}", values.get("${status}"));
             }
 #end
-            if (!statusWritten.isEmpty()) {
-                java.util.Map<String, Object> moved = new java.util.LinkedHashMap<>();
-                moved.put("before", statusRow);
-                moved.put("written", statusWritten);
-                rollupStatusMoved = Json.stringify(moved);
-            }
+            rollupStatusMoved = statusMovedNotice(statusRow, statusWritten);
         }
 #end
 #if($groupingKeys && $groupingKeys.size() > 0)
@@ -1884,6 +1898,42 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
             return storedNumber.longValue() == writtenNumber.longValue();
         }
         return java.util.Objects.equals(stored, written);
+    }
+
+    /**
+     * The "-statusMoved" notice of a write that moves a status a roll-up keeps a status of (#9896): the
+     * row as it stood before the write and the status(es) the write moves, or {@code null} when it
+     * moves none.
+     */
+    private static String statusMovedNotice(${name}Entity before, java.util.Map<String, Object> written) {
+        if (before == null || written.isEmpty()) {
+            return null;
+        }
+        java.util.Map<String, Object> moved = new java.util.LinkedHashMap<>();
+        moved.put("before", before);
+        moved.put("written", written);
+        return Json.stringify(moved);
+    }
+
+    /**
+     * The "-statusMoved" notice of a FULL-ROW write (#9977), to ride its transaction: update() and
+     * updateWithoutEvent() move a status exactly as the targeted path does - hand-written code changing
+     * it, and a PUT of a roll-up status that is not the EntityStatus relation, which the controller lets
+     * through - and the roll-up must hear of it the same way.
+     *
+     * @param before the stored row, or {@code null} for a row that does not exist
+     * @param entity the row about to be written
+     * @return the notice, or none when the write moves no such status
+     */
+    private static java.util.List<DomainEvent> statusMovedEvents(${name}Entity before, ${name}Entity entity) {
+        java.util.Map<String, Object> written = new java.util.LinkedHashMap<>();
+#foreach($status in $rollupStatuses.split(","))
+        if (before != null && !sameStatus(before.${status}, entity.${status})) {
+            written.put("${status}", entity.${status});
+        }
+#end
+        String notice = statusMovedNotice(before, written);
+        return notice == null ? java.util.List.of() : java.util.List.of(new DomainEvent("${projectName}-${perspectiveName}-${name}-statusMoved", notice));
     }
 #end
 #if($hasOverflowChecks)
