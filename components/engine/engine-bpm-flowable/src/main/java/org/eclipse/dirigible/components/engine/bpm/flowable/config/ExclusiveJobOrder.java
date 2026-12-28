@@ -15,18 +15,14 @@ import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 
-import org.flowable.common.engine.impl.Page;
-import org.flowable.common.engine.impl.ServiceConfigurator;
-import org.flowable.engine.impl.cfg.ProcessEngineConfigurationImpl;
+import org.flowable.engine.impl.jobexecutor.TriggerTimerEventJobHandler;
 import org.flowable.job.api.Job;
 import org.flowable.job.service.JobServiceConfiguration;
 import org.flowable.job.service.impl.persistence.entity.JobEntity;
-import org.flowable.job.service.impl.persistence.entity.TimerJobEntity;
-import org.flowable.job.service.impl.persistence.entity.data.impl.MybatisTimerJobDataManager;
 
 /**
- * The order in which the exclusive jobs of a process instance run: the one in which they were
- * created (#9961).
+ * The order in which the exclusive jobs of a process instance run: timers that are due, then the
+ * others in the order in which they were created (#9961).
  *
  * <p>
  * The engine runs them one at a time, in any order: a job that finds its instance locked is put
@@ -34,12 +30,23 @@ import org.flowable.job.service.impl.persistence.entity.data.impl.MybatisTimerJo
  * could run before the step after its earlier timeout, which then had the last word on the record.
  *
  * <p>
- * Jobs of one millisecond run in the order of their due dates, which only timers have, and then of
- * their ids, which one platform instance hands out in ascending order. Timers that are found due
- * together become jobs in the order of their due dates, not as the database returns them.
+ * <b>A timer that is due goes before the waiting steps</b>, although its job is younger: one that
+ * interrupts a subprocess has to cut off the steps that have not run, not wait for the last of
+ * them. A failed step also comes back from its retry through the engine's table of timers, but
+ * keeps the type of a step.
  *
  * <p>
- * An older job that is already acquired is waited for as well, for as long as this platform
+ * Timers fire in the order of their due dates. The engine creates the jobs of all timers it finds
+ * due in one transaction, so it does not matter in which order it finds them. <b>But it takes only
+ * as many at a time as its page allows (512), in no order.</b> When more are due at once, a timer
+ * may fire before one of the same instance that was due earlier and is left for the next page.
+ *
+ * <p>
+ * Steps created in one millisecond run in the order of their ids, which one platform instance hands
+ * out in ascending order.
+ *
+ * <p>
+ * A job that goes first and is already acquired is waited for as well, for as long as this platform
  * instance has a run of it. Of one that another instance has acquired nothing is known but when, so
  * it is waited for only {@link #ABOUT_TO_RUN}: after that its owner may have crashed. The same goes
  * for a job kept after a failure that could not be handled. A job that failed waits for its retry
@@ -55,28 +62,23 @@ final class ExclusiveJobOrder {
 
     private static final Comparator<Date> DATES = Comparator.nullsFirst(Comparator.naturalOrder());
 
+    private static final Comparator<JobEntity> IDS =
+            // numbers without leading zeros
+            Comparator.comparing(JobEntity::getId, Comparator.comparingInt(String::length))
+                      .thenComparing(JobEntity::getId);
+
+    private static final Comparator<JobEntity> TIMERS = Comparator.comparing(JobEntity::getDuedate, DATES)
+                                                                  .thenComparing(JobEntity::getCreateTime, DATES)
+                                                                  .thenComparing(IDS);
+
+    private static final Comparator<JobEntity> STEPS = Comparator.comparing(JobEntity::getCreateTime, DATES)
+                                                                 .thenComparing(JobEntity::getDuedate, DATES)
+                                                                 .thenComparing(IDS);
+
     /** Total, so that of two jobs exactly one lets the other go first. */
-    private static final Comparator<JobEntity> CREATION = Comparator.comparing(JobEntity::getCreateTime, DATES)
-                                                                    .thenComparing(JobEntity::getDuedate, DATES)
-                                                                    // the ids are numbers without leading zeros
-                                                                    .thenComparing(JobEntity::getId,
-                                                                            Comparator.comparingInt(String::length))
-                                                                    .thenComparing(JobEntity::getId);
-
-    /** Returns the due timers in the order of their due dates. */
-    private static final class TimersInOrder extends MybatisTimerJobDataManager {
-
-        TimersInOrder(JobServiceConfiguration jobServiceConfiguration) {
-            super(jobServiceConfiguration);
-        }
-
-        @Override
-        public List<TimerJobEntity> findJobsToExecute(List<String> enabledCategories, Page page) {
-            return super.findJobsToExecute(enabledCategories, page).stream()
-                                                                   .sorted(Comparator.comparing(TimerJobEntity::getDuedate, DATES))
-                                                                   .toList();
-        }
-    }
+    private static final Comparator<JobEntity> ORDER = Comparator.comparing(ExclusiveJobOrder::firesTimer, Comparator.reverseOrder())
+                                                                 .thenComparing((job,
+                                                                         other) -> (firesTimer(job) ? TIMERS : STEPS).compare(job, other));
 
     private final JobServiceConfiguration jobServiceConfiguration;
     private final RunningSteps runningSteps;
@@ -86,27 +88,13 @@ final class ExclusiveJobOrder {
         this.runningSteps = runningSteps;
     }
 
-    /**
-     * Makes timers that are due together become jobs in the order of their due dates.
-     *
-     * @param configuration the engine configuration, before the engine is built
-     */
-    static void register(ProcessEngineConfigurationImpl configuration) {
-        configuration.addJobServiceConfigurator(new ServiceConfigurator<>() {
-            @Override
-            public void beforeInit(JobServiceConfiguration service) {
-                service.setTimerJobDataManager(new TimersInOrder(service));
-            }
-
-            @Override
-            public void afterInit(JobServiceConfiguration service) {
-                // the engine takes the data manager set before
-            }
-        });
+    /** Of the engine's timer jobs this is the only type that belongs to a process instance. */
+    private static boolean firesTimer(JobEntity job) {
+        return TriggerTimerEventJobHandler.TYPE.equals(job.getJobHandlerType());
     }
 
     /**
-     * Whether an older job of the same process instance has to run before a job. Reads the instance's
+     * Whether another job of the same process instance has to run before a job. Reads the instance's
      * jobs, by their index, in the running command.
      *
      * @param job an exclusive job
@@ -122,7 +110,7 @@ final class ExclusiveJobOrder {
                                              .equals(job.getId()))
                    .findFirst()
                    .filter(current -> jobs.stream()
-                                          .anyMatch(other -> CREATION.compare(other, current) < 0 && isToRunSoon(other)))
+                                          .anyMatch(other -> ORDER.compare(other, current) < 0 && isToRunSoon(other)))
                    .isPresent();
     }
 
@@ -130,11 +118,11 @@ final class ExclusiveJobOrder {
      * The job of a process instance that has to be started next.
      *
      * @param instanceId the process instance
-     * @return the oldest job, unless a thread has it already and will run it
+     * @return the first job, unless a thread has it already and will run it
      */
     Optional<JobEntity> findNextToStart(String instanceId) {
         return findJobs(instanceId).stream()
-                                   .sorted(CREATION)
+                                   .sorted(ORDER)
                                    .filter(this::isToRunSoon)
                                    .findFirst()
                                    .filter(next -> next.getLockOwner() == null);

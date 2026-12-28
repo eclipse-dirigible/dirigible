@@ -14,6 +14,8 @@ import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEn
 import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.flow;
 import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.path;
 import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.service;
+import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.subProcess;
+import static org.eclipse.dirigible.components.engine.bpm.flowable.shape.ShapeEngine.twoPaths;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -27,6 +29,7 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.Deque;
 import java.util.List;
@@ -65,7 +68,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 /**
- * The exclusive jobs of a process instance run in the order in which they were created (#9961).
+ * The exclusive jobs of a process instance run in the order in which they were created, after the
+ * timers that are due (#9961).
  *
  * <p>
  * But for the last test no thread of the engine takes part: what the engine hands to its executor
@@ -80,10 +84,17 @@ class ExclusiveJobOrderEngineTest {
      * A task that expires, which withdraws it, and has a timeout, which leaves it. The one that is due
      * later is drawn first, so that the engine creates its timer first.
      */
-    private static final String TIMED_TASK = "<startEvent id=\"start\"/>\n<endEvent id=\"end\"/>\n<userTask id=\"review\"/>\n"
-            + timer("expire", true) + timer("timeout", false) + service("markExpired", Recorder.class, "flowable:async=\"true\"")
-            + service("escalate", Recorder.class, "flowable:async=\"true\"") + flow("start", "review") + flow("review", "end")
-            + flow("expire", "markExpired") + flow("markExpired", "end") + flow("timeout", "escalate") + flow("escalate", "end");
+    private static final String TIMED_TASK =
+            "<startEvent id=\"start\"/>\n<endEvent id=\"end\"/>\n<userTask id=\"review\"/>\n" + timer("expire", "review", true)
+                    + timer("timeout", "review", false) + service("markExpired", Recorder.class, "flowable:async=\"true\"")
+                    + service("escalate", Recorder.class, "flowable:async=\"true\"") + flow("start", "review") + flow("review", "end")
+                    + flow("expire", "markExpired") + flow("markExpired", "end") + flow("timeout", "escalate") + flow("escalate", "end");
+
+    /** A subprocess with a step for every item, all of which a timer cuts off. */
+    private static final String TIMED_STEPS =
+            path(subProcess("work", eachItem(service("step", Recorder.class, "flowable:async=\"true\""), false), "step"), "work")
+                    + timer("cutOff", "work", true) + service("markCutOff", Recorder.class, "") + flow("cutOff", "markCutOff")
+                    + flow("markCutOff", "end");
 
     /** Records the steps that ran by instance, and fails the first run of a step a test names. */
     public static class Recorder implements JavaDelegate {
@@ -207,7 +218,6 @@ class ExclusiveJobOrderEngineTest {
         startEngine();
         ProcessInstance instance = startTimedTask();
         moveDueTimers();
-        assertEquals(List.of("timeout", "expire"), jobs.elements());
 
         Handed timeout = jobs.take("timeout");
         Handed expire = jobs.take("expire");
@@ -273,6 +283,102 @@ class ExclusiveJobOrderEngineTest {
         assertRan(instance, items.stream()
                                  .map(item -> "step-" + item)
                                  .toArray(String[]::new));
+    }
+
+    /** The database returns timers in any order, here in that of their creation. */
+    @Test
+    void timersFoundInAnotherOrderFireInTheOrderOfTheirDueDates() {
+        startEngine();
+        ProcessInstance instance = startTimedTask();
+        List<TimerJobEntity> due = new ArrayList<>(acquireDueTimers());
+        due.sort(Comparator.comparing(TimerJobEntity::getDuedate)
+                           .reversed());
+        moveTimers(due);
+        assertEquals(List.of("expire", "timeout"), jobs.elements());
+
+        jobs.runAll();
+
+        assertRan(instance, "escalate", "markExpired");
+    }
+
+    /** The timer due later was found first and waits for a thread. */
+    @Test
+    void aTimerFoundLaterFiresFirstWhenItWasDueFirst() {
+        startEngine();
+        ProcessInstance instance = startTimedTask();
+        List<TimerJobEntity> due = acquireDueTimers();
+        moveTimers(due.stream()
+                      .filter(timer -> "expire".equals(timer.getElementId()))
+                      .toList());
+        moveTimers(due.stream()
+                      .filter(timer -> "timeout".equals(timer.getElementId()))
+                      .toList());
+
+        jobs.runAll();
+
+        assertRan(instance, "escalate", "markExpired");
+    }
+
+    /** The task expires while the step after its timeout waits. */
+    @Test
+    void aTimerGoesBeforeAWaitingStepAndTheStepAfterItBehind() {
+        startEngine();
+        ProcessInstance instance = startTimedTask();
+        List<TimerJobEntity> due = acquireDueTimers();
+        moveTimers(due.stream()
+                      .filter(timer -> "timeout".equals(timer.getElementId()))
+                      .toList());
+        jobs.take("timeout")
+            .run();
+        moveTimers(due.stream()
+                      .filter(timer -> "expire".equals(timer.getElementId()))
+                      .toList());
+
+        jobs.take("escalate")
+            .run();
+        assertEquals(Map.of(), Recorder.RAN);
+        jobs.take("expire")
+            .run();
+        jobs.take("markExpired")
+            .run();
+        assertEquals(Map.of(), Recorder.RAN);
+        jobs.runAll();
+
+        assertRan(instance, "escalate", "markExpired");
+    }
+
+    @Test
+    void aTimerCutsOffTheStepsThatHaveNotRun() {
+        startEngine();
+        ProcessInstance instance = start(TIMED_STEPS, Map.of("names", List.of("0", "1", "2"), "cutOffAt", clock.getCurrentTime()));
+        jobs.handed.poll()
+                   .run();
+        moveDueTimers();
+
+        jobs.runAll();
+
+        assertRan(instance, "step-0", "markCutOff");
+    }
+
+    /** The engine keeps a failed step among its timers until it is due again. */
+    @Test
+    void aStepThatComesBackFromItsRetryIsNoTimer() {
+        startEngine();
+        ProcessInstance instance = start(twoPaths(service("first", Recorder.class, "flowable:async=\"true\""),
+                service("second", Recorder.class, "flowable:async=\"true\""), "first", "second"), Map.of());
+        Recorder.failing = "first";
+        jobs.take("first")
+            .run();
+        Handed second = jobs.take("second");
+        clock.advance(Duration.ofMinutes(1));
+        moveDueTimers();
+
+        jobs.take("first")
+            .run();
+        second.run();
+        jobs.runAll();
+
+        assertRan(instance, "first", "second", "first");
     }
 
     /** The newer job is not started again and again while the older one waits for a thread. */
@@ -538,8 +644,15 @@ class ExclusiveJobOrderEngineTest {
 
     /** What the engine does every ten seconds. */
     private void moveDueTimers() {
-        List<TimerJobEntity> due = configuration.getCommandExecutor()
-                                                .execute(new AcquireTimerJobsCmd(configuration.getAsyncExecutor()));
+        moveTimers(acquireDueTimers());
+    }
+
+    private List<TimerJobEntity> acquireDueTimers() {
+        return configuration.getCommandExecutor()
+                            .execute(new AcquireTimerJobsCmd(configuration.getAsyncExecutor()));
+    }
+
+    private void moveTimers(List<TimerJobEntity> due) {
         configuration.getCommandExecutor()
                      .execute(new MoveTimerJobsToExecutableJobsCmd(configuration.getJobServiceConfiguration()
                                                                                 .getJobManager(),
@@ -585,8 +698,8 @@ class ExclusiveJobOrderEngineTest {
         assertEquals(List.of(steps), Recorder.RAN.get(instance.getId()));
     }
 
-    private static String timer(String id, boolean interrupting) {
-        return "<boundaryEvent id=\"" + id + "\" attachedToRef=\"review\" cancelActivity=\"" + interrupting
+    private static String timer(String id, String activity, boolean interrupting) {
+        return "<boundaryEvent id=\"" + id + "\" attachedToRef=\"" + activity + "\" cancelActivity=\"" + interrupting
                 + "\"><timerEventDefinition><timeDate>${" + id + "At}</timeDate></timerEventDefinition></boundaryEvent>\n";
     }
 }

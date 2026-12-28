@@ -75,10 +75,10 @@ import org.slf4j.LoggerFactory;
  * that released it may not have seen its job yet.
  *
  * <p>
- * <b>The jobs of an instance run in the order in which they were created</b> (#9961). A job is
- * given back also when an older one of its instance has yet to run ({@link ExclusiveJobOrder}), and
- * the older one is started if no thread has it. The end of its run starts the job that was given
- * back.
+ * <b>The jobs of an instance run in the order in which they were created, after the timers that are
+ * due</b> (#9961). A job is given back also when another one of its instance goes first
+ * ({@link ExclusiveJobOrder}), and that one is started if no thread has it. The end of its run
+ * starts the job that was given back.
  *
  * <p>
  * Nothing here looks for locks to clear: the thread that took a lock releases it, once its own job
@@ -137,7 +137,6 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
      */
     static void register(ProcessEngineConfigurationImpl configuration) {
         RunningSteps.register(configuration);
-        ExclusiveJobOrder.register(configuration);
     }
 
     /** Whether this is a run of a job. */
@@ -205,8 +204,8 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
     /**
      * Locks the job's process instance as the engine does, and remembers whether there was one to lock:
      * the engine locks nothing, and says nothing, when the job's execution is gone. The execution is
-     * looked up in the transaction that locks, which reads the same one, so nothing can come between.
-     * An older job of the instance goes first, as if it had locked the instance already.
+     * looked up in the transaction that locks, which reads the same one, so nothing can come between. A
+     * job that goes first counts as if it had locked the instance already.
      */
     @Override
     protected boolean lockJob(JobExecutionObservation observation) {
@@ -216,7 +215,7 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
                                                     .execute(commandContext -> {
                                                         if (jobOrder.isPrecededByAnother(exclusive)) {
                                                             throw new FlowableOptimisticLockingException(
-                                                                    "An older job of the process instance has yet to run");
+                                                                    "Another job of the process instance goes first");
                                                         }
                                                         boolean lockable = jobServiceConfiguration.getInternalJobManager()
                                                                                                   .resolveVariableScope(exclusive) != null;
