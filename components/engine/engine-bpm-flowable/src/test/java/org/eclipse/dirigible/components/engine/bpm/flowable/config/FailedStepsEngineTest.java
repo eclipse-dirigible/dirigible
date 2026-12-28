@@ -181,7 +181,6 @@ class FailedStepsEngineTest {
         }
     }
 
-    /** A step that cannot be passed over is not, and neither is the one after it. */
     /**
      * What is passed over at a user task is the script of its creation: the person still gets the task.
      */
@@ -208,6 +207,7 @@ class FailedStepsEngineTest {
         assertNoMark(instance);
     }
 
+    /** A step that cannot be passed over is not, and neither is the one after it. */
     @Test
     void aSkipOfAStepBoundByAnExpressionIsRefused() {
         FAILING.add("work");
