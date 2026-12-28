@@ -40,6 +40,9 @@ import org.eclipse.dirigible.tests.framework.restassured.RestAssuredExecutor;
 import org.eclipse.dirigible.tests.framework.util.ResourceUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.flowable.engine.ProcessEngine;
+import org.flowable.engine.impl.persistence.entity.ExecutionEntityManager;
+import org.flowable.engine.impl.util.CommandContextUtil;
 import org.openqa.selenium.By;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -81,6 +84,7 @@ class MonitoringProcessNamesHarmoniaIT extends UserInterfaceIntegrationTest {
     private static final String GENERATED_BG = "Одобрение на заявка";
     private static final String STUCK_BG = "Ескалация на заявка";
     private static final String HAND_WRITTEN_NAME = "Hand written review";
+    private static final String NOTHING_TO_WAIT_FOR_BG = "Не приключва";
 
     /**
      * A step that fails with no retry cycle dead-letters after the default retries - about half a
@@ -105,6 +109,9 @@ class MonitoringProcessNamesHarmoniaIT extends UserInterfaceIntegrationTest {
     @Autowired
     private RestAssuredExecutor restAssuredExecutor;
 
+    @Autowired
+    private ProcessEngine processEngine;
+
     @Test
     void the_monitoring_pages_name_a_process_in_the_users_language() {
         projectUtil.copyResourceProjectToDefaultUserWorkspace(FIXTURE + "/" + PROJECT);
@@ -123,6 +130,7 @@ class MonitoringProcessNamesHarmoniaIT extends UserInterfaceIntegrationTest {
         String stuck = startProcess(STUCK_PROCESS);
         awaitRunning(GENERATED_PROCESS);
         awaitDeadLetter(stuck);
+        endEveryPathOf(startProcess(HAND_WRITTEN_PROCESS));
 
         ide.openHomePage();
         // The names follow the language the instance offers, never a saved one it does not (#8632).
@@ -138,7 +146,9 @@ class MonitoringProcessNamesHarmoniaIT extends UserInterfaceIntegrationTest {
         Selenide.$$(PROCESS_TITLES)
                 .shouldHave(itemWithText(GENERATED_BG), RENDER_TIMEOUT)
                 .shouldHave(itemWithText(STUCK_BG))
-                .shouldHave(itemWithText(HAND_WRITTEN_NAME));
+                .shouldHave(itemWithText(HAND_WRITTEN_NAME))
+                .filterBy(text(NOTHING_TO_WAIT_FOR_BG))
+                .shouldHave(texts(HAND_WRITTEN_NAME));
 
         Selenide.$("#monitoring-processes-page input[type=search]")
                 .setValue("одобрение");
@@ -226,6 +236,17 @@ class MonitoringProcessNamesHarmoniaIT extends UserInterfaceIntegrationTest {
                                                                   .statusCode(200)
                                                                   .extract()
                                                                   .asString());
+    }
+
+    /** What is left of an instance whose two paths ended in the same moment (#9899). */
+    private void endEveryPathOf(String processInstanceId) {
+        processEngine.getManagementService()
+                     .executeCommand(context -> {
+                         ExecutionEntityManager executions = CommandContextUtil.getExecutionEntityManager(context);
+                         executions.findChildExecutionsByParentExecutionId(processInstanceId)
+                                   .forEach(execution -> executions.deleteExecutionAndRelatedData(execution, null, false));
+                         return null;
+                     });
     }
 
     private void awaitRunning(String processKey) {

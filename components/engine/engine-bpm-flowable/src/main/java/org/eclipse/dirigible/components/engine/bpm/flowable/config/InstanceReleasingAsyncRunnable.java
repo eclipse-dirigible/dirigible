@@ -11,22 +11,29 @@ package org.eclipse.dirigible.components.engine.bpm.flowable.config;
 
 import java.sql.Timestamp;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.Objects;
+import java.util.Optional;
 
 import org.flowable.common.engine.api.FlowableOptimisticLockingException;
 import org.flowable.common.engine.impl.interceptor.CommandContext;
 import org.flowable.engine.impl.cfg.ProcessEngineConfigurationImpl;
+import org.flowable.engine.impl.persistence.entity.ExecutionEntity;
+import org.flowable.engine.impl.util.CommandContextUtil;
 import org.flowable.job.api.Job;
 import org.flowable.job.api.JobInfo;
 import org.flowable.job.service.JobServiceConfiguration;
+import org.flowable.job.service.impl.asyncexecutor.AsyncExecutor;
 import org.flowable.job.service.impl.asyncexecutor.ExecuteAsyncRunnable;
 import org.flowable.job.service.impl.asyncexecutor.JobExecutionObservation;
 import org.flowable.job.service.impl.asyncexecutor.JobExecutionObservationProvider;
 import org.flowable.job.service.impl.cmd.ExecuteAsyncRunnableJobCmd;
 import org.flowable.job.service.impl.cmd.LockExclusiveJobCmd;
 import org.flowable.job.service.impl.cmd.UnlockExclusiveJobCmd;
+import org.flowable.job.service.impl.persistence.entity.JobEntity;
 import org.flowable.job.service.impl.persistence.entity.JobInfoEntity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -63,6 +70,14 @@ import org.slf4j.LoggerFactory;
  * </ul>
  *
  * <p>
+ * <b>The next job of the instance follows at once</b> (#9899). A job that finds its instance locked
+ * is given back, and the engine looks for such jobs every ten seconds only, so the steps of paths
+ * beside each other ran ten seconds apart. Here the run that released the instance acquires the
+ * next waiting job of it, as the engine's own acquisition would, and hands it to the executor. A
+ * run that did not get the instance does the same when the instance is free by then, as the one
+ * that released it may not have seen its job yet.
+ *
+ * <p>
  * Nothing here looks for locks to clear: the thread that took a lock releases it, once its own job
  * has ended. Whether it took one is remembered, as a job whose step was interrupted locks nothing:
  * its execution is gone. Once the lock time has passed another thread may have locked the instance,
@@ -92,6 +107,13 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
     private boolean instanceLocked;
 
     /**
+     * Whether the next waiting job of the instance may start after this run. Not after a run whose job
+     * was given back for another reason than the lock, as that job would be the next one, again and
+     * again.
+     */
+    private boolean nextMayFollow;
+
+    /**
      * Instantiates a new runnable.
      *
      * @param job the acquired job
@@ -110,6 +132,64 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
      */
     static void register(ProcessEngineConfigurationImpl configuration) {
         RunningSteps.register(configuration);
+    }
+
+    @Override
+    protected void runInternally(JobExecutionObservation observation) {
+        super.runInternally(observation);
+        if (nextMayFollow && job instanceof Job step && step.getProcessInstanceId() != null) {
+            startNextJobOf(step.getProcessInstanceId());
+        }
+    }
+
+    /**
+     * Hands the next job that waits for the instance to the executor. When it cannot be acquired - by
+     * then another thread or platform instance has it - or the queue is full, it is found by the
+     * engine's own acquisition, as before.
+     */
+    private void startNextJobOf(String instanceId) {
+        AsyncExecutor executor = jobServiceConfiguration.getAsyncExecutor();
+        if (!executor.isActive()) {
+            return;
+        }
+        try {
+            jobServiceConfiguration.getCommandExecutor()
+                                   .execute(commandContext -> acquireNextJob(commandContext, instanceId, executor))
+                                   .ifPresent(executor::executeAsyncJob);
+        } catch (FlowableOptimisticLockingException ex) {
+            LOGGER.debug("The next job of process instance [{}] was acquired by another transaction", instanceId, ex);
+        } catch (RuntimeException ex) {
+            LOGGER.warn("The next job of process instance [{}] could not be started - it is acquired later", instanceId, ex);
+        }
+    }
+
+    private Optional<JobEntity> acquireNextJob(CommandContext commandContext, String instanceId, AsyncExecutor executor) {
+        Optional<JobEntity> next = jobServiceConfiguration.getJobEntityManager()
+                                                          .findJobsByProcessInstanceId(instanceId)
+                                                          .stream()
+                                                          .filter(waiting -> waiting.isExclusive() && waiting.getLockOwner() == null)
+                                                          .min(Comparator.comparing(JobEntity::getCreateTime));
+        if (next.isEmpty() || !isFree(CommandContextUtil.getExecutionEntityManager(commandContext)
+                                                        .findById(instanceId))) {
+            return Optional.empty();
+        }
+        next.get()
+            .setLockOwner(executor.getLockOwner());
+        next.get()
+            .setLockExpirationTime(Date.from(now().plusMillis(executor.getAsyncJobLockTimeInMillis())));
+        return next;
+    }
+
+    private boolean isFree(ExecutionEntity instance) {
+        return instance != null && (instance.getLockTime() == null || instance.getLockTime()
+                                                                              .toInstant()
+                                                                              .isBefore(now()));
+    }
+
+    private Instant now() {
+        return jobServiceConfiguration.getClock()
+                                      .getCurrentTime()
+                                      .toInstant();
     }
 
     /**
@@ -132,6 +212,7 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
         } catch (RuntimeException | Error ex) {
             LOGGER.debug("Job [{}] could not lock its process instance - it is acquired again later", job.getId(), ex);
             unacquireJob();
+            nextMayFollow = ex instanceof FlowableOptimisticLockingException;
             observation.lockError(ex);
             return false;
         }
@@ -155,6 +236,7 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
             unacquireJob();
             return;
         }
+        nextMayFollow = unlock;
         try {
             super.executeJob(unlock, observation);
         } finally {
@@ -208,6 +290,7 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
                 boolean repeat = lost && attempt < BpmProviderFlowable.CONCURRENT_TRANSACTION_ATTEMPTS
                         && BpmProviderFlowable.pauseBeforeRetry(attempt);
                 if (!repeat) {
+                    nextMayFollow = false;
                     if (lost) {
                         unacquireJob();
                     }
@@ -215,6 +298,7 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
                     throw ex;
                 }
                 if (instanceLocked ? !holdsInstance() : !holdsJob()) {
+                    nextMayFollow = false;
                     throw ex;
                 }
                 LOGGER.debug("The handling of failed job [{}] lost to another transaction on its process instance - repeating", job.getId(),

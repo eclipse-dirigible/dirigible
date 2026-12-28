@@ -49,6 +49,10 @@ import org.flowable.engine.impl.util.CommandContextUtil;
  * route (#7840). Both are wrapped to hand such an {@code Error} to {@link #handleException} as the
  * superclass would have handed an exception - a {@link VirtualMachineError} excepted, which stays
  * the engine's.
+ *
+ * <p>
+ * The same funnel gives an error to {@link HandlerErrorPropagation} where the engine's search for
+ * the catching event goes wrong (#9901).
  */
 class ResilientServiceTaskDelegateExpressionActivityBehavior extends ServiceTaskDelegateExpressionActivityBehavior {
 
@@ -84,7 +88,9 @@ class ResilientServiceTaskDelegateExpressionActivityBehavior extends ServiceTask
     @Override
     protected void handleException(Throwable exception, DelegateExecution execution, boolean loggingSessionEnabled) {
         try {
-            super.handleException(exception, execution, loggingSessionEnabled);
+            if (!HandlerErrorPropagation.isNeeded(execution) || !HandlerErrorPropagation.raiseFrom(exception, execution, mapExceptions)) {
+                super.handleException(exception, execution, loggingSessionEnabled);
+            }
         } catch (RuntimeException | Error unhandled) {
             if (!IntentStepResilience.convertFinalFailure(execution, unhandled)) {
                 throw unhandled;

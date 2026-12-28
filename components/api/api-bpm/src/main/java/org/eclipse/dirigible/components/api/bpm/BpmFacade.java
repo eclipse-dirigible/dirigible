@@ -413,10 +413,11 @@ public class BpmFacade implements InitializingBean {
     }
 
     /**
-     * Set the task's variables.
+     * Correlates a message to the process instance: continues the message event, or the receive task,
+     * that waits for it.
      *
      * @param processInstanceId the process instance id
-     * @param messageName the name of the message event
+     * @param messageName the name of the message
      * @param variables the variables to be passed with the message vent
      */
     public static void correlateMessageEvent(String processInstanceId, String messageName, Map<String, Object> variables) {
