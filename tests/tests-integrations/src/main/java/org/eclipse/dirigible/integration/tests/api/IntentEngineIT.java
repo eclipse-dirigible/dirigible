@@ -2888,8 +2888,8 @@ class IntentEngineIT extends IntegrationTest {
                 "the create-side rollup listener should be generated");
         assertTrue(onCreate.contains("@Component") && onCreate.contains("return \"intent-test-Loan-Loan\""),
                 "the create listener (self-describing @Component) binds the child's base topic via destination()");
-        assertTrue(onCreate.contains("MemberEntity parent = parents.findById(entity.Member)"),
-                "it should load the parent via the child's FK");
+        assertTrue(onCreate.contains("MemberEntity parent = parents.lockAndFind(entity.Member)"),
+                "it should load the parent via the child's FK, under the parent's row lock (#9893)");
         assertTrue(
                 onCreate.contains("new LoanRepository().totals(Criteria.create().eq(\"Member\", entity.Member), java.util.List.of())")
                         && onCreate.contains("int count = (int) totals.count();") && onCreate.contains("parent.LoanCount = count"),
