@@ -51,6 +51,7 @@ import org.flowable.bpmn.model.CallActivity;
 import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.FlowElement;
 import org.flowable.bpmn.model.Process;
+import org.flowable.bpmn.model.ReceiveTask;
 import org.flowable.bpmn.model.SubProcess;
 import org.flowable.bpmn.model.UserTask;
 import org.flowable.common.engine.api.FlowableObjectNotFoundException;
@@ -1083,6 +1084,36 @@ public class BpmProviderFlowable implements BpmProvider {
     }
 
     /**
+     * Counts an answer to a step that waits once per row (#9891): the wait for the party named by the
+     * rows ends, and the step with it when enough parties have answered or none is left. An answer of a
+     * party that has answered already, or for rows the step does not ask, changes nothing. One reaching
+     * the instance before the step is kept for the party, as {@link #deliverMessageEvent} keeps a
+     * message.
+     *
+     * @param processInstanceId the process instance id
+     * @param step the step, as its variables are named
+     * @param party what names the party that answered, as the rows were published
+     * @param rowIds the ids of the rows naming it
+     * @return true when the answer was counted
+     * @throws IllegalArgumentException if the instance is not running in the current tenant
+     */
+    public boolean deliverRowAnswer(String processInstanceId, String step, String party, Collection<?> rowIds) {
+        flowableArtefactsValidator.validateProcessInstanceId(processInstanceId);
+        if (getProcessInstance(processInstanceId) == null) {
+            throw new IllegalArgumentException("Process instance [" + processInstanceId + "] is not running");
+        }
+        List<String> rows = rowIds.stream()
+                                  .map(String::valueOf)
+                                  .toList();
+        if (rows.isEmpty() || !waitsPerRow(processInstanceId, step)) {
+            return false;
+        }
+        Map<String, Object> movedBy = movedBy();
+        return moveRow(processInstanceId,
+                commandContext -> RowWaits.deliver(processInstanceId, step, party, rows, movedBy, commandContext));
+    }
+
+    /**
      * Runs a command that ends what a step asks for a row, repeated while it loses to concurrent
      * transactions; false when the instance ended meanwhile. The event behind it comes once. So when
      * the database gives up waiting for a step that holds the instance, that is no attempt: the command
@@ -1114,7 +1145,8 @@ public class BpmProviderFlowable implements BpmProvider {
      * answered and the other rows go on. It ends in a job of the instance, right after this call, or
      * once the instance is resumed when it is suspended. A step of the instance that runs is waited
      * for, unless it is the one that calls this. A row the step runs no flow for - it was added later,
-     * the step was not reached or is over - leaves everything as it is, and nothing is waited for.
+     * the step was not reached or is over - leaves everything as it is, and nothing is waited for; a
+     * step that waits per row always waits for the one that runs, so it misses nothing.
      *
      * @param processInstanceId the process instance id
      * @param step the step, as its variables are named
@@ -1124,12 +1156,26 @@ public class BpmProviderFlowable implements BpmProvider {
      */
     public boolean withdrawRowFlow(String processInstanceId, String step, Object rowId) {
         flowableArtefactsValidator.validateProcessInstanceId(processInstanceId);
+        if (waitsPerRow(processInstanceId, step)) {
+            return moveRow(processInstanceId,
+                    commandContext -> RowWaits.withdraw(processInstanceId, step, String.valueOf(rowId), commandContext));
+        }
         // Asked without the lock, so not behind a step that runs. A flow that is not committed yet has its
         // first step ahead, and that one passes a deleted row.
         if (flowOf(processInstanceId, step, String.valueOf(rowId)).isEmpty()) {
             return false;
         }
         return moveRow(processInstanceId, commandContext -> endRowFlow(processInstanceId, step, String.valueOf(rowId), commandContext));
+    }
+
+    private boolean waitsPerRow(String processInstanceId, String step) {
+        ProcessInstance instance = getProcessInstance(processInstanceId);
+        return instance != null && RowFlows.findSubProcess(processEngine.getRepositoryService()
+                                                                        .getBpmnModel(instance.getProcessDefinitionId())
+                                                                        .getMainProcess(),
+                step)
+                                           .flatMap(subProcess -> property(subProcess, TaskRows.ROWS_PROPERTY))
+                                           .isPresent();
     }
 
     private boolean endRowFlow(String processInstanceId, String step, String rowId, CommandContext commandContext) {
@@ -1828,20 +1874,20 @@ public class BpmProviderFlowable implements BpmProvider {
     private void countAnswers(ProcessInstance processInstance, String activityId, ActivityStatusData status) {
         BpmnModel bpmnModel = processEngine.getRepositoryService()
                                            .getBpmnModel(processInstance.getProcessDefinitionId());
-        Optional<String> step =
-                bpmnModel.getFlowElement(activityId) instanceof UserTask userTask ? property(userTask, TaskRows.ROWS_PROPERTY)
-                        : Optional.empty();
+        FlowElement activity = bpmnModel.getFlowElement(activityId);
+        // A wait per row is a receive task inside the subprocess that carries the step's properties.
+        Optional<String> step = property(activity instanceof ReceiveTask wait ? wait.getSubProcess() : activity, TaskRows.ROWS_PROPERTY);
         if (step.isEmpty()) {
             return;
         }
         Map<String, Object> variables = processEngine.getRuntimeService()
-                                                     .getVariables(processInstance.getId(), List.of(TaskRows.rowsVariable(step.get()),
+                                                     .getVariables(processInstance.getId(), List.of(TaskRows.groupsVariable(step.get()),
                                                              TaskRows.answersVariable(step.get())));
         status.answered = (int) TaskRows.answers(variables.get(TaskRows.answersVariable(step.get())))
                                         .stream()
                                         .filter(answer -> !answer.withdrawn())
                                         .count();
-        status.asked = variables.get(TaskRows.rowsVariable(step.get())) instanceof List<?> rows ? rows.size() : 0;
+        status.asked = variables.get(TaskRows.groupsVariable(step.get())) instanceof List<?> rows ? rows.size() : 0;
     }
 
     /**

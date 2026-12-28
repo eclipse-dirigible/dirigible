@@ -2876,6 +2876,46 @@ processes:
 - The process must have a `trigger:` entity - the instance THIS process stamped on that record is how
   the resuming event finds the parked instance. No parked instance (or a guard miss) is simply a no-op.
 
+**Waiting for the answers of several: `forEach` on a `wait`.** For "send the request to the invited
+suppliers and close when three have answered or on Friday" - an event of ANOTHER record answers for a row:
+
+```yaml
+- name: quotes
+  kind: wait
+  args:
+    forEach: InvitedSupplier            # rows whose one to-one points at the trigger record
+    onCreate: Quote                     # or onUpdate / onTransition, with an optional `when`
+    via: Request                        # the EVENT entity's to-one to the trigger record
+    match: { Supplier: Supplier }       # <member of the event's record>: <member of the row>
+    completeWhen: { count: 3 }          # or: all | any | { percent: 60 }
+    timeout: { after: P3D, then: remind }        # optional: steps run for each row still open
+    expire: { until: answerBy, then: evaluate }  # optional: a date/timestamp field of the trigger record
+    next: evaluate
+- { name: remind,   kind: serviceTask, args: { notify: { channel: email, to: Supplier.email, subject: "Reminder" }, next: join } }
+- { name: evaluate, kind: decision,    args: { if: "quotesResult == 'complete'", then: compare, else: tooFew } }
+```
+
+- Branch afterwards on `<step>Result`: `complete` (enough have answered) or `exhausted` (nobody is left to
+  answer, there were no rows, or it expired). Give `expire` the same `then` as `next` to go on in one way.
+- `match` pairs compare exactly: two to-ones to the same entity, a to-one to the row's entity with the row's
+  key (`{ Invitation: id }`), two `string` / `integer` / `long` fields (never `uuid`), or - when the answer is a
+  change of the row itself (`onUpdate: InvitedSupplier, when: "answered == 'yes'"`) - `{ id: id }`. Several
+  pairs must all agree; the relation to the trigger record alone tells no party from another.
+- `when` is `<member> ==|!= <value>` or a list of them (all must hold), on a member of the EVENT record; no
+  `>`, no `&&`. An event on the rows themselves always needs one, on a member no `timeout` step writes.
+- A party answers once: a second answer, or one from somebody not among the rows, changes nothing, and two
+  rows naming the same party are one. An answer counts when it arrives; changing or deleting its record later
+  takes nothing back. An answer arriving after the step does not count when the process comes back to it, unless a person
+  completed a user task of the process in between.
+- The rows are read when the step is entered; rows added later are not waited for, and a deleted row counts
+  as not answered. `percent` and `all` are of the parties the rows named then. Put a user task (submit) before this step when the
+  process starts `onCreate` of the record, because its rows are added afterwards.
+- The steps `timeout` leads to are a chain about the ROW, with the rules of a `forEach` chain (above); they
+  run beside the waiting and end at `join`. They run once for each row that has not answered by then.
+- Always write `match`, `completeWhen` and `next`. Never name the step `end` or let `expire` lead
+  back to it. Not with it: `after`, `failWhen`, `outcome`,
+  `sequential`, an event on the trigger record itself, a cross-model `via`, and not inside a `forEach` chain.
+
 **Waiting for a time: a timed `wait`.** `after: <ISO-8601 duration>` (`PT10S`, `PT5M`, `P1D`, longer
 than zero) parks the instance for that long, then continues at `next`. It is the pause of a **polling
 loop** - a check reads the state once, a decision routes on it, and an expected "not yet" pauses and
@@ -7068,6 +7108,7 @@ or a seeded name.
 | wait event | `onCreate`, `onUpdate`, `onTransition` (never `onDelete`) - or `after: <ISO-8601 duration>` (a timed wait), never both |
 | userTask timers | `timeout: { after: <ISO-8601 duration>, then: <step> }`, `expire: { until: <date/timestamp field>, then: <step> }` |
 | userTask `forEach` | an entity with one to-one relation to the trigger entity (or `via:`); needs a walk `assignee` and `completeWhen: all \| any \| { action, count \| percent }`, optional `failWhen: { action, count \| percent }`, `outcome:` (string field of the row), `sequential: true`; result in `<step>Result`: `complete`, `failed`, `exhausted` |
+| wait `forEach` | an entity with one to-one relation to the trigger entity; needs `match: { <event member>: <row member> }`, `completeWhen: all \| any \| { count } \| { percent }` and `next`; optional `timeout: { after, then }` (per row, ends with `join`), `expire: { until, then }`; result in `<step>Result`: `complete`, `exhausted` |
 | step `kind: forEach` | `rows` (entity with one to-one relation to the trigger entity, or `via:`), `step` (first step of the chain), `next`; the chain ends with `join`; result in `<step>Result`: `complete`, `exhausted` |
 | serviceTask `retry` | `{ count: <integer >= 1>, every: <ISO-8601 duration> }` - `delegate:` and non-fan-out `notify:` steps only |
 | serviceTask `onError` | a declared step or `end` - `delegate:` and non-fan-out `notify:` steps only; `{error}` (a whole-value `setField` value) is readable on the route |
@@ -7131,6 +7172,7 @@ or a seeded name.
 - "store / manage X" -> **entities**
 - "approval / multi-step / workflow" -> **processes** (+ a **form** for each user task)
 - "the flow waits for a reply / a payment / a goods receipt (a data event resumes it)" -> **processes** (a `wait` step)
+- "ask several suppliers / departments and go on when enough have answered" -> **processes** (a `wait` step with `forEach`)
 - "check every N seconds until the export / job / remote state is done" -> **processes** (a check `serviceTask` + a `decision` + a timed `wait` looping back - not `retry:`)
 - "remind / escalate if a task is not handled in N days (SLA)" -> **processes** (userTask `timeout:`)
 - "who/which was assigned / in force / valid on that date (from a register with from-to dates)" -> **resolves**

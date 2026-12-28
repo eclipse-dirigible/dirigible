@@ -25,6 +25,7 @@ import org.eclipse.dirigible.components.intent.generator.ProcessAbortSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessParallelSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessWaitSupport;
 import org.eclipse.dirigible.components.intent.generator.RowFlowSupport;
+import org.eclipse.dirigible.components.intent.generator.RowWaitSupport;
 import org.eclipse.dirigible.components.intent.generator.SetFieldSupport;
 import org.eclipse.dirigible.components.intent.generator.TaskForEachSupport;
 import org.eclipse.dirigible.components.intent.generator.TriggerSupport;
@@ -41,10 +42,11 @@ import org.eclipse.dirigible.components.intent.model.RelationIntent;
 import org.eclipse.dirigible.components.intent.model.StepIntent;
 
 /**
- * The shape of a process's {@code kind: forEach} steps (#9891): that the rows are the document's,
- * that the chain each runs is closed, and that no step of it asks for what one row cannot answer.
- * What the steps of the chain may name is checked afterwards, by the rules every process is held
- * to, on the row entity ({@link RowFlowSupport#scopes}).
+ * The shape of a process's {@code kind: forEach} steps, and of what its waits per row are asked of
+ * and remind with (#9891): that the rows are the document's, that the chain each runs is closed,
+ * and that no step of it asks for what one row cannot answer. What the steps of the chain may name
+ * is checked afterwards, by the rules every process is held to, on the row entity
+ * ({@link RowFlowSupport#scopes}).
  */
 final class RowFlowValidator {
 
@@ -86,7 +88,10 @@ final class RowFlowValidator {
     private final IntentModel model;
     private final Map<String, EntityIntent> byName;
     private final Map<String, StepIntent> stepsByName = new LinkedHashMap<>();
-    /** The chain each {@code forEach} step runs, by its name. */
+    /**
+     * The chain each {@code forEach} step runs, and each wait per row for its {@code timeout}, by the
+     * step's name; empty for a wait without one.
+     */
     private final Map<String, Set<String>> chains = new LinkedHashMap<>();
     private final List<String> issues = new ArrayList<>();
 
@@ -101,7 +106,7 @@ final class RowFlowValidator {
             }
         }
         for (StepIntent step : stepsByName.values()) {
-            if (RowFlowSupport.isRowFlow(step)) {
+            if (RowFlowSupport.ownsRows(step)) {
                 chains.put(step.getName(), RowFlowSupport.chain(process.getSteps(), step));
             }
         }
@@ -150,45 +155,59 @@ final class RowFlowValidator {
     // ----- the forEach step -------------------------------------------------------------------
 
     private EntityIntent validateRows(StepIntent step, String subject, EntityIntent document) {
-        if (step.getArgs()
-                .containsKey(TaskForEachSupport.FOR_EACH)) {
+        boolean waits = RowWaitSupport.isRowWait(step);
+        String declares = waits ? " declares forEach" : " is of kind forEach";
+        String arg = waits ? TaskForEachSupport.FOR_EACH : RowFlowSupport.ROWS;
+        if (!waits && step.getArgs()
+                          .containsKey(TaskForEachSupport.FOR_EACH)) {
             issues.add(subject + " declares arg [forEach] but is of kind forEach - name the entity whose rows it runs for with `rows`");
         }
         if (document == null) {
-            issues.add(subject + " is of kind forEach but the process has no trigger entity whose rows it could run for");
+            issues.add(
+                    subject + declares + " but the process has no trigger entity whose rows it could " + (waits ? "wait" : "run") + " for");
             return null;
         }
-        String name = TaskForEachSupport.text(step, RowFlowSupport.ROWS);
+        String name = RowFlowSupport.rowEntityName(step);
         if (name == null) {
             issues.add(subject + " is of kind forEach and needs `rows`, the entity whose rows it runs for");
             return null;
         }
         EntityIntent rows = byName.get(name);
         if (rows == null) {
-            issues.add(subject + " rows references unknown entity [" + name + "] - the rows are of an entity this model declares");
+            issues.add(subject + " " + arg + " references unknown entity [" + name + "] - the rows are of an entity this model declares");
             return null;
         }
-        String via = TaskForEachSupport.text(step, TaskForEachSupport.VIA);
+        // On a wait, `via` is the relation of the event that answers.
+        String via = waits ? null : TaskForEachSupport.text(step, TaskForEachSupport.VIA);
         int candidates = TaskForEachSupport.backReferences(step, rows, document.getName())
                                            .size();
         if (via != null && candidates != 1) {
             issues.add(subject + " via [" + via + "] is not a to-one relation of [" + rows.getName() + "] to [" + document.getName() + "]");
         } else if (candidates == 0) {
-            issues.add(subject + " rows [" + rows.getName() + "] has no to-one relation to [" + document.getName()
+            issues.add(subject + " " + arg + " [" + rows.getName() + "] has no to-one relation to [" + document.getName()
                     + "] - that relation is what selects the rows");
         } else if (candidates > 1) {
-            issues.add(subject + " rows [" + rows.getName() + "] has several to-one relations to [" + document.getName()
-                    + "] - name the one that selects the rows with `via`");
+            issues.add(subject + " " + arg + " [" + rows.getName() + "] has several to-one relations to [" + document.getName()
+                    + (waits ? "] - a wait cannot tell which of them selects the rows"
+                            : "] - name the one that selects the rows with `via`"));
         }
-        if (field(rows, RowFlowSupport.RECORD) != null || toOne(rows, RowFlowSupport.RECORD) != null) {
-            issues.add(subject + " rows [" + rows.getName() + "] declares a member named [" + RowFlowSupport.RECORD
+        if (RowFlowSupport.firstStep(step) != null
+                && (field(rows, RowFlowSupport.RECORD) != null || toOne(rows, RowFlowSupport.RECORD) != null)) {
+            issues.add(subject + " " + arg + " [" + rows.getName() + "] declares a member named [" + RowFlowSupport.RECORD
                     + "] - in the steps of a row that name is the document; rename the member");
         }
         return rows;
     }
 
     private void validateFirstStep(StepIntent step, String subject) {
-        String first = TaskForEachSupport.text(step, RowFlowSupport.STEP);
+        String first = RowFlowSupport.firstStep(step);
+        if (RowWaitSupport.isRowWait(step)) {
+            if (first != null && !stepsByName.containsKey(first)) {
+                issues.add(subject + " timeout `then` [" + first
+                        + "] is not a declared step - it is the first step run for a row that has not answered in time");
+            }
+            return;
+        }
         if (first == null) {
             issues.add(subject + " is of kind forEach and needs `step`, the first step each row runs");
         } else if (!stepsByName.containsKey(first)) {
@@ -220,16 +239,17 @@ final class RowFlowValidator {
         }
         process.getVars()
                .forEach(variable -> taken.add(variable.getName()));
-        for (String suffix : List.of("Rows", "Row", "Result")) {
+        boolean waits = RowWaitSupport.isRowWait(step);
+        for (String suffix : waits ? List.of("Rows", "Row", "Decided", "Result") : List.of("Rows", "Row", "Result")) {
             for (String name : taken) {
                 if ((prefix + suffix).equalsIgnoreCase(name)) {
-                    issues.add(subject + " is of kind forEach, which publishes the process variable [" + prefix + suffix
-                            + "] - rename the step, or the [" + name + "] that already carries that name");
+                    issues.add(subject + (waits ? " declares" : " is of kind") + " forEach, which publishes the process variable [" + prefix
+                            + suffix + "] - rename the step, or the [" + name + "] that already carries that name");
                 }
             }
         }
         for (StepIntent other : stepsByName.values()) {
-            if (other != step && (RowFlowSupport.isRowFlow(other) || TaskForEachSupport.declaresForEach(other))
+            if (other != step && (RowFlowSupport.ownsRows(other) || TaskForEachSupport.declaresForEach(other))
                     && prefix.equalsIgnoreCase(TaskForEachSupport.variablePrefix(other.getName()))) {
                 issues.add(
                         subject + " publishes its variables under the same names as step [" + other.getName() + "] - rename one of them");
@@ -448,7 +468,7 @@ final class RowFlowValidator {
      * not enter them: they would run twice.
      */
     private void validateTimeoutChains(StepIntent rowFlow) {
-        String first = TaskForEachSupport.text(rowFlow, RowFlowSupport.STEP);
+        String first = RowFlowSupport.firstStep(rowFlow);
         Set<String> chain = chains.get(rowFlow.getName());
         Set<String> reminders = RowFlowSupport.timeoutOnlySteps(process.getSteps(), first);
         for (String name : chain) {
@@ -574,7 +594,7 @@ final class RowFlowValidator {
     private boolean isResult(String name) {
         return stepsByName.values()
                           .stream()
-                          .filter(step -> RowFlowSupport.isRowFlow(step) || TaskForEachSupport.declaresForEach(step))
+                          .filter(step -> RowFlowSupport.ownsRows(step) || TaskForEachSupport.declaresForEach(step))
                           .anyMatch(step -> name.equals(TaskForEachSupport.variablePrefix(step.getName()) + "Result"));
     }
 

@@ -51,12 +51,13 @@ class GlueGenerator {
 
     /** The names of the collections this generator handles. */
     private static final List<String> COLLECTIONS = List.of("triggers", "resolvers", "fieldLoaders", "assignees", "taskRows", "rowFlows",
-            "timerLoaders", "waits", "taskEnds", "aborts", "deleteAborts", "setters", "claimListeners", "stampListeners", "writers",
-            "notifications", "schedules", "scheduleDelegates", "scheduleContinuations", "integrations", "inbound", "inboundMessages",
-            "inboundFiles", "imports", "captures", "outbound", "exports", "stepEvents", "rollups", "expansions", "expansionCleanups",
-            "settlements", "settlementListeners", "settlementCleanups", "generates", "generateEvents", "generateReopens",
-            "generateLineReleases", "createItems", "transitions", "personalTransitions", "sends", "posts", "aggregates", "postings",
-            "postingReopens", "postReopens", "periodReopenNotices", "printFeeders", "snapshots", "numbering", "resolves", "members");
+            "rowWaits", "rowWaitReminders", "timerLoaders", "waits", "taskEnds", "aborts", "deleteAborts", "setters", "claimListeners",
+            "stampListeners", "writers", "notifications", "schedules", "scheduleDelegates", "scheduleContinuations", "integrations",
+            "inbound", "inboundMessages", "inboundFiles", "imports", "captures", "outbound", "exports", "stepEvents", "rollups",
+            "expansions", "expansionCleanups", "settlements", "settlementListeners", "settlementCleanups", "generates", "generateEvents",
+            "generateReopens", "generateLineReleases", "createItems", "transitions", "personalTransitions", "sends", "posts", "aggregates",
+            "postings", "postingReopens", "postReopens", "periodReopenNotices", "printFeeders", "snapshots", "numbering", "resolves",
+            "members");
 
     /** The renderer. */
     private final ModelTemplateRenderer renderer;
@@ -103,6 +104,11 @@ class GlueGenerator {
             // Rendered by three templates: the delegates reading the rows and opening a row's chain, and the
             // listener ending the chain of a deleted row.
             case "rowFlows" -> each(collection, source, content, model, parameters, GlueGenerator::bindRowFlow);
+            // Rendered by three templates: the delegate reading the rows, the listener counting an answer and
+            // the one withdrawing a deleted row.
+            case "rowWaits" -> each(collection, source, content, model, parameters, GlueGenerator::bindRowWait);
+            // The delegate opening the reminder of a row that has not answered - the chain is a row flow's.
+            case "rowWaitReminders" -> each(collection, source, content, model, parameters, GlueGenerator::bindRowFlow);
             case "timerLoaders" -> each(collection, source, content, model, parameters, GlueGenerator::bindTimerLoader);
             case "waits" -> each(collection, source, content, model, parameters, GlueGenerator::bindWait);
             case "taskEnds" -> each(collection, source, content, model, parameters, GlueGenerator::bindTaskEnd);
@@ -448,6 +454,22 @@ class GlueGenerator {
         bindEventGuard(context, item);
         context.put("javaEventPerspective", sanitize(item, "eventPerspective"));
         context.put("javaParentPerspective", sanitize(item, "parentPerspective"));
+    }
+
+    /**
+     * Binds a wait that waits once per row (#9891) - a wait listener's keys, plus the rows it counts
+     * the answers for.
+     *
+     * @param item the descriptor
+     * @param context the template context
+     * @param parameters the generation parameters
+     */
+    private static void bindRowWait(Map<String, Object> item, Map<String, Object> context, Map<String, Object> parameters) {
+        bindWait(item, context, parameters);
+        copy(context, item, "step", "variablePrefix", "handler", "deletedHandler", "ownerEntity", "ownerPerspective", "ownerKeyProperty",
+                "ownerKeyAccessor", "rowEntity", "rowPerspective", "rowKeyProperty", "rowFkProperty", "matches");
+        context.put("javaOwnerPerspective", sanitize(item, "ownerPerspective"));
+        context.put("javaRowPerspective", sanitize(item, "rowPerspective"));
     }
 
     /**

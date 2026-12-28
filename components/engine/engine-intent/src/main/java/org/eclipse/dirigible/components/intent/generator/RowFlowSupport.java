@@ -18,6 +18,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
@@ -82,7 +83,7 @@ public final class RowFlowSupport {
      * One row chain to generate the delegates and the deleted-row listener of.
      *
      * @param process the owning process
-     * @param step the {@code forEach} step
+     * @param step the step running the chain
      * @param variablePrefix what the step's variables are named after
      * @param rowsHandler the delegate reading the rows
      * @param openHandler the delegate opening the chain of one row
@@ -109,6 +110,27 @@ public final class RowFlowSupport {
     }
 
     /**
+     * Whether the step may run a chain for each row: one of kind {@code forEach}, or a wait per row,
+     * whose {@code timeout} leads to one.
+     *
+     * @param step the step
+     * @return true when the step's chain, if it has one, is about a row
+     */
+    public static boolean ownsRows(StepIntent step) {
+        return isRowFlow(step) || RowWaitSupport.isRowWait(step);
+    }
+
+    /**
+     * The first step of the chain a step runs per row.
+     *
+     * @param step the step
+     * @return the step's name, or null when it names none
+     */
+    public static String firstStep(StepIntent step) {
+        return isRowFlow(step) ? TaskForEachSupport.text(step, STEP) : RowWaitSupport.reminder(step);
+    }
+
+    /**
      * The delegate reading the rows of a step.
      *
      * @param process the process
@@ -131,6 +153,16 @@ public final class RowFlowSupport {
     }
 
     /**
+     * The name of the entity whose rows a step runs its chain for.
+     *
+     * @param step the step
+     * @return the authored name, or null
+     */
+    public static String rowEntityName(StepIntent step) {
+        return TaskForEachSupport.text(step, isRowFlow(step) ? ROWS : TaskForEachSupport.FOR_EACH);
+    }
+
+    /**
      * The entity whose rows a step runs its chain for, when it resolves.
      *
      * @param step the step
@@ -138,7 +170,7 @@ public final class RowFlowSupport {
      * @return the entity, or null
      */
     public static EntityIntent rowEntity(StepIntent step, Map<String, EntityIntent> byName) {
-        String name = TaskForEachSupport.text(step, ROWS);
+        String name = rowEntityName(step);
         return name == null ? null : byName.get(name);
     }
 
@@ -147,11 +179,11 @@ public final class RowFlowSupport {
      * branches of a nested {@code parallel} included.
      *
      * @param steps the steps of the process
-     * @param rowFlow the {@code forEach} step
+     * @param rowFlow the step running the chain
      * @return their names, the first step first; empty when it names no step
      */
     public static Set<String> chain(List<StepIntent> steps, StepIntent rowFlow) {
-        return reachable(steps, TaskForEachSupport.text(rowFlow, STEP), true);
+        return reachable(steps, firstStep(rowFlow), true);
     }
 
     /**
@@ -227,7 +259,7 @@ public final class RowFlowSupport {
         List<ProcessIntent> scopes = new ArrayList<>();
         scopes.add(document);
         for (StepIntent step : document.getSteps()) {
-            ProcessIntent rows = isRowFlow(step) ? rowScope(process, step, byName) : null;
+            ProcessIntent rows = ownsRows(step) ? rowScope(process, step, byName) : null;
             if (rows != null) {
                 scopes.add(rows);
             }
@@ -245,8 +277,8 @@ public final class RowFlowSupport {
         Set<String> chained = new LinkedHashSet<>();
         boolean rowFlows = false;
         for (StepIntent step : process.getSteps()) {
-            if (isRowFlow(step)) {
-                rowFlows = true;
+            if (ownsRows(step)) {
+                rowFlows |= isRowFlow(step) || firstStep(step) != null;
                 chained.addAll(chain(process.getSteps(), step));
             }
         }
@@ -263,12 +295,13 @@ public final class RowFlowSupport {
     }
 
     /**
-     * The chain of a {@code forEach} step as a process on the row entity.
+     * The chain a step runs per row as a process on the row entity.
      *
      * @param process the owning process
-     * @param rowFlow the {@code forEach} step
+     * @param rowFlow the step running the chain
      * @param byName the model's entities, by name
-     * @return the scope, or null when the step's rows do not resolve - the parser has already named it
+     * @return the scope, or null when the step runs no chain or its rows do not resolve - the parser
+     *         has already named it
      */
     public static ProcessIntent rowScope(ProcessIntent process, StepIntent rowFlow, Map<String, EntityIntent> byName) {
         EntityIntent rows = rowEntity(rowFlow, byName);
@@ -279,7 +312,7 @@ public final class RowFlowSupport {
         if (back.size() != 1 || chain.isEmpty()) {
             return null;
         }
-        String first = TaskForEachSupport.text(rowFlow, STEP);
+        String first = firstStep(rowFlow);
         List<StepIntent> steps = new ArrayList<>();
         for (StepIntent step : process.getSteps()) {
             if (chain.contains(step.getName())) {
@@ -404,21 +437,23 @@ public final class RowFlowSupport {
     }
 
     /**
-     * Every row chain in the model. One that does not resolve is skipped: the parser has already named
-     * it.
+     * Every row chain in the model that a given kind of step runs. One that does not resolve is
+     * skipped: the parser has already named it.
      *
      * @param model the intent
+     * @param owning which steps' chains, {@link #isRowFlow} or {@link RowWaitSupport#isRowWait}
      * @param resolvers the {@code relation.field} resolvers of the model
      * @return the chains, in declaration order
      */
-    public static List<RowFlow> rowFlows(IntentModel model, Collection<ProcessResolverSupport.Resolver> resolvers) {
+    public static List<RowFlow> rowFlows(IntentModel model, Predicate<StepIntent> owning,
+            Collection<ProcessResolverSupport.Resolver> resolvers) {
         List<RowFlow> flows = new ArrayList<>();
         Map<String, EntityIntent> byName = IntentEntities.byName(model);
         for (ProcessIntent process : model.getProcesses()) {
             String document = TriggerSupport.triggerEntity(process);
             EntityIntent owner = document == null ? null : byName.get(document);
             for (StepIntent step : owner == null ? List.<StepIntent>of() : process.getSteps()) {
-                ProcessIntent scope = isRowFlow(step) ? rowScope(process, step, byName) : null;
+                ProcessIntent scope = owning.test(step) ? rowScope(process, step, byName) : null;
                 if (scope == null) {
                     continue;
                 }

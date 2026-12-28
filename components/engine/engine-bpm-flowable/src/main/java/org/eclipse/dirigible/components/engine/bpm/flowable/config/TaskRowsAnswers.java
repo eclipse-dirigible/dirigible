@@ -118,7 +118,16 @@ final class TaskRowsAnswers implements FlowableEventListener {
         }
     }
 
-    private static void record(ExecutionEntity instance, VariableInstanceEntity variable, String step, List<TaskRows.Answer> answers,
+    /**
+     * Records one more answer.
+     *
+     * @param instance the process instance
+     * @param variable the recorded answers; of two transactions that write them one fails
+     * @param step the step, as its variables are named
+     * @param answers the answers read from the variable, which the new one is added to
+     * @param answer the new answer
+     */
+    static void record(ExecutionEntity instance, VariableInstanceEntity variable, String step, List<TaskRows.Answer> answers,
             TaskRows.Answer answer) {
         answers.add(answer);
         instance.setVariable(TaskRows.answersVariable(step), TaskRows.toJson(answers));

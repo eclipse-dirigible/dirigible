@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 import org.eclipse.dirigible.components.base.helpers.JsonHelper;
 import org.eclipse.dirigible.components.ide.template.service.model.JavaLiterals;
@@ -133,7 +134,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         List<Map<String, Object>> fieldLoaders = buildFieldLoaders(model, settings);
         List<Map<String, Object>> assignees = buildAssignees(model, settings, context);
         List<Map<String, Object>> taskRows = buildTaskRows(model, settings, context);
-        List<Map<String, Object>> rowFlows = buildRowFlows(model, byName, compositionParents, settings, context);
+        List<Map<String, Object>> rowFlows =
+                buildRowFlows("rowFlows", RowFlowSupport::isRowFlow, model, byName, compositionParents, settings, context);
+        List<Map<String, Object>> rowWaits = buildRowWaits(model, compositionParents, settings);
+        List<Map<String, Object>> rowWaitReminders =
+                buildRowFlows("rowWaitReminders", RowWaitSupport::isRowWait, model, byName, compositionParents, settings, context);
         List<Map<String, Object>> timerLoaders = buildTimerLoaders(model, settings);
         List<Map<String, Object>> waits = buildWaits(model, settings);
         List<Map<String, Object>> taskEnds = buildTaskEnds(model, settings);
@@ -194,13 +199,13 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         List<Map<String, Object>> numbering = NumberingSupport.buildNumbering(model, compositionParents);
 
         if (triggers.isEmpty() && resolvers.isEmpty() && fieldLoaders.isEmpty() && assignees.isEmpty() && taskRows.isEmpty()
-                && rowFlows.isEmpty() && timerLoaders.isEmpty() && waits.isEmpty() && aborts.isEmpty() && deleteAborts.isEmpty()
-                && writers.isEmpty() && setters.isEmpty() && notifications.isEmpty() && scheduled.isEmpty() && integrations.isEmpty()
-                && inbound.isEmpty() && inboundMessages.isEmpty() && inboundFiles.isEmpty() && imports.isEmpty() && captures.isEmpty()
-                && outbound.isEmpty() && exports.isEmpty() && stepEvents.isEmpty() && rollups.isEmpty() && expansions.isEmpty()
-                && settlements.isEmpty() && generates.isEmpty() && transitions.isEmpty() && printFeeders.isEmpty() && postings.isEmpty()
-                && snapshots.isEmpty() && numbering.isEmpty() && posts.isEmpty() && aggregates.isEmpty() && sends.isEmpty()
-                && resolves.isEmpty() && periodReopenNotices.isEmpty() && members.isEmpty() && createItems.isEmpty()) {
+                && rowFlows.isEmpty() && rowWaits.isEmpty() && timerLoaders.isEmpty() && waits.isEmpty() && aborts.isEmpty()
+                && deleteAborts.isEmpty() && writers.isEmpty() && setters.isEmpty() && notifications.isEmpty() && scheduled.isEmpty()
+                && integrations.isEmpty() && inbound.isEmpty() && inboundMessages.isEmpty() && inboundFiles.isEmpty() && imports.isEmpty()
+                && captures.isEmpty() && outbound.isEmpty() && exports.isEmpty() && stepEvents.isEmpty() && rollups.isEmpty()
+                && expansions.isEmpty() && settlements.isEmpty() && generates.isEmpty() && transitions.isEmpty() && printFeeders.isEmpty()
+                && postings.isEmpty() && snapshots.isEmpty() && numbering.isEmpty() && posts.isEmpty() && aggregates.isEmpty()
+                && sends.isEmpty() && resolves.isEmpty() && periodReopenNotices.isEmpty() && members.isEmpty() && createItems.isEmpty()) {
             // No process glue for this intent - any stale .glue is removed by the post-pass scrub.
             return;
         }
@@ -217,6 +222,12 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         }
         if (!rowFlows.isEmpty()) {
             glue.put("rowFlows", rowFlows);
+        }
+        if (!rowWaits.isEmpty()) {
+            glue.put("rowWaits", rowWaits);
+        }
+        if (!rowWaitReminders.isEmpty()) {
+            glue.put("rowWaitReminders", rowWaitReminders);
         }
         glue.put("timerLoaders", timerLoaders);
         glue.put("waits", waits);
@@ -6878,14 +6889,16 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
     /**
      * One entry per chain run once per row (#9891): the delegate reading the rows, the one opening the
      * chain of a row - which names the row's record as a trigger names the document's - and the
-     * listener ending the chain of a deleted row.
+     * listener ending the chain of a deleted row. For a wait per row it is the chain of its
+     * {@code timeout}, of which only the opening delegate is generated from here.
      */
-    private static List<Map<String, Object>> buildRowFlows(IntentModel model, Map<String, EntityIntent> byName,
-            Map<String, String> compositionParents, IntentSettings settings, IntentGenerationContext context) {
+    private static List<Map<String, Object>> buildRowFlows(String collection, Predicate<StepIntent> owning, IntentModel model,
+            Map<String, EntityIntent> byName, Map<String, String> compositionParents, IntentSettings settings,
+            IntentGenerationContext context) {
         List<Map<String, Object>> rowFlows = new ArrayList<>();
         List<Resolver> resolvers = ProcessResolverSupport.resolvers(model, resolverCrossModelLookup(model, context));
-        for (RowFlowSupport.RowFlow flow : RowFlowSupport.rowFlows(model, resolvers)) {
-            if (!settings.shouldGenerate("rowFlows", flow.rowsHandler())) {
+        for (RowFlowSupport.RowFlow flow : RowFlowSupport.rowFlows(model, owning, resolvers)) {
+            if (!settings.shouldGenerate(collection, flow.rowsHandler())) {
                 LOGGER.info("Settings opt-out: keeping existing handlers for row flow [{}] (not generated)",
                         LoggedValue.of(flow.rowsHandler()));
                 continue;
@@ -6917,6 +6930,53 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             rowFlows.add(entry);
         }
         return rowFlows;
+    }
+
+    /**
+     * One entry per wait that waits once per row (#9891): the delegate reading the rows and the party
+     * each names, the listener counting an answer - bound as an ordinary wait's - and the one
+     * withdrawing a deleted row.
+     */
+    private static List<Map<String, Object>> buildRowWaits(IntentModel model, Map<String, String> compositionParents,
+            IntentSettings settings) {
+        List<Map<String, Object>> rowWaits = new ArrayList<>();
+        Map<String, EntityIntent> byName = IntentEntities.byName(model);
+        for (RowWaitSupport.RowWait rowWait : RowWaitSupport.rowWaits(model)) {
+            if (!settings.shouldGenerate("rowWaits", rowWait.rowsHandler())) {
+                LOGGER.info("Settings opt-out: keeping existing handlers for wait per row [{}] (not generated)",
+                        LoggedValue.of(rowWait.rowsHandler()));
+                continue;
+            }
+            EntityIntent owner = rowWait.owner();
+            EntityIntent rows = rowWait.rowEntity();
+            Map<String, Object> entry = waitEntry(rowWait.event());
+            // Typed by the member each comparison reads, as every guard the parser holds to it is.
+            entry.put("guardTerms", NotificationSupport.guardTerms(rowWait.when(), rowWait.eventRecord(), byName));
+            entry.put("step", rowWait.event()
+                                     .step());
+            entry.put("variablePrefix", rowWait.variablePrefix());
+            entry.put("handler", rowWait.rowsHandler());
+            entry.put("deletedHandler", rowWait.deletedHandler());
+            entry.put("ownerEntity", owner.getName());
+            entry.put("ownerPerspective", IntentEntities.resolvePerspective(owner.getName(), compositionParents, model));
+            entry.put("ownerKeyProperty", IntentEntities.keyFieldName(owner));
+            entry.put("ownerKeyAccessor", keyAccessor(owner));
+            entry.put("rowEntity", rows.getName());
+            entry.put("rowPerspective", IntentEntities.resolvePerspective(rows.getName(), compositionParents, model));
+            entry.put("rowKeyProperty", IntentEntities.keyFieldName(rows));
+            entry.put("rowFkProperty", IntentNaming.pascalCase(rowWait.relation()
+                                                                      .getName()));
+            List<Map<String, Object>> matches = new ArrayList<>();
+            for (RowWaitSupport.Match match : rowWait.matches()) {
+                Map<String, Object> pair = new LinkedHashMap<>();
+                pair.put("eventProperty", match.eventProperty());
+                pair.put("rowProperty", match.rowProperty());
+                matches.add(pair);
+            }
+            entry.put("matches", matches);
+            rowWaits.add(entry);
+        }
+        return rowWaits;
     }
 
     /** The {@link Number} accessor matching the entity's primary-key type. */
@@ -7479,23 +7539,27 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                 LOGGER.info("Settings opt-out: keeping existing handler for wait [{}] (not generated)", LoggedValue.of(wait.className()));
                 continue;
             }
-            Map<String, Object> entry = new LinkedHashMap<>();
-            entry.put("process", wait.process());
-            entry.put("className", wait.className());
-            entry.put("messageName", wait.messageName());
-            entry.put("eventEntity", wait.eventEntity());
-            entry.put("eventPerspective", wait.eventPerspective());
-            entry.put("eventKeyProperty", wait.eventKeyProperty());
-            entry.put("topicSuffix", EventBinding.topicSuffix(wait.eventKind()));
-            entry.put("guardTerms", NotificationSupport.guardTerms(wait.when()));
-            // Blank in the direct case (the event entity is the trigger entity itself, carrying its
-            // own ProcessId); the template branches on it.
-            entry.put("viaFkProperty", wait.viaFkProperty() == null ? "" : wait.viaFkProperty());
-            entry.put("parentEntity", wait.parentEntity());
-            entry.put("parentPerspective", wait.parentPerspective());
-            waits.add(entry);
+            waits.add(waitEntry(wait));
         }
         return waits;
+    }
+
+    private static Map<String, Object> waitEntry(ProcessWaitSupport.Wait wait) {
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("process", wait.process());
+        entry.put("className", wait.className());
+        entry.put("messageName", wait.messageName());
+        entry.put("eventEntity", wait.eventEntity());
+        entry.put("eventPerspective", wait.eventPerspective());
+        entry.put("eventKeyProperty", wait.eventKeyProperty());
+        entry.put("topicSuffix", EventBinding.topicSuffix(wait.eventKind()));
+        entry.put("guardTerms", NotificationSupport.guardTerms(wait.when()));
+        // Blank in the direct case (the event entity is the trigger entity itself, carrying its
+        // own ProcessId); the template branches on it.
+        entry.put("viaFkProperty", wait.viaFkProperty() == null ? "" : wait.viaFkProperty());
+        entry.put("parentEntity", wait.parentEntity());
+        entry.put("parentPerspective", wait.parentPerspective());
+        return entry;
     }
 
     private static List<Map<String, Object>> buildResolvers(IntentModel model, IntentSettings settings, IntentGenerationContext context) {

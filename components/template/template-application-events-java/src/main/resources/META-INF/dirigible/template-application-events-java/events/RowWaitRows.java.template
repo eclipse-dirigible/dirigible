@@ -1,0 +1,43 @@
+package gen.events.${javaGenFolderName};
+
+import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
+import org.eclipse.dirigible.sdk.bpm.RowWaits;
+import org.eclipse.dirigible.sdk.utils.Json;
+import org.flowable.engine.delegate.DelegateExecution;
+import org.flowable.engine.delegate.JavaDelegate;
+
+import gen.${javaGenFolderName}.data.${javaRowPerspective}.${rowEntity}Entity;
+import gen.${javaGenFolderName}.data.${javaRowPerspective}.${rowEntity}Repository;
+
+/**
+ * Reads the ${rowEntity} rows the ${process} process waits for in step "${step}", and the party each
+ * names. Generated from the intent .glue file - do not edit; it is re-generated with the application.
+ * <p>
+ * Runs as a BPMN service task (flowable:delegateExpression="\${JavaTask}") right before the step, so
+ * the rows are the ones that exist when it is entered: nobody is waited for in a row added later. Rows
+ * naming the same party are one party, which answers once; a row that leaves the party out is one
+ * nobody can answer for.
+ */
+public class ${handler} implements JavaDelegate {
+
+    @Override
+    public void execute(DelegateExecution execution) {
+        java.util.Map<Number, String> partyByRow = new java.util.LinkedHashMap<>();
+        Object ownerKey = execution.getVariable("${ownerKeyProperty}");
+        if (ownerKey instanceof Number) {
+            for (${rowEntity}Entity row : new ${rowEntity}Repository().findAll(Criteria.create()
+                                                                                       .eq("${rowFkProperty}", ((Number) ownerKey).${ownerKeyAccessor}())
+                                                                                       .orderByAsc("${rowKeyProperty}"))) {
+                partyByRow.put(row.${rowKeyProperty}, partyOf(row));
+            }
+        }
+        RowWaits.publish(execution, "${variablePrefix}", partyByRow);
+    }
+
+    private static String partyOf(${rowEntity}Entity row) {
+        if (#foreach($m in $matches)#if($foreach.count > 1) || #{end}row.${m.rowProperty} == null#end) {
+            return null;
+        }
+        return Json.stringify(java.util.List.of(#foreach($m in $matches)#if($foreach.count > 1), #{end}row.${m.rowProperty}#end));
+    }
+}

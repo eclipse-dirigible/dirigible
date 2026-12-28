@@ -897,12 +897,10 @@ final class StatusSymbolResolver {
         }
         Map<String, String> rowEntities = new LinkedHashMap<>();
         for (StepIntent step : steps) {
-            Object rows = RowFlowSupport.isRowFlow(step) ? step.getArgs()
-                                                               .get(RowFlowSupport.ROWS)
-                    : null;
+            String rows = RowFlowSupport.ownsRows(step) ? RowFlowSupport.rowEntityName(step) : null;
             if (rows != null) {
                 RowFlowSupport.chain(steps, step)
-                              .forEach(name -> rowEntities.put(name, rows.toString()));
+                              .forEach(name -> rowEntities.put(name, rows));
             }
         }
         return rowEntities;

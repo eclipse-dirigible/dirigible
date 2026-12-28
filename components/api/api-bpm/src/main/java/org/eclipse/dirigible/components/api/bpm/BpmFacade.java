@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.components.api.bpm;
 
+import java.util.Collection;
 import java.util.Map;
 import org.eclipse.dirigible.components.api.security.UserFacade;
 import org.eclipse.dirigible.components.base.context.OriginatingUser;
@@ -468,5 +469,22 @@ public class BpmFacade implements InitializingBean {
         return BpmFacade.get()
                         .getBpmProviderFlowable()
                         .withdrawRowFlow(processInstanceId, step, rowId);
+    }
+
+    /**
+     * Counts an answer to a step the instance waits at once per row, or keeps it for that step when the
+     * instance is running but has not reached it.
+     *
+     * @param processInstanceId the process instance id
+     * @param step the step waiting per row, as its variables are named
+     * @param party what names the party that answered, as the rows were published
+     * @param rowIds the ids of the rows naming it
+     * @return true when the answer was counted
+     * @throws IllegalArgumentException if the instance is not running in the current tenant
+     */
+    public static boolean deliverRowAnswer(String processInstanceId, String step, String party, Collection<?> rowIds) {
+        return BpmFacade.get()
+                        .getBpmProviderFlowable()
+                        .deliverRowAnswer(processInstanceId, step, party, rowIds);
     }
 }

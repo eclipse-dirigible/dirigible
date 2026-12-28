@@ -49,6 +49,7 @@ import org.eclipse.dirigible.components.intent.generator.ProcessTimerSupport;
 import org.eclipse.dirigible.components.intent.generator.ProcessResilienceSupport;
 import org.eclipse.dirigible.components.intent.generator.ClaimSupport;
 import org.eclipse.dirigible.components.intent.generator.RowFlowSupport;
+import org.eclipse.dirigible.components.intent.generator.RowWaitSupport;
 import org.eclipse.dirigible.components.intent.generator.SetFieldSupport;
 import org.eclipse.dirigible.components.intent.generator.CheckSupport;
 import org.eclipse.dirigible.components.intent.generator.CronSupport;
@@ -220,8 +221,10 @@ public final class IntentParser {
             Set.of("setField", "clearField", "setRelationField", "set", "value", "call", "delegate", "fields", "javaHandler", "notify",
                     "next"),
             "decision", Set.of("if", "then", "else", "next"), "wait",
-            Set.of("after", "onCreate", "onUpdate", "onTransition", "via", "when", "next"), "parallel", Set.of("branches", "next"),
-            RowFlowSupport.KIND, Set.of(RowFlowSupport.ROWS, RowFlowSupport.STEP, TaskForEachSupport.VIA, "next"), "end", Set.of("next"));
+            Set.of("after", "onCreate", "onUpdate", "onTransition", "via", "when", "next", "timeout", "expire", TaskForEachSupport.FOR_EACH,
+                    RowWaitSupport.MATCH, TaskForEachSupport.COMPLETE_WHEN),
+            "parallel", Set.of("branches", "next"), RowFlowSupport.KIND,
+            Set.of(RowFlowSupport.ROWS, RowFlowSupport.STEP, TaskForEachSupport.VIA, "next"), "end", Set.of("next"));
     /** Every arg the DSL knows, on any kind - anything else is a typo, not a misplacement. */
     private static final Set<String> KNOWN_STEP_ARGS = STEP_ARGS_BY_KIND.values()
                                                                         .stream()
@@ -470,6 +473,7 @@ public final class IntentParser {
         MailLayouts.expand(tree, issues);
         UnknownKeyValidator.collect(tree, issues);
         collectEmptyArrivalValues(tree, issues);
+        collectEmptyRowWaitConditions(tree, issues);
         collectBooleanLabelWords(tree, issues);
         List<RelationInitFlag> initFlags = liftRelationInitFlags(tree, issues);
         List<GeneratedFloor> generatedFloors = liftGeneratedFloors(tree, issues);
@@ -502,6 +506,30 @@ public final class IntentParser {
         validate(model, issues);
         return model;
     }
+
+    /**
+     * A wait per row (#9891) whose {@code when:} is left without a value. The typed mapping drops such
+     * a key, and every event would answer.
+     */
+    private static void collectEmptyRowWaitConditions(Object tree, List<String> issues) {
+        if (!(tree instanceof Map<?, ?> root) || !(root.get("processes") instanceof List<?> processes)) {
+            return;
+        }
+        for (Object process : processes) {
+            if (!(process instanceof Map<?, ?> named) || !(named.get("steps") instanceof List<?> steps)) {
+                continue;
+            }
+            for (Object node : steps) {
+                if (node instanceof Map<?, ?> step && "wait".equals(step.get("kind")) && step.get("args") instanceof Map<?, ?> args
+                        && args.get(TaskForEachSupport.FOR_EACH) != null && args.containsKey(RowWaitSupport.WHEN)
+                        && args.get(RowWaitSupport.WHEN) == null) {
+                    issues.add("process [" + named.get("name") + "] wait [" + step.get("name") + "] " + EMPTY_ROW_WAIT_CONDITION);
+                }
+            }
+        }
+    }
+
+    private static final String EMPTY_ROW_WAIT_CONDITION = "when must not be empty - leave it out, and every event answers";
 
     /**
      * A to-one relation's {@code init: { flag: <field> }} (#8683), or its {@code init: { from:
@@ -11697,21 +11725,25 @@ public final class IntentParser {
             issues.add(subject + " declares forEach without completeWhen - when is the step decided: all, any, or"
                     + " { action: <action>, count: <n> } / { action: <action>, percent: <n> }");
         } else if (!"all".equals(completeWhen) && !"any".equals(completeWhen)) {
-            validateForEachRule(subject + " " + TaskForEachSupport.COMPLETE_WHEN, completeWhen, "all, any, or ", actions, issues);
+            validateForEachRule(subject + " " + TaskForEachSupport.COMPLETE_WHEN, completeWhen, "all, any, or " + ACTION_RULE, issues);
+            validateForEachAction(subject + " " + TaskForEachSupport.COMPLETE_WHEN, completeWhen, actions, issues);
         }
         Object failWhen = args.get(TaskForEachSupport.FAIL_WHEN);
         if (args.containsKey(TaskForEachSupport.FAIL_WHEN)) {
-            validateForEachRule(subject + " " + TaskForEachSupport.FAIL_WHEN, failWhen, "", actions, issues);
+            validateForEachRule(subject + " " + TaskForEachSupport.FAIL_WHEN, failWhen, ACTION_RULE, issues);
+            validateForEachAction(subject + " " + TaskForEachSupport.FAIL_WHEN, failWhen, actions, issues);
             if (failWhen instanceof Map<?, ?> map && map.get("action") == null) {
                 issues.add(subject + " failWhen must name the action that fails the step");
             }
         }
     }
 
-    private static void validateForEachRule(String subject, Object rule, String alternatives, List<String> actions, List<String> issues) {
+    /** The rules that count one action of the step's form. */
+    private static final String ACTION_RULE = "{ action: <action>, count: <n> } or { action: <action>, percent: <n> }";
+
+    private static void validateForEachRule(String subject, Object rule, String allowed, List<String> issues) {
         if (!(rule instanceof Map<?, ?> map)) {
-            issues.add(subject + " [" + rule + "] must be " + alternatives + "{ action: <action>, count: <n> } or"
-                    + " { action: <action>, percent: <n> }");
+            issues.add(subject + " [" + rule + "] must be " + allowed);
             return;
         }
         Object count = map.get("count");
@@ -11723,7 +11755,10 @@ public final class IntentParser {
         } else if (percent != null && !isBetween(percent, 1, 100)) {
             issues.add(subject + " percent [" + percent + "] must be a whole number from 1 to 100");
         }
-        Object action = map.get("action");
+    }
+
+    private static void validateForEachAction(String subject, Object rule, List<String> actions, List<String> issues) {
+        Object action = rule instanceof Map<?, ?> map ? map.get("action") : null;
         if (action != null && !actions.contains(action.toString()
                                                       .trim())) {
             issues.add(
@@ -12759,6 +12794,7 @@ public final class IntentParser {
                     eventEntity = target;
                 }
             }
+            validateRowWaitArgs(process, step, issues);
             String after = stepArg(step, ProcessWaitSupport.AFTER);
             if (after != null) {
                 validateTimedWait(process, step, after, events, issues);
@@ -12782,7 +12818,11 @@ public final class IntentParser {
             }
             String via = stepArg(step, "via");
             if (eventEntity.equals(triggerEntity)) {
-                if (via != null && !via.isBlank()) {
+                if (RowWaitSupport.isRowWait(step)) {
+                    issues.add("process [" + process.getName() + "] wait [" + step.getName()
+                            + "] declares forEach but its event is on the document [" + eventEntity
+                            + "] itself - the event is on a record each party has of its own");
+                } else if (via != null && !via.isBlank()) {
                     issues.add("process [" + process.getName() + "] wait [" + step.getName() + "] must not declare via - the event entity ["
                             + eventEntity + "] is the trigger entity itself");
                 }
@@ -12804,7 +12844,179 @@ public final class IntentParser {
                 issues.add("process [" + process.getName() + "] wait [" + step.getName() + "] via [" + via + "] targets ["
                         + relation.getTo() + "] but must target the trigger entity [" + triggerEntity + "]");
             }
+            if (RowWaitSupport.isRowWait(step)) {
+                validateRowWaitGuard(process, step, byName.get(eventEntity), byName, issues);
+                validateRowWaitMatch(process, step, triggerEntity, byName.get(eventEntity), byName, issues);
+            }
         }
+    }
+
+    /**
+     * What only a wait that waits once per row (#9891) declares, and the rule it cannot do without. Its
+     * rows, its {@code timeout} and what it publishes are held to {@link RowFlowValidator}.
+     */
+    private static void validateRowWaitArgs(ProcessIntent process, StepIntent step, List<String> issues) {
+        String subject = "process [" + process.getName() + "] wait [" + step.getName() + "]";
+        Map<String, Object> args = step.getArgs();
+        if (!RowWaitSupport.isRowWait(step)) {
+            if (args != null && args.containsKey(TaskForEachSupport.FOR_EACH)) {
+                issues.add(subject + " forEach must name an entity");
+            }
+            for (String companion : List.of(RowWaitSupport.MATCH, TaskForEachSupport.COMPLETE_WHEN)) {
+                if (args != null && args.containsKey(companion)) {
+                    issues.add(subject + " declares " + companion + " without forEach - it is about a wait that waits once per row");
+                }
+            }
+            return;
+        }
+        if (stepArg(step, ProcessWaitSupport.AFTER) != null) {
+            issues.add(subject + " declares forEach with `after` - a wait per row is for the events that answer; use `expire` for the"
+                    + " moment it ends and `timeout` for a reminder");
+        }
+        Object completeWhen = args.get(TaskForEachSupport.COMPLETE_WHEN);
+        if (completeWhen == null) {
+            issues.add(subject
+                    + " declares forEach without completeWhen - when have enough answered: all, any, { count: <n> } or { percent: <n> }");
+        } else if (!"all".equals(completeWhen) && !"any".equals(completeWhen)) {
+            if (completeWhen instanceof Map<?, ?> rule && rule.containsKey("action")) {
+                issues.add(subject + " completeWhen names an action - an event that answers has none; say which events answer with `when`");
+            } else {
+                validateForEachRule(subject + " " + TaskForEachSupport.COMPLETE_WHEN, completeWhen,
+                        "all, any, { count: <n> } or { percent: <n> }", issues);
+            }
+        }
+        if (!(args.get(RowWaitSupport.MATCH) instanceof Map<?, ?> match) || match.isEmpty()) {
+            issues.add(subject + " declares forEach and needs `match`, which says for which row an event answers:"
+                    + " { <member of the event's record>: <member of the row> }");
+        }
+        if ("end".equalsIgnoreCase(step.getName())) {
+            issues.add(subject + " uses the reserved name `end` - that is what ends the process; rename the step");
+        }
+        if (step.getName()
+                .equals(ProcessTimerSupport.timerAttribute(step, "expire", "then"))) {
+            issues.add(subject + " expire `then` leads back to the step itself - its moment has passed, so it would end again at once;"
+                    + " route to another step");
+        }
+    }
+
+    /**
+     * Which events of a wait per row answer. A condition that does not read would let every event
+     * answer, for a party that has not, so each comparison is one the generated listener makes. A test
+     * for an absent value reads on a member of any type.
+     *
+     * <p>
+     * An event on the rows themselves needs a condition: the platform writes the rows too - the steps a
+     * {@code timeout} leads to do - and without one the reminder of a party would be its answer.
+     */
+    private static void validateRowWaitGuard(ProcessIntent process, StepIntent step, EntityIntent event, Map<String, EntityIntent> byName,
+            List<String> issues) {
+        String subject = "process [" + process.getName() + "] wait [" + step.getName() + "]";
+        if (!step.getArgs()
+                 .containsKey(RowWaitSupport.WHEN)) {
+            if (event.getName()
+                     .equals(RowFlowSupport.rowEntityName(step))) {
+                issues.add(subject + " waits for an event on its own rows [" + event.getName()
+                        + "] without `when` - any write of a row would answer for its party, that of a reminder included; say with"
+                        + " `when` what a row holds once its party has answered");
+            }
+            return;
+        }
+        List<String> terms = CheckSupport.terms(step.getArgs()
+                                                    .get(RowWaitSupport.WHEN));
+        if (terms.isEmpty()) {
+            issues.add(subject + " " + EMPTY_ROW_WAIT_CONDITION);
+        }
+        for (String term : terms) {
+            CheckSupport.Comparison comparison = CheckSupport.parse(term);
+            boolean readableNullTest = CheckSupport.isNullTest(comparison) && CheckSupport.conditionTerms(event, byName, term) != null;
+            if (!readableNullTest) {
+                validateGuardTerm(event, byName, term, subject, issues);
+            }
+        }
+    }
+
+    /**
+     * Each pair of a {@code match} compares values of one kind: two relations to the same entity, a
+     * relation to the row's entity with the row's key, the two keys when the row itself is what
+     * changes, or two fields of the same type. Anything else would never be equal, and the process
+     * would wait for parties that have answered. One pair at least names something else of the row than
+     * the document, which all rows share: they would be one party, and the first answer everybody's.
+     */
+    private static void validateRowWaitMatch(ProcessIntent process, StepIntent step, String triggerEntity, EntityIntent event,
+            Map<String, EntityIntent> byName, List<String> issues) {
+        EntityIntent rows = RowFlowSupport.rowEntity(step, byName);
+        if (rows == null || !(step.getArgs()
+                                  .get(RowWaitSupport.MATCH) instanceof Map<?, ?> match)) {
+            return;
+        }
+        Set<String> toDocument = TaskForEachSupport.backReferences(step, rows, triggerEntity)
+                                                   .stream()
+                                                   .map(RelationIntent::getName)
+                                                   .collect(Collectors.toSet());
+        if (!match.isEmpty() && match.values()
+                                     .stream()
+                                     .allMatch(member -> toDocument.contains(String.valueOf(member)
+                                                                                   .trim()))) {
+            issues.add("process [" + process.getName() + "] wait [" + step.getName() + "] match names only the [" + triggerEntity
+                    + "] the rows belong to - all of them would be one party; pair the member that tells one party from another");
+        }
+        for (Map.Entry<?, ?> pair : match.entrySet()) {
+            String eventMember = String.valueOf(pair.getKey())
+                                       .trim();
+            String rowMember = String.valueOf(pair.getValue())
+                                     .trim();
+            String subject =
+                    "process [" + process.getName() + "] wait [" + step.getName() + "] match [" + eventMember + ": " + rowMember + "]";
+            if (isUuid(event, eventMember) || isUuid(rows, rowMember)) {
+                issues.add(subject + " compares a uuid - the server issues one of its own for every record and replaces a value that is"
+                        + " sent, so no two records share one; match a relation, or a string or number field");
+                continue;
+            }
+            String eventValue = matchedValue(event, eventMember);
+            String rowValue = matchedValue(rows, rowMember);
+            if (eventValue == null) {
+                issues.add(subject + " - [" + eventMember + "] is not a to-one relation of [" + event.getName()
+                        + "], its key, or a field of it that identifies a party (" + MATCHED_FIELD_TYPES + ")");
+            }
+            if (rowValue == null) {
+                issues.add(subject + " - [" + rowMember + "] is not a to-one relation of [" + rows.getName()
+                        + "], its key, or a field of it that identifies a party (" + MATCHED_FIELD_TYPES + ")");
+            }
+            if (eventValue != null && rowValue != null && !eventValue.equals(rowValue)) {
+                issues.add(subject + " compares " + eventValue + " with " + rowValue + " - the two can never name the same party");
+            }
+        }
+    }
+
+    /** The field types whose values identify a party and are compared exactly in every database. */
+    private static final String MATCHED_FIELD_TYPES = "string, integer, long";
+
+    private static boolean isUuid(EntityIntent entity, String member) {
+        FieldIntent field = fieldByName(entity, member);
+        return field != null && "uuid".equals(field.getType());
+    }
+
+    /**
+     * What a member's value is a value of, in the words of a refusal, or null when it cannot be
+     * matched.
+     */
+    private static String matchedValue(EntityIntent entity, String member) {
+        RelationIntent relation = toOneRelationByName(entity, member);
+        if (relation != null) {
+            return "the key of [" + (relation.isCrossModel() ? relation.getModel() + "." : "") + relation.getTo() + "]";
+        }
+        FieldIntent field = fieldByName(entity, member);
+        if (field == null) {
+            return null;
+        }
+        if (field.isPrimaryKey()) {
+            return "the key of [" + entity.getName() + "]";
+        }
+        String type = "int".equals(field.getType()) ? "integer" : field.getType();
+        boolean translated = entity.isMultilingual() && "string".equals(type);
+        return List.of("string", "integer", "long")
+                   .contains(type)
+                && !translated ? (type.startsWith("i") ? "an " : "a ") + type : null;
     }
 
     /**
@@ -12855,7 +13067,7 @@ public final class IntentParser {
                 if (raw == null) {
                     continue;
                 }
-                if (!"userTask".equals(step.getKind())) {
+                if (!"userTask".equals(step.getKind()) && !RowWaitSupport.isRowWait(step)) {
                     issues.add("process [" + process.getName() + "] step [" + step.getName() + "] declares " + timer
                             + " but is not a userTask - boundary timers attach to user tasks only");
                     continue;
@@ -12869,7 +13081,9 @@ public final class IntentParser {
                 if (then == null || then.toString()
                                         .isBlank()) {
                     issues.add("process [" + process.getName() + "] step [" + step.getName() + "] " + timer + " must declare `then`");
-                } else if (!isRoutingLiteral(then.toString()) && !stepNames.contains(then.toString())) {
+                } else if (!isRoutingLiteral(then.toString()) && !stepNames.contains(then.toString())
+                        && !("timeout".equals(timer) && RowWaitSupport.isRowWait(step))) {
+                    // The steps a wait per row reminds with are each row's, and RowFlowValidator's to check.
                     issues.add("process [" + process.getName() + "] step [" + step.getName() + "] " + timer
                             + " `then` references unknown step [" + then + "]");
                 }

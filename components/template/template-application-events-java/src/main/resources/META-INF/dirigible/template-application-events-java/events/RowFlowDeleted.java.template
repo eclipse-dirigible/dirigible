@@ -16,7 +16,7 @@ import gen.${javaGenFolderName}.data.${javaOwnerPerspective}.${ownerEntity}Repos
 /**
  * Ends what the ${process} process runs for a deleted ${rowEntity} in step "${step}".
  *
- * Generated from the intent forEach step - do not edit; it is re-generated with the application. The
+ * Generated from the intent .glue file - do not edit; it is re-generated with the application. The
  * row's steps end wherever they stand - a task leaves its Inbox, a failed job is dropped - and the other
  * rows go on. A row the step runs nothing for - no stamp, an instance that has ended or is on another
  * step, a row added after the step was entered - is a no-op, never an error. A withdrawal that fails
