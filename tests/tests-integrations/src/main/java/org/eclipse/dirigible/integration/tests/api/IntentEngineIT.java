@@ -2964,7 +2964,7 @@ class IntentEngineIT extends IntegrationTest {
             String handler = codeOf("gen/events/billing/BillPaymentBillRollup" + variant + ".java");
             assertTrue(
                     handler.contains("parent.DisplacedStatus = parent.Status;") && handler.contains(
-                            "} else if (java.util.Objects.equals(parent.Status, 2) || java.util.Objects.equals(parent.Status, 1)) {")
+                            "} else if (parent.Status != null && (parent.Status.longValue() == 2L || parent.Status.longValue() == 1L)) {")
                             && handler.contains("parent.Status = parent.DisplacedStatus;")
                             && handler.contains("derived.put(\"DisplacedStatus\", null);"),
                     variant + " must snapshot the displaced status on the way in and restore it when the sum is back at zero");

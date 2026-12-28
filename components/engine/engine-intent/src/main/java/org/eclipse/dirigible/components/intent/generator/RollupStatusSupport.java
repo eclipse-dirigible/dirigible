@@ -49,6 +49,21 @@ public final class RollupStatusSupport {
     }
 
     /**
+     * Whether the roll-up leaves any status alone - a {@code statusKeeps} entry, or a lifecycle that
+     * restricts it. Only then can its parent hold money in a status it does not take over, and only
+     * then is the parent's move out of such a status a moment for the roll-up to take it over (#9896).
+     *
+     * @param parent the roll-up's local parent, or {@code null} when it belongs to another model
+     * @param rollup the roll-up
+     * @return whether some status is kept from the roll-up
+     */
+    public static boolean keepsAStatus(EntityIntent parent, RollupIntent rollup) {
+        return !rollup.getStatusKeeps()
+                      .isEmpty()
+                || followsLifecycle(parent, rollup);
+    }
+
+    /**
      * The statuses a declared lifecycle edge leads from into the given roll-up status, the roll-up's
      * own excluded. Empty without a lifecycle over the roll-up's status, or for a {@code null} target.
      *

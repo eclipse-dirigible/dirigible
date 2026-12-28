@@ -102,7 +102,7 @@ class RollupAggregatesTest {
 
         String rendered = RollupAggregates.render(rollup, "totals", "Criteria.create()");
 
-        String owned = "java.util.Objects.equals(parent.Status, 3) || java.util.Objects.equals(parent.Status, 2)";
+        String owned = "parent.Status != null && (parent.Status.longValue() == 3L || parent.Status.longValue() == 2L)";
         assertThat(rendered).as("the first move INTO a roll-up-owned status snapshots the status it displaces")
                             .contains("if (!(" + owned + ")) {")
                             .contains("parent.DisplacedStatus = parent.Status;")
@@ -115,11 +115,98 @@ class RollupAggregatesTest {
                             .contains("derived.put(\"DisplacedStatus\", null);");
         assertThat(rendered).as("with nothing displaced, a FULL status falls back to the partial one (#8312)")
                             .contains("if (parent.DisplacedStatus == null) {\n"
-                                    + "                        if (java.util.Objects.equals(parent.Status, 3)) {\n"
+                                    + "                        if (parent.Status != null && parent.Status.longValue() == 3L) {\n"
                                     + "                            parent.Status = 2;\n"
                                     + "                            derived.put(\"Status\", parent.Status);\n"
                                     + "                        }\n" + "                    } else {")
                             .doesNotContain("LOG.warn(");
+    }
+
+    /**
+     * A status entity keyed by {@code long} makes the status a {@code Long} (#9897): an {@code int}
+     * seed can neither be assigned to it nor {@code Objects.equals} it, so the seeds are written as
+     * long literals and compared by number.
+     */
+    @Test
+    void aLongKeyedStatusIsWrittenWithLongLiteralsAndComparedByNumber() {
+        Map<String, Object> rollup = sumRollup("Capacity", "Available", "Status");
+        rollup.put("statusWhenFull", "3");
+        rollup.put("statusWhenPartial", "2");
+        rollup.put("statusKeyType", "long");
+
+        String rendered = RollupAggregates.render(rollup, "totals", "Criteria.create()");
+
+        assertThat(rendered).contains("parent.Status = sum.compareTo(capacity) >= 0 ? 3L : 2L;")
+                            .contains("if (parent.Status != null && parent.Status.longValue() == 3L) {\n"
+                                    + "                            parent.Status = 2L;\n")
+                            .doesNotContain("Objects.equals(parent.Status");
+    }
+
+    /**
+     * The take-over on the parent's own move (#9896) moves a parent that LEFT a kept status - the row
+     * as it stood before the move is {@code entity} - into the band its money puts it in, recording the
+     * status it now holds; nothing else: a move out of the roll-up's own statuses is the author's, a
+     * parent already in one of the roll-up's statuses is left alone (so the write settles), a kept
+     * status stays, and money leaving is never decided here.
+     */
+    @Test
+    void theTakeOverOnAParentMoveOnlyMovesAParentThatLeftAKeptStatusIntoItsBand() {
+        Map<String, Object> rollup = sumRollup("Gross", "Balance", "Status");
+        rollup.put("statusWhenFull", "2");
+        rollup.put("statusWhenPartial", "1");
+        rollup.put("statusKeeps", List.of("5"));
+        rollup.put("statusKeyType", "long");
+
+        String rendered = RollupAggregates.renderStatusTakeOver(rollup, "totals");
+
+        assertThat(rendered).contains("java.math.BigDecimal sum = totals.sum(\"Amount\");")
+                            .contains("java.math.BigDecimal capacity = parent.Gross == null ? java.math.BigDecimal.ZERO : parent.Gross;")
+                            .contains(
+                                    "if (parent.Status != null && java.util.Objects.equals(written(written, \"Status\"), parent.Status.longValue())"
+                                            + " && !(entity.Status != null && (entity.Status.longValue() == 2L || entity.Status.longValue() == 1L))"
+                                            + " && entity.Status != null && (entity.Status.longValue() == 5L)"
+                                            + " && sum.signum() > 0 && !(parent.Status != null && (parent.Status.longValue() == 2L"
+                                            + " || parent.Status.longValue() == 1L)) && !(parent.Status != null && (parent.Status.longValue() == 5L))) {")
+                            .contains("parent.DisplacedStatus = parent.Status;")
+                            .contains("parent.Status = sum.compareTo(capacity) >= 0 ? 2L : 1L;")
+                            .contains("changed = true;");
+        assertThat(rendered).as("money leaving is a child event: nothing is restored or written to the totals here")
+                            .doesNotContain("parent.Status = parent.DisplacedStatus")
+                            .doesNotContain("parent.Total =")
+                            .doesNotContain("parent.Balance =");
+    }
+
+    /**
+     * Under a lifecycle the kept test reads every status without an edge into the band as kept - the
+     * roll-up's own statuses included - so the take-over rules a move OUT of them out first: a paid
+     * invoice disputed stays disputed (#9896). And it takes over only while the parent holds the status
+     * the move wrote, so a notice handled late never undoes a later move.
+     */
+    @Test
+    void underALifecycleAMoveOutOfTheRollupsOwnStatusIsNeverTakenOver() {
+        Map<String, Object> rollup = sumRollup("Gross", "Balance", "Status");
+        rollup.put("statusWhenFull", "2");
+        rollup.put("statusWhenPartial", "1");
+        rollup.put("statusFollowsLifecycle", true);
+        rollup.put("statusDisplacesFull", List.of("4", "7"));
+        rollup.put("statusDisplacesPartial", List.of("4"));
+
+        String rendered = RollupAggregates.renderStatusTakeOver(rollup, "totals");
+
+        assertThat(rendered).contains("java.util.Objects.equals(written(written, \"Status\"), parent.Status.longValue())")
+                            .contains("&& !(entity.Status != null && (entity.Status.longValue() == 2L || entity.Status.longValue() == 1L))"
+                                    + " && entity.Status != null && (!(sum.compareTo(capacity) >= 0 ? (entity.Status.longValue() == 4L"
+                                    + " || entity.Status.longValue() == 7L) : (entity.Status.longValue() == 4L))) && sum.signum() > 0");
+    }
+
+    /** A roll-up that keeps nothing never leaves money in a status it did not take over (#9896). */
+    @Test
+    void aRollupThatKeepsNothingRendersNoTakeOver() {
+        Map<String, Object> rollup = sumRollup("Gross", "Balance", "Status");
+        rollup.put("statusWhenFull", "2");
+        rollup.put("statusWhenPartial", "1");
+
+        assertThat(RollupAggregates.renderStatusTakeOver(rollup, "totals")).isEmpty();
     }
 
     @Test
@@ -131,7 +218,7 @@ class RollupAggregatesTest {
 
         String rendered = RollupAggregates.render(rollup, "totals", "Criteria.create()");
 
-        String owned = "java.util.Objects.equals(parent.Status, 2) || java.util.Objects.equals(parent.Status, 1)";
+        String owned = "parent.Status != null && (parent.Status.longValue() == 2L || parent.Status.longValue() == 1L)";
         assertThat(rendered).as("a voided or cancelled parent keeps its status while the sum moves (#9883)")
                             .contains("if (sum.signum() > 0 && (" + owned + " || !(parent.Status != null && ("
                                     + "parent.Status.longValue() == 5L || parent.Status.longValue() == 8L)))) {");
@@ -209,7 +296,7 @@ class RollupAggregatesTest {
                             .doesNotContain("? ;");
         assertThat(rendered).contains("if (sum.signum() > 0 && sum.compareTo(capacity) >= 0) {")
                             .contains("parent.Status = 3;")
-                            .contains("} else if (java.util.Objects.equals(parent.Status, 3)) {")
+                            .contains("} else if (parent.Status != null && (parent.Status.longValue() == 3L)) {")
                             .contains("parent.Status = parent.DisplacedStatus;");
         assertThat(rendered).as("a single-seed roll-up has no status of its own to fall back to (#8312)")
                             .contains("LOG.warn(")
@@ -232,7 +319,7 @@ class RollupAggregatesTest {
                             .doesNotContain("? ;");
         assertThat(rendered).contains("if (sum.signum() > 0 && sum.compareTo(capacity) < 0) {")
                             .contains("parent.Status = 2;")
-                            .contains("} else if (java.util.Objects.equals(parent.Status, 2)) {");
+                            .contains("} else if (parent.Status != null && (parent.Status.longValue() == 2L)) {");
     }
 
     /**

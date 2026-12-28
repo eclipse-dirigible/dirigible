@@ -1090,6 +1090,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // either says something, so every other roll-up renders as before.
             EntityIntent statusParent = crossModelChild ? byName.get(rollup.getParent()) : crossModelParent ? null : parent;
             if (withStatus) {
+                // A status entity keyed by long makes the status a Long (#9897): the seeds are then
+                // written as long literals, so the handler compiles and its comparisons hold.
+                IntentEntities.putLongKey(base, "statusKeyType",
+                        statusKeySqlType(model, context, byName, statusParent, rollup.getStatus()));
                 putStatusRestrictions(base, rollup, statusParent);
                 RollupStatusSupport.advisories(model, statusParent, rollup)
                                    .forEach(advisory -> {
@@ -1143,6 +1147,27 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // excludes until some unrelated write of a sibling fired.
             if (!filter.isEmpty()) {
                 rollups.add(rollupEntry(base, className + "RollupOnTransition", "-transitioned"));
+            }
+            // A parent can hold money in a status the roll-up leaves alone (#9883): a statusKeeps entry, or
+            // one its lifecycle leads no edge from into the roll-up's own. An authored move of the PARENT
+            // out of such a status changes no child, so the child's handlers never ran and the parent kept
+            // that status until the next payment (#9896). The parent's repository announces every
+            // authored move of the status on "-statusMoved" with the row as it stood before
+            // (EdmIntentGenerator.keptRollupStatusProperties), and this handler takes the parent over
+            // when the status it left was one the roll-up was kept from - only then: a move out of the
+            // roll-up's own statuses (a paid invoice shipped) is the author's, and money leaving is a
+            // child event. A roll-up that keeps nothing never leaves money behind, so it has no handler.
+            if (withStatus && statusParent != null && RollupStatusSupport.keepsAStatus(statusParent, rollup) && !(base.get("statusWhenFull")
+                                                                                                                      .toString()
+                                                                                                                      .isEmpty()
+                    && base.get("statusWhenPartial")
+                           .toString()
+                           .isEmpty())) {
+                FieldIntent parentKey = IntentEntities.primaryKeyOf(statusParent);
+                Map<String, Object> onParent = new LinkedHashMap<>(base);
+                onParent.put("onParent", true);
+                onParent.put("parentKey", parentKey == null ? "Id" : IntentNaming.pascalCase(parentKey.getName()));
+                rollups.add(rollupEntry(onParent, className + "RollupOnParentMove", "-statusMoved"));
             }
         }
         return rollups;
@@ -7694,6 +7719,17 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             listeners.add(entry);
         }
         return listeners;
+    }
+
+    /**
+     * The SQL type of the key the parent's status relation references - a cross-model target's as its
+     * owner model types it - or {@code null} when the relation does not resolve (the parser reports
+     * it).
+     */
+    private static String statusKeySqlType(IntentModel model, IntentGenerationContext context, Map<String, EntityIntent> byName,
+            EntityIntent parent, String status) {
+        RelationIntent relation = parent == null ? null : toOneRelation(parent, status);
+        return relation == null ? null : CrossModelSupport.keySqlType(relation, model, byName, context);
     }
 
     /** The statuses a roll-up's status move leaves alone - see {@link RollupStatusSupport}. */
