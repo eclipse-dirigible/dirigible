@@ -24,7 +24,7 @@
             <!-- Reads a printed PDF back, so an IT asserts the text the document carries; the version of the fontbox FOP ships, so the ITs render with the product's font library -->
             <groupId>org.apache.pdfbox</groupId>
             <artifactId>pdfbox</artifactId>
-            <version>3.0.3</version>
+            <version>3.0.8</version>
             <scope>compile</scope>
         </dependency>
         <dependency>
