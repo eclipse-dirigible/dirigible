@@ -46,8 +46,10 @@ class PeriodLockRepositoryTemplateIT {
         assertEquals(3, rendered.split(java.util.regex.Pattern.quote(CALL), -1).length - 1,
                 "the period check must run on every write path that carries the date: " + rendered);
         assertTrue(rendered.contains("private void requirePeriodOpen(java.time.LocalDate date) {"), rendered);
-        assertTrue(rendered.contains("new gen.ledger.data.accountingperiod.AccountingPeriodRepository().findAll("),
-                "the register is queried through its own repository: " + rendered);
+        assertTrue(rendered.contains(
+                "gen.ledger.data.accountingperiod.AccountingPeriodRepository periods = new gen.ledger.data.accountingperiod.AccountingPeriodRepository();")
+                && rendered.contains("periods.lockForShare(period.") && rendered.contains("periods.findAll(covering)"),
+                "the register is share-locked and then queried through its own repository (#9905): " + rendered);
         assertTrue(rendered.contains(".le(\"StartDate\", date)") && rendered.contains(".ge(\"EndDate\", date)"),
                 "the covering period: " + rendered);
         assertTrue(rendered.contains("for (String closed : \"2,3\".split(\",\")) {"), "the closed statuses: " + rendered);

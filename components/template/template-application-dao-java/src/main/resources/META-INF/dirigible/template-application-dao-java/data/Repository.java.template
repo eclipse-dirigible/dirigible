@@ -907,7 +907,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
     @Override
     public ${name}Entity save(${name}Entity entity) {
-#if($hasSingleFlags || $documentItem || $hasGatedDuplicates || $hasCapacityGuards || $periodStatusProperty)
+#if($hasSingleFlags || $documentItem || $hasGatedDuplicates || $hasCapacityGuards || $periodStatusProperty || $periodLock)
 #if($hasSingleFlags)
         // A single flag changes hands in ONE unit of work with the write that takes it, so the holder
         // it demotes and this row commit together or not at all.
@@ -927,6 +927,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($periodStatusProperty)
         // A period row commits in ONE unit of work with the overlap check that admits it, the register
         // locked from the check's read to the commit (#7829) - see requireNoOverlappingPeriod.
+#end
+#if($periodLock)
+        // A write dated into a ${periodLock.entity} commits in ONE unit of work with the open-period check
+        // that admits it, the covering periods share-locked from the check's read to the commit (#9905) -
+        // see isPeriodClosed.
 #end
         // This unit owns the transaction, so it is the one that runs a deadlock victim again (#9618):
         // the reference check's unit below only joins it, and a joined unit never repeats. Every run
@@ -961,9 +966,6 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($lifecycleStartFrom)
         enforceLifecycleStart(entity.${lifecycleStatusProperty}, initFrom${lifecycleStatusProperty}(entity));
 #end
-#if($periodLock)
-        requirePeriodOpen(entity.${periodLock.dateProperty});
-#end
 #if($periodStatusProperty)
         requireNoOverlappingPeriod(entity);
 #end
@@ -980,6 +982,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #end
 #roundToMinorUnitsAfterActions()
+#end
+#if($periodLock)
+        // Judged on the date the write stores (#9905): after the defaults and the calculations, which
+        // may be what fills it in.
+        requirePeriodOpen(entity.${periodLock.dateProperty});
 #end
 ## The capacity guards run AFTER the create-time calculated fields (#7943): the summed field may be one
 ## of them (Amount = Quantity * Price, a signed cash outflow), and guarded before it was assigned it read
@@ -1126,11 +1133,11 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 
     @Override
     public ${name}Entity update(${name}Entity entity) {
-#if($hasSingleFlags || $documentItem || $preservedOnUpdate.size() > 0 || $hasGatedDuplicates || $hasCapacityGuards || $periodStatusProperty || $hasNotExistsChecks)
+#if($hasSingleFlags || $documentItem || $preservedOnUpdate.size() > 0 || $hasGatedDuplicates || $hasCapacityGuards || $periodStatusProperty || $hasNotExistsChecks || $periodLock)
         // One unit with the header total(s) it moves - see save() (#8096) - with the row lock the
         // carried-over system-owned columns are read under (#8109), with the lock a capacity guard
-        // holds on its parent (#7827), and with the lock a gated duplicate check holds until the write
-        // commits (#7750).
+        // holds on its parent (#7827), with the lock a gated duplicate check holds until the write
+        // commits (#7750), and with the share lock on the periods covering its date (#9905).
 #if($periodStatusProperty)
         // A period row's overlap check holds the register locked until this write commits (#7829).
 #end
@@ -1174,9 +1181,6 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #applyFollowsOnUpdate()
 #if($lifecycleEdges)
         enforceLifecycle(entity);
-#end
-#if($periodLock)
-        requirePeriodOpen(entity.${periodLock.dateProperty});
 #end
 #if($periodStatusProperty)
         requireNoOverlappingPeriod(entity);
@@ -1257,6 +1261,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #end
 #roundToMinorUnitsAfterActions()
+#end
+#if($periodLock)
+        // Judged on the date the write stores, after the calculations - see save() (#9905).
+        requirePeriodOpen(entity.${periodLock.dateProperty});
 #end
 ## The capacity guards and the aggregate guard run after the update-time calculated fields, as on
 ## create (#7943, #8743).
@@ -1465,10 +1473,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
      * re-fire onUpdate reactions (notifications, roll-ups, integrations) for a change the user never made.
      */
     public ${name}Entity updateWithoutEvent(${name}Entity entity) {
-#if($hasSingleFlags || $documentItem || $hasGatedDuplicates || $periodStatusProperty || $hasNotExistsChecks)
+#if($hasSingleFlags || $documentItem || $hasGatedDuplicates || $periodStatusProperty || $hasNotExistsChecks || $periodLock)
         // One unit with the header total(s) it moves - see save() (#8096) - with the lock a gated
-        // duplicate check holds until the write commits (#7750), and with the register lock a period
-        // row's overlap check holds (#7829).
+        // duplicate check holds until the write commits (#7750), with the register lock a period row's
+        // overlap check holds (#7829), and with the share lock on the periods covering its date (#9905).
 #if($hasDuplicateKeys)
         try {
             return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(entity, () -> updateWithoutEventInUnit(entity));
@@ -4506,10 +4514,22 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         if (date == null) {
             return false;
         }
-        for (${periodLock.entityClass} period : new ${periodLock.repositoryClass}().findAll(
+        // The covering periods are share-locked before they are judged (#9905), as the REST controllers
+        // lock them (#9884): a close waits for this write's commit, while writes into the same period do
+        // not wait for each other. They are read again under the lock, so a close that committed between
+        // the two reads refuses this write instead of being missed. save(), update() and
+        // updateWithoutEvent() reach this inside the unit of work they open for a dated entity, which
+        // covers a date a default or a calculation filled in, a posting, a create-from and a schedule.
+        // A targeted write (updateProperties and what builds on it) does not ask the period at all.
+        ${periodLock.repositoryClass} periods = new ${periodLock.repositoryClass}();
+        org.eclipse.dirigible.components.data.store.java.repository.Criteria covering =
                 org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
                                                                                    .le("${periodLock.startProperty}", date)
-                                                                                   .ge("${periodLock.endProperty}", date))) {
+                                                                                   .ge("${periodLock.endProperty}", date);
+        for (${periodLock.entityClass} period : periods.findAll(covering)) {
+            periods.lockForShare(period.${periodLock.keyProperty});
+        }
+        for (${periodLock.entityClass} period : periods.findAll(covering)) {
             if (period.${periodLock.statusProperty} == null) {
                 continue;
             }
