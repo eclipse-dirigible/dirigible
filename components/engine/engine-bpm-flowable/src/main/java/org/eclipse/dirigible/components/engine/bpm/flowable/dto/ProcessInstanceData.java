@@ -64,6 +64,9 @@ public class ProcessInstanceData {
     /** The activity id. */
     private String activityId;
 
+    /** Whether the instance stays open although nothing is left in it to wait for. */
+    private boolean nothingToWaitFor;
+
     /**
      * Gets the business key.
      *
@@ -353,6 +356,25 @@ public class ProcessInstanceData {
      */
     public void setActivityId(String activityId) {
         this.activityId = activityId;
+    }
+
+    /**
+     * Whether the instance stays open although every path in it has ended, so that it never ends by
+     * itself.
+     *
+     * @return true, if nothing is left to wait for
+     */
+    public boolean isNothingToWaitFor() {
+        return nothingToWaitFor;
+    }
+
+    /**
+     * Sets whether nothing is left to wait for.
+     *
+     * @param nothingToWaitFor true, if nothing is left to wait for
+     */
+    public void setNothingToWaitFor(boolean nothingToWaitFor) {
+        this.nothingToWaitFor = nothingToWaitFor;
     }
 
 }

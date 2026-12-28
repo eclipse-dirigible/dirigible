@@ -26,6 +26,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.apache.commons.io.IOUtils;
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
@@ -42,8 +43,12 @@ import org.eclipse.dirigible.components.engine.bpm.flowable.dto.ProcessLabelKeys
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.repository.api.IResource;
+import org.flowable.bpmn.model.AdhocSubProcess;
+import org.flowable.bpmn.model.CallActivity;
 import org.flowable.bpmn.model.BpmnModel;
+import org.flowable.bpmn.model.FlowElement;
 import org.flowable.bpmn.model.Process;
+import org.flowable.bpmn.model.SubProcess;
 import org.flowable.bpmn.model.UserTask;
 import org.flowable.common.engine.api.FlowableObjectNotFoundException;
 import org.flowable.common.engine.api.FlowableOptimisticLockingException;
@@ -56,6 +61,7 @@ import org.flowable.engine.RuntimeService;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.history.HistoricProcessInstance;
 import org.flowable.engine.history.HistoricProcessInstanceQuery;
+import org.flowable.engine.impl.persistence.entity.ExecutionEntity;
 import org.flowable.engine.repository.Deployment;
 import org.flowable.engine.repository.ProcessDefinition;
 import org.flowable.engine.repository.ProcessDefinitionQuery;
@@ -1631,10 +1637,14 @@ public class BpmProviderFlowable implements BpmProvider {
         // retrying one - an asynchronous task behind a loop or a fan-in - which would take a further
         // per-activity execution query to tell apart.
         Map<String, Integer> pendingJobs = countByElementId(getPendingJobs(processInstanceId));
-        Map<String, Integer> deadLetterJobs = countByElementId(processEngine.getManagementService()
-                                                                            .createDeadLetterJobQuery()
-                                                                            .processInstanceId(processInstanceId)
-                                                                            .list());
+        List<Job> deadLetterJobs = processEngine.getManagementService()
+                                                .createDeadLetterJobQuery()
+                                                .processInstanceId(processInstanceId)
+                                                .list();
+        // An item of a multi-instance step stays active when its job is dead-lettered (#9900): it is
+        // counted as failed only.
+        failedYetActive(processInstanceId, deadLetterJobs).forEach(
+                activityId -> activeExecutions.computeIfPresent(activityId, (id, tokens) -> tokens > 1 ? tokens - 1 : null));
 
         Map<String, ActivityStatusData> statuses = new HashMap<>();
         activeExecutions.forEach((activityId, tokens) -> statusOf(statuses, activityId).positive = tokens);
@@ -1642,11 +1652,24 @@ public class BpmProviderFlowable implements BpmProvider {
             ActivityStatusData status = statusOf(statuses, activityId);
             status.positive = Math.max(status.positive, jobs);
         });
-        deadLetterJobs.forEach((activityId, jobs) -> statusOf(statuses, activityId).negative = jobs);
+        countByElementId(deadLetterJobs).forEach((activityId, jobs) -> statusOf(statuses, activityId).negative = jobs);
         activeExecutions.keySet()
                         .forEach(activityId -> countAnswers(processInstance, activityId, statusOf(statuses, activityId)));
 
         return statuses;
+    }
+
+    private List<String> failedYetActive(String processInstanceId, List<Job> deadLetterJobs) {
+        if (deadLetterJobs.isEmpty()) {
+            return List.of();
+        }
+        Set<String> failedExecutionIds = deadLetterJobs.stream()
+                                                       .map(Job::getExecutionId)
+                                                       .collect(Collectors.toSet());
+        return activeExecutions(Set.of(processInstanceId)).stream()
+                                                          .filter(execution -> failedExecutionIds.contains(execution.getId()))
+                                                          .map(Execution::getActivityId)
+                                                          .toList();
     }
 
     /**
@@ -1726,6 +1749,81 @@ public class BpmProviderFlowable implements BpmProvider {
         return activityIds.entrySet()
                           .stream()
                           .collect(Collectors.toMap(Map.Entry::getKey, entry -> List.copyOf(entry.getValue())));
+    }
+
+    /**
+     * The process instances that stay open although nothing is left in them to wait for: two paths
+     * ended in the same moment, each saw the other one as still running, and neither ended the instance
+     * (<a href="https://github.com/eclipse-dirigible/dirigible/issues/9899">#9899</a>).
+     *
+     * <p>
+     * An operator may delete an instance because of this, so only what is certain is reported: an
+     * instance without any execution under it, or with a subprocess that has none. The engine writes
+     * the executions of a path in the transaction that ends the previous step, and all of them are read
+     * here by one statement, so an instance at work does not show without them. What legitimately has
+     * none is left out, although some of it may be stuck as well: a subprocess that is an item of a
+     * multi-instance (a finished item keeps its execution until the last one is done), one that starts
+     * or ends in a job, an ad-hoc one, and a called process whose end the caller learns of in a job.
+     * What the engine only keeps for a later compensation does not count as a path.
+     *
+     * @param processInstances the already resolved process instances
+     * @return the ids of those with nothing left to wait for
+     */
+    public Set<String> getProcessInstancesWithNothingToWaitFor(List<ProcessInstance> processInstances) {
+        if (processInstances.isEmpty()) {
+            return Set.of();
+        }
+        Set<String> processInstanceIds = processInstances.stream()
+                                                         .map(ProcessInstance::getId)
+                                                         .collect(Collectors.toSet());
+        Map<String, ExecutionEntity> executions = processEngine.getRuntimeService()
+                                                               .createExecutionQuery()
+                                                               .processInstanceIds(processInstanceIds)
+                                                               .executionTenantId(getTenantId())
+                                                               .list()
+                                                               .stream()
+                                                               .map(ExecutionEntity.class::cast)
+                                                               .filter(execution -> !execution.isEventScope())
+                                                               .collect(Collectors.toMap(ExecutionEntity::getId, Function.identity()));
+        Set<String> parentIds = executions.values()
+                                          .stream()
+                                          .map(ExecutionEntity::getParentId)
+                                          .collect(Collectors.toSet());
+        return executions.values()
+                         .stream()
+                         .filter(execution -> !parentIds.contains(execution.getId()))
+                         .filter(execution -> execution.isProcessInstanceType() ? !isEndReportedInAJob(execution)
+                                 : isSubProcessWithPaths(execution, executions.get(execution.getParentId())))
+                         .map(ExecutionEntity::getProcessInstanceId)
+                         .collect(Collectors.toSet());
+    }
+
+    private boolean isSubProcessWithPaths(ExecutionEntity execution, ExecutionEntity parent) {
+        if (execution.isMultiInstanceRoot() || parent == null || parent.isMultiInstanceRoot()) {
+            return false;
+        }
+        return findElement(execution) instanceof SubProcess subProcess && !(subProcess instanceof AdhocSubProcess)
+                && !subProcess.isAsynchronous() && !subProcess.isAsynchronousLeave();
+    }
+
+    /** The job is the caller's, and may wait for a retry, or be a dead letter or suspended. */
+    private boolean isEndReportedInAJob(ExecutionEntity processInstance) {
+        if (processInstance.getSuperExecutionId() == null) {
+            return false;
+        }
+        Execution caller = processEngine.getRuntimeService()
+                                        .createExecutionQuery()
+                                        .executionId(processInstance.getSuperExecutionId())
+                                        .singleResult();
+        return caller instanceof ExecutionEntity call && findElement(call) instanceof CallActivity callActivity
+                && callActivity.isCompleteAsync();
+    }
+
+    private FlowElement findElement(ExecutionEntity execution) {
+        return execution.getActivityId() == null ? null
+                : processEngine.getRepositoryService()
+                               .getBpmnModel(execution.getProcessDefinitionId())
+                               .getFlowElement(execution.getActivityId());
     }
 
     private static void record(Map<String, Set<String>> activityIds, Set<String> processInstanceIds, String processInstanceId,

@@ -20,6 +20,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.apache.commons.io.IOUtils;
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.api.security.UserFacade;
@@ -347,9 +348,15 @@ public class BpmService {
         // is unbounded - the Monitoring shell polls it every 30 s with no key (#7250).
         Map<String, List<String>> activityIds = bpmProviderFlowable.getProcessInstanceActivityIds(processInstances);
 
+        Set<String> nothingToWaitFor = bpmProviderFlowable.getProcessInstancesWithNothingToWaitFor(processInstances);
+
         return processInstances.stream()
-                               .map(processInstance -> mapProcessInstance(processInstance,
-                                       activityIds.getOrDefault(processInstance.getId(), List.of())))
+                               .map(processInstance -> {
+                                   ProcessInstanceData data = mapProcessInstance(processInstance,
+                                           activityIds.getOrDefault(processInstance.getId(), List.of()));
+                                   data.setNothingToWaitFor(nothingToWaitFor.contains(processInstance.getId()));
+                                   return data;
+                               })
                                .toList();
     }
 
@@ -420,7 +427,10 @@ public class BpmService {
      */
     public ProcessInstanceData getProcessInstanceById(String id) {
         ProcessInstance processInstance = bpmProviderFlowable.getProcessInstance(id);
-        return mapProcessInstance(processInstance, bpmProviderFlowable.getProcessInstanceActivityIds(processInstance));
+        ProcessInstanceData data = mapProcessInstance(processInstance, bpmProviderFlowable.getProcessInstanceActivityIds(processInstance));
+        data.setNothingToWaitFor(!bpmProviderFlowable.getProcessInstancesWithNothingToWaitFor(List.of(processInstance))
+                                                     .isEmpty());
+        return data;
     }
 
     /**
