@@ -13,6 +13,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -186,6 +187,9 @@ public class BpmProviderFlowable implements BpmProvider {
      * The process variable a generated trigger seeds with the key of the record the process runs for.
      */
     static final String RECORD_ID_VARIABLE = "__entityId";
+
+    /** The controller URL of the record a generated trigger starts an instance for. */
+    static final String ENTITY_URL_VARIABLE = "__entityUrl";
 
     /**
      * How often a change of a process instance - its delete (issue #8108), its suspension (issue #9688)
@@ -1449,6 +1453,77 @@ public class BpmProviderFlowable implements BpmProvider {
         }
         return found;
     }
+
+    /**
+     * The tenant's running instances of a process that a record event started, each with the
+     * {@value #ENTITY_URL_VARIABLE} and {@value #RECORD_ID_VARIABLE} locators the generated trigger
+     * starts it with - never read from a stamp on the record (#9909). An instance without both locators
+     * is not listed. The instances are read a page at a time, all of them before the caller acts on
+     * any, so a cancel cannot shift a later page.
+     *
+     * @param processDefinitionKey the process definition key
+     * @return the instances, the oldest first
+     */
+    public List<RecordInstance> getRecordInstances(String processDefinitionKey) {
+        List<RecordInstance> recordInstances = new ArrayList<>();
+        for (int first = 0;; first += RECORD_INSTANCES_PAGE) {
+            List<ProcessInstance> page = processEngine.getRuntimeService()
+                                                      .createProcessInstanceQuery()
+                                                      .processDefinitionKey(processDefinitionKey)
+                                                      .processInstanceTenantId(getTenantId())
+                                                      .variableExists(RECORD_ID_VARIABLE)
+                                                      .variableExists(ENTITY_URL_VARIABLE)
+                                                      .includeProcessVariables(List.of(RECORD_ID_VARIABLE, ENTITY_URL_VARIABLE))
+                                                      .orderByStartTime()
+                                                      .asc()
+                                                      .orderByProcessInstanceId()
+                                                      .asc()
+                                                      .listPage(first, RECORD_INSTANCES_PAGE);
+            for (ProcessInstance instance : page) {
+                Map<String, Object> locators = instance.getProcessVariables();
+                Object entityUrl = locators.get(ENTITY_URL_VARIABLE);
+                Object recordId = locators.get(RECORD_ID_VARIABLE);
+                if (entityUrl != null && recordId != null) {
+                    recordInstances.add(new RecordInstance(instance.getId(), String.valueOf(entityUrl), recordKey(recordId)));
+                }
+            }
+            if (page.size() < RECORD_INSTANCES_PAGE) {
+                return recordInstances;
+            }
+        }
+    }
+
+    /**
+     * A record key as text. An instance started before the JSON reader kept whole numbers whole carries
+     * its key as a double ({@code 42.0}), which no key parses: it is written without the fraction.
+     *
+     * @param recordId the {@value #RECORD_ID_VARIABLE} variable
+     * @return the key as text
+     */
+    static String recordKey(Object recordId) {
+        if (recordId instanceof Double || recordId instanceof Float || recordId instanceof BigDecimal) {
+            BigDecimal number = new BigDecimal(recordId.toString());
+            if (number.signum() == 0 || number.stripTrailingZeros()
+                                              .scale() <= 0) {
+                return number.toBigIntegerExact()
+                             .toString();
+            }
+        }
+        return String.valueOf(recordId);
+    }
+
+    /**
+     * A running instance a record event started, with the locators it was started with.
+     *
+     * @param processInstanceId the instance
+     * @param entityUrl the controller URL of its record ({@code __entityUrl})
+     * @param recordId the key of its record, as text ({@code __entityId})
+     */
+    public record RecordInstance(String processInstanceId, String entityUrl, String recordId) {
+    }
+
+    /** How many instances one read of {@link #getRecordInstances} lists. */
+    private static final int RECORD_INSTANCES_PAGE = 1000;
 
     /**
      * The most ids one batched instance read puts into its IN list - below every supported database's

@@ -1,6 +1,7 @@
 package gen.events.${javaGenFolderName};
 
 import org.eclipse.dirigible.sdk.bpm.Process;
+import org.eclipse.dirigible.sdk.bpm.ProcessRepair;
 import org.eclipse.dirigible.sdk.bpm.ProcessStamps;
 import org.eclipse.dirigible.sdk.bpm.ProcessTrigger;
 import org.eclipse.dirigible.sdk.component.Component;
@@ -53,6 +54,9 @@ public class ${process}Trigger implements MessageHandler, ProcessTrigger {
     /** Application logger - nested under the platform's `app.` root, like every other app logger. */
     private static final Logger LOG = Logging.getLogger("gen.events.${javaGenFolderName}.${process}Trigger");
 
+    /** The controller URL every instance of this trigger is started with, as __entityUrl. */
+    private static final String ENTITY_URL = "/services/java/${projectName}/gen/${javaGenFolderName}/api/${javaPerspective}/${entity}Controller";
+
     private final ${entity}Repository repository;
 
     public ${process}Trigger(${entity}Repository repository) {
@@ -77,6 +81,11 @@ public class ${process}Trigger implements MessageHandler, ProcessTrigger {
     @Override
     public String entity() {
         return "${entity}";
+    }
+
+    @Override
+    public String entityUrl() {
+        return ENTITY_URL;
     }
 
     @Override
@@ -161,6 +170,55 @@ public class ${process}Trigger implements MessageHandler, ProcessTrigger {
     }
 
     /**
+     * Puts a running ${process} instance back on the ${entity} it was started for - the platform's
+     * repair, for an instance that lost its stamp before the stamps were written under the row's lock
+     * (dirigible #9909), or whose record was deleted while it was being stamped. The stamp is read and
+     * written under the row's lock, as startFor writes it, so the repair and a trigger never overwrite
+     * each other's stamp.
+     */
+    @Override
+    public ProcessRepair repair(String id, String processInstanceId) {
+        ProcessRepair repair = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+            ${entity}Entity entity = repository.lockAndFind(${keyParse});
+            if (entity == null) {
+                return ProcessRepair.CANCELLED;
+            }
+            // A record stamped before ProcessIds existed reads as "every process handled" (onMessage):
+            // stamping this process alone would make the record's other triggers start theirs again.
+            if ((entity.ProcessIds == null || entity.ProcessIds.isBlank()) && entity.ProcessId != null && !entity.ProcessId.isBlank()) {
+                return ProcessRepair.LEGACY;
+            }
+            String stamped = ProcessStamps.idFor(entity.ProcessIds, "${process}");
+            if (processInstanceId.equals(stamped)) {
+                return ProcessRepair.KEPT;
+            }
+            // The record carries another running instance of this process: this one is the duplicate.
+            if (stamped != null && Process.isRunning(stamped)) {
+                return ProcessRepair.CANCELLED;
+            }
+            // ProcessId names the instance the UI shows the record's tasks of; it keeps the one it names.
+            java.util.Map<String, Object> stamps = new java.util.LinkedHashMap<>();
+            stamps.put("ProcessIds", ProcessStamps.with(entity.ProcessIds, "${process}", processInstanceId));
+            if (entity.ProcessId == null || entity.ProcessId.isBlank()) {
+                stamps.put("ProcessId", processInstanceId);
+            }
+            repository.updateProperties(entity.${keyProperty}, stamps);
+            return ProcessRepair.STAMPED;
+        });
+        if (repair == ProcessRepair.CANCELLED) {
+            LOG.warn("{} [{}] does not carry the {} instance [{}] and cannot - cancelling it", "${entity}", id, "${process}",
+                    processInstanceId);
+            cancelStarted(processInstanceId);
+            if (Process.isRunning(processInstanceId)) {
+                throw new IllegalStateException("The ${process} instance [" + processInstanceId + "] could not be cancelled - see the log");
+            }
+        } else if (repair == ProcessRepair.STAMPED) {
+            LOG.info("{} [{}] carries the {} instance [{}] again", "${entity}", id, "${process}", processInstanceId);
+        }
+        return repair;
+    }
+
+    /**
      * Starts the process for the record and stamps the instance on it - the one path the record event
      * and an operator's restart share, so neither can carry a variable the other lacks. Returns the
      * started instance id - or the running instance a concurrent start of this process stamped first,
@@ -192,8 +250,7 @@ public class ${process}Trigger implements MessageHandler, ProcessTrigger {
         // longer fails on a setVariable against an instance that is already finished.
         java.util.Map<String, Object> variables = new java.util.LinkedHashMap<>();
         variables.put("${keyProperty}", entity.${keyProperty});
-        variables.put("__entityUrl",
-                "/services/java/${projectName}/gen/${javaGenFolderName}/api/${javaPerspective}/${entity}Controller");
+        variables.put("__entityUrl", ENTITY_URL);
         variables.put("__entityId", entity.${keyProperty});
 #foreach($rl in $relationLinks)
         // FK locator: the task form fetches __${rl.fkProperty}EntityUrl/<fk id> and shows its

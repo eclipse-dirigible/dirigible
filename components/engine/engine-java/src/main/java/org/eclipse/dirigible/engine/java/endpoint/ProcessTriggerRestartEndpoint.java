@@ -9,12 +9,17 @@
  */
 package org.eclipse.dirigible.engine.java.endpoint;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 import org.eclipse.dirigible.commons.api.helpers.LogSanitizer;
 import org.eclipse.dirigible.components.base.endpoint.BaseEndpoint;
 import org.eclipse.dirigible.components.base.refusal.RefusalBody;
+import org.eclipse.dirigible.components.engine.bpm.flowable.config.BpmProviderFlowable;
+import org.eclipse.dirigible.components.engine.bpm.flowable.config.BpmProviderFlowable.RecordInstance;
 import org.eclipse.dirigible.engine.java.runtime.ClientBeanResolver;
 import org.eclipse.dirigible.engine.java.runtime.ClientBeansHolder;
+import org.eclipse.dirigible.sdk.bpm.ProcessRepair;
 import org.eclipse.dirigible.sdk.bpm.ProcessTrigger;
 import org.eclipse.dirigible.sdk.db.ConflictException;
 import org.slf4j.Logger;
@@ -42,6 +47,13 @@ import jakarta.annotation.security.RolesAllowed;
  * flow then already moved the record to its final status (#8189). Lives under the monitoring
  * surface of {@code /services/bpm/bpm-processes/**} (operator, developer, administrator), next to
  * the retry and skip actions.
+ *
+ * <p>
+ * {@code POST /services/bpm/bpm-processes/repair[?process=<definition key>]} is the repair from the
+ * other side (#9909): every running instance a trigger started, found by the record key it was
+ * started with, is handed to {@link ProcessTrigger#repair(String, String)} - stamped back on a
+ * record that lost its stamp, cancelled when its record is gone or carries another running
+ * instance.
  */
 @RestController
 @RequestMapping(BaseEndpoint.PREFIX_ENDPOINT_BPM + "/bpm-processes")
@@ -50,10 +62,16 @@ public class ProcessTriggerRestartEndpoint extends BaseEndpoint {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(ProcessTriggerRestartEndpoint.class);
 
+    /** The outcome of an instance whose trigger failed to repair it. */
+    private static final String FAILED = "FAILED";
+
     private final ClientBeansHolder clientBeans;
 
-    public ProcessTriggerRestartEndpoint(ClientBeansHolder clientBeans) {
+    private final BpmProviderFlowable bpmProvider;
+
+    public ProcessTriggerRestartEndpoint(ClientBeansHolder clientBeans, BpmProviderFlowable bpmProvider) {
         this.clientBeans = clientBeans;
+        this.bpmProvider = bpmProvider;
     }
 
     /**
@@ -92,13 +110,78 @@ public class ProcessTriggerRestartEndpoint extends BaseEndpoint {
         }
     }
 
-    private ProcessTrigger triggerOf(String process) {
+    /**
+     * Repairs the running instances of every process a record event starts, or of the one named.
+     *
+     * @param process the process definition key, or none for every triggered process
+     * @return what was done with each running instance; an instance a trigger failed to repair is
+     *         reported {@code FAILED} and the others are still repaired
+     */
+    @PostMapping("/repair")
+    public ResponseEntity<List<RepairedInstance>> repair(@RequestParam(name = "process", required = false) String process) {
+        List<ProcessTrigger> triggers = triggers().stream()
+                                                  .filter(trigger -> process == null || process.equals(trigger.process()))
+                                                  .toList();
+        if (process != null && triggers.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+                    "No process trigger starts [" + process + "] - the process is not started by a record event");
+        }
+        List<RepairedInstance> repaired = new ArrayList<>();
+        for (ProcessTrigger trigger : triggers) {
+            // A same-named process of another application, or one started from custom code, shares the
+            // definition key: only the instances started with this trigger's controller URL are its own.
+            String entityUrl = trigger.entityUrl();
+            for (RecordInstance instance : bpmProvider.getRecordInstances(trigger.process())) {
+                if (entityUrl == null) {
+                    repaired.add(new RepairedInstance(trigger.process(), trigger.entity(), instance.recordId(),
+                            instance.processInstanceId(), ProcessRepair.UNSUPPORTED.name()));
+                } else if (entityUrl.equals(instance.entityUrl())) {
+                    repaired.add(repair(trigger, instance.processInstanceId(), instance.recordId()));
+                }
+            }
+        }
+        LOGGER.info(
+                "Repaired the running instances of {}: {}", process == null ? "every triggered process" : LogSanitizer.sanitize(process),
+                repaired.stream()
+                        .collect(Collectors.groupingBy(RepairedInstance::outcome, Collectors.counting())));
+        return ResponseEntity.ok(repaired);
+    }
+
+    private static RepairedInstance repair(ProcessTrigger trigger, String processInstanceId, String recordId) {
+        String outcome;
+        try {
+            outcome = trigger.repair(recordId, processInstanceId)
+                             .name();
+        } catch (RuntimeException ex) {
+            LOGGER.error("Could not repair instance [{}] of process [{}] for {} [{}]", processInstanceId, trigger.process(),
+                    trigger.entity(), recordId, ex);
+            outcome = FAILED;
+        }
+        return new RepairedInstance(trigger.process(), trigger.entity(), recordId, processInstanceId, outcome);
+    }
+
+    /**
+     * What the repair did with one running instance.
+     *
+     * @param process the process definition key
+     * @param entity the entity of the record
+     * @param recordId the record key the instance was started with
+     * @param processInstanceId the instance
+     * @param outcome a {@link ProcessRepair} name, or {@code FAILED}
+     */
+    record RepairedInstance(String process, String entity, String recordId, String processInstanceId, String outcome) {
+    }
+
+    private List<ProcessTrigger> triggers() {
         ClientBeanResolver resolver = clientBeans.current();
-        List<ProcessTrigger> triggers = resolver == null ? List.of() : resolver.getAll(ProcessTrigger.class);
-        return triggers.stream()
-                       .filter(trigger -> process.equals(trigger.process()))
-                       .findFirst()
-                       .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
-                               "No process trigger starts [" + process + "] - the process is not started by a record event"));
+        return resolver == null ? List.of() : resolver.getAll(ProcessTrigger.class);
+    }
+
+    private ProcessTrigger triggerOf(String process) {
+        return triggers().stream()
+                         .filter(trigger -> process.equals(trigger.process()))
+                         .findFirst()
+                         .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                                 "No process trigger starts [" + process + "] - the process is not started by a record event"));
     }
 }

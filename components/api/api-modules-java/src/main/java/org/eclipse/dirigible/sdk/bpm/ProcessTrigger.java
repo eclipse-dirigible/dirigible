@@ -21,7 +21,9 @@ package org.eclipse.dirigible.sdk.bpm;
  * user write. {@link #restart(String)} is the way out that needs no SQL: the platform's
  * {@code POST /services/bpm/bpm-processes/restart?process=...&id=...} locates the trigger of the
  * process by {@link #process()} and re-runs it for the record, with the same variables and the same
- * stamping the create path uses.
+ * stamping the create path uses. {@link #repair(String, String)} is the way back for an instance
+ * that lost its stamp: {@code POST /services/bpm/bpm-processes/repair} hands it every running
+ * instance of the process, with the record key it was started with.
  */
 public interface ProcessTrigger {
 
@@ -38,6 +40,18 @@ public interface ProcessTrigger {
      * @return the entity name
      */
     String entity();
+
+    /**
+     * The URL of the controller the trigger's instances are started with ({@code __entityUrl}) - what
+     * tells its instances apart from those of a same-named process of another application, or one
+     * started from custom code. {@link #repair(String, String)} is handed only the instances that carry
+     * it.
+     *
+     * @return the controller URL, or {@code null} when the trigger does not say
+     */
+    default String entityUrl() {
+        return null;
+    }
 
     /**
      * Starts the process for the record regardless of its stamp, and stamps the new instance on it.
@@ -64,5 +78,21 @@ public interface ProcessTrigger {
      */
     default boolean recordExists(String id) {
         return true;
+    }
+
+    /**
+     * Puts a running instance of the process back on its record, found by the record key the instance
+     * was started with ({@code __entityId}) - the repair for an instance nothing on the record points
+     * at, which a delete, an abort or a wait then miss (issue #9909). The record is read under its row
+     * lock: it gets the instance stamped when it carries no running instance of the process, and the
+     * instance is cancelled when the record is gone or carries another running instance of it. A record
+     * with only the legacy single {@code ProcessId} is left as it is.
+     *
+     * @param id the record's primary key, as text
+     * @param processInstanceId the running instance
+     * @return what was done; {@link ProcessRepair#UNSUPPORTED} for a trigger that does not repair
+     */
+    default ProcessRepair repair(String id, String processInstanceId) {
+        return ProcessRepair.UNSUPPORTED;
     }
 }
