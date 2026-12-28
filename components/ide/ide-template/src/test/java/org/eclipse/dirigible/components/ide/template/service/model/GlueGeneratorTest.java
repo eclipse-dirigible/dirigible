@@ -970,6 +970,63 @@ class GlueGeneratorTest {
                                                            .doesNotContain("parent.Credited =");
     }
 
+    /**
+     * A status two roll-ups move is decided once per handler, after every sum of the handler (#9978):
+     * each member raises the flag its sum moved, and the decision reads the sums off the parent row -
+     * so the take-over on the parent's move reads no child row for it at all.
+     */
+    @Test
+    void aStatusTwoRollupsMoveIsDecidedOncePerHandlerAfterEverySum() throws IOException {
+        Map<String, Object> credited = statusMember(creditNoteRollup("Credited", "sum", List.of()), "7", "6");
+        Map<String, Object> refunded = statusMember(creditNoteRollup("Refunded", "sum", List.of()), "9", "8");
+        List<Map<String, Object>> group = List.of(summary(credited, "credited"), summary(refunded, "refunded"));
+        credited.put("statusGroup", group);
+        refunded.put("statusGroup", group);
+
+        String block = (String) boundRollups(List.of(credited, refunded)).get("aggregateBlock");
+
+        assertThat(block.indexOf("boolean sumMovedStatus = false;")).as("the flag is declared ahead of the sums")
+                                                                    .isLessThan(block.indexOf("parent.Credited = sum;"));
+        assertThat(block.split("sumMovedStatus = true;", -1)).as("each member's moved sum raises it")
+                                                             .hasSize(3);
+        assertThat(block.split("if \\(sumMovedStatus\\)", -1)).as("decided once")
+                                                              .hasSize(2);
+        assertThat(block.indexOf("if (sumMovedStatus)")).as("after every sum")
+                                                        .isGreaterThan(block.indexOf("parent.Refunded = sum;"));
+        assertThat(block).as("no member moves the status on its own")
+                         .doesNotContain("parent.Status = sum");
+
+        Map<String, Object> onParent = new LinkedHashMap<>(credited);
+        onParent.put("className", "CreditNoteSalesInvoiceRollupOnParentMove");
+        onParent.put("onParent", true);
+        onParent.put("parentKey", "Id");
+        String takeOver = (String) rollupHandlers(List.of(onParent)).get(0)
+                                                                    .get("aggregateBlock");
+        assertThat(takeOver).contains("statusNow.equals(written(written, \"Status\"))")
+                            .doesNotContain("totals")
+                            .doesNotContain("sumMovedStatus");
+    }
+
+    private static Map<String, Object> statusMember(Map<String, Object> rollup, String whenFull, String whenPartial) {
+        rollup.put("sumField", "Amount");
+        rollup.put("capacityField", "Gross");
+        rollup.put("statusField", "Status");
+        rollup.put("statusWhenFull", whenFull);
+        rollup.put("statusWhenPartial", whenPartial);
+        rollup.put("statusDisplacedField", "DisplacedStatus");
+        rollup.put("statusKeeps", List.of("5"));
+        return rollup;
+    }
+
+    private static Map<String, Object> summary(Map<String, Object> rollup, String name) {
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("name", name);
+        for (String key : List.of("countField", "capacityField", "statusWhenFull", "statusWhenPartial", "statusKeeps")) {
+            summary.put(key, rollup.get(key));
+        }
+        return summary;
+    }
+
     private static Map<String, Object> creditNoteRollup(String countField, String op, List<Map<String, Object>> filter) {
         Map<String, Object> rollup = new LinkedHashMap<>();
         rollup.put("className", "CreditNoteSalesInvoiceRollupOnTransition");

@@ -6655,6 +6655,16 @@ rollups:
       statusKeeps: [9] }   # 9 = VOIDED: a payment change never un-voids the invoice
 ```
 
+Two or more roll-ups may move one status relation: payments and credit notes on one invoice status,
+each with seeds of its own, or sharing one (Settled by a full payment or a full credit). They decide the
+status together from the parent row:
+- a roll-up whose sum is full goes before one whose sum is partial;
+- among equals, the roll-up listed first wins;
+- when none is in its band, the status the invoice had before them comes back.
+
+List the roll-ups in the order they should win. `statusKeeps` names statuses the authors set, never
+another roll-up's.
+
 **Latest child value (`op: latest`).** Keeps `field` equal to the `of` value of the **most-recent**
 child row - the row with the greatest `by` date/timestamp. Use it to mirror a latest child onto its
 parent (e.g. a currency's headline rate = the newest rate row):

@@ -2394,17 +2394,45 @@ class GlueGenerator {
                 byCriteria.computeIfAbsent(str(criteria, "criteriaExpression"), ignored -> new ArrayList<>())
                           .add(rollup);
             }
+            // A status two or more roll-ups move is decided once per handler, after every sum of the
+            // handler, from the parent row (#9978) - keyed by the status relation it decides.
+            Map<String, Map<String, Object>> statusGroups = new LinkedHashMap<>();
+            for (Map<String, Object> rollup : group) {
+                if (!RollupAggregates.statusGroup(rollup)
+                                     .isEmpty()) {
+                    statusGroups.putIfAbsent(str(rollup, "statusField"), rollup);
+                }
+            }
             StringBuilder aggregateBlock = new StringBuilder();
+            if (!onParent) {
+                statusGroups.values()
+                            .forEach(rollup -> aggregateBlock.append(RollupAggregates.renderStatusGroupFlag(rollup)));
+            }
             int rowSets = 0;
             for (Map.Entry<String, List<Map<String, Object>>> rowSet : byCriteria.entrySet()) {
+                // The take-over of a status decided together reads the sums off the parent row, so a row
+                // set read only for it is not read at all.
+                if (onParent && rowSet.getValue()
+                                      .stream()
+                                      .allMatch(rollup -> !RollupAggregates.statusGroup(rollup)
+                                                                           .isEmpty())) {
+                    continue;
+                }
                 rowSets++;
                 String totals = rowSets == 1 ? "totals" : "totals" + rowSets;
                 aggregateBlock.append(RollupAggregates.renderTotals(str(first, "childEntity"), totals, rowSet.getKey(), rowSet.getValue()));
                 for (Map<String, Object> rollup : rowSet.getValue()) {
+                    if (onParent && !RollupAggregates.statusGroup(rollup)
+                                                     .isEmpty()) {
+                        continue;
+                    }
                     aggregateBlock.append(onParent ? RollupAggregates.renderStatusTakeOver(rollup, totals)
                             : RollupAggregates.render(rollup, totals, rowSet.getKey()));
                 }
             }
+            statusGroups.values()
+                        .forEach(rollup -> aggregateBlock.append(onParent ? RollupAggregates.renderStatusGroupTakeOver(rollup)
+                                : RollupAggregates.renderStatusGroup(rollup)));
             Map<String, Object> context = ModelValues.copy(parameters);
             copy(context, first, "className", "childEntity", "childPerspective", "parentEntity", "parentPerspective", "fkProperty");
             context.put("onParent", onParent);

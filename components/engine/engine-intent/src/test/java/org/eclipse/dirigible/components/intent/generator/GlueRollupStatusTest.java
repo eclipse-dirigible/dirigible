@@ -162,4 +162,122 @@ class GlueRollupStatusTest {
                              "rollup [billPaid] declares status [Status] but neither statusWhenFull nor statusWhenPartial")),
                 "got: " + ex.getIssues());
     }
+
+    /**
+     * Payments and credit notes on the one status relation of a bill, each with its own seeds; a
+     * receipt with a status of its own, moved by one roll-up.
+     */
+    private static final String TWO_ON_ONE_STATUS = """
+            name: billing
+            entities:
+              - name: Bill
+                fields:
+                  - { name: id,       type: integer, primaryKey: true, generated: true }
+                  - { name: total,    type: decimal, precision: 18, scale: 2 }
+                  - { name: paid,     type: decimal, precision: 18, scale: 2 }
+                  - { name: credited, type: decimal, precision: 18, scale: 2 }
+                relations:
+                  - { name: Status, kind: manyToOne, to: BillStatus }
+              - name: BillStatus
+                kind: setting
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string,  required: true, length: 50 }
+              - name: BillPayment
+                fields:
+                  - { name: id,     type: integer, primaryKey: true, generated: true }
+                  - { name: amount, type: decimal, precision: 18, scale: 2, required: true }
+                relations:
+                  - { name: Bill, kind: manyToOne, to: Bill, required: true }
+                  - { name: Receipt, kind: manyToOne, to: Receipt }
+              - name: Bill_Credit
+                fields:
+                  - { name: id,     type: integer, primaryKey: true, generated: true }
+                  - { name: amount, type: decimal, precision: 18, scale: 2, required: true }
+                relations:
+                  - { name: Bill, kind: manyToOne, to: Bill, required: true }
+              - name: Receipt
+                fields:
+                  - { name: id,    type: integer, primaryKey: true, generated: true }
+                  - { name: total, type: decimal, precision: 18, scale: 2 }
+                  - { name: used,  type: decimal, precision: 18, scale: 2 }
+                relations:
+                  - { name: Status, kind: manyToOne, to: BillStatus }
+            rollups:
+              - { name: billPaid, entity: BillPayment, via: Bill, field: paid, op: sum, of: amount,
+                  capacity: total, status: Status, statusWhenFull: 2, statusWhenPartial: 1, statusKeeps: [5] }
+              - { name: billCredited, entity: Bill_Credit, via: Bill, field: credited, op: sum, of: amount,
+                  capacity: total, status: Status, statusWhenFull: 7, statusWhenPartial: 6 }
+              - { name: receiptUsed, entity: BillPayment, via: Receipt, field: used, op: sum, of: amount,
+                  capacity: total, status: Status, statusWhenFull: 2, statusWhenPartial: 1 }
+            """;
+
+    /**
+     * Two status roll-ups on one status relation decide it together (#9978): every handler of each
+     * carries both, in declaration order, so the emitter decides the status from the parent row - and a
+     * relation one roll-up moves carries nothing, so its handlers render as before.
+     */
+    @Test
+    void twoStatusRollupsOnOneStatusDecideItTogether() {
+        List<Map<String, Object>> rollups = GlueIntentGenerator.buildRollupsForTest(IntentParser.parse(TWO_ON_ONE_STATUS));
+
+        List<Map<String, Object>> bill = rollups.stream()
+                                                .filter(r -> "Bill".equals(r.get("parentEntity")))
+                                                .toList();
+        assertTrue(bill.size() > 2, "got: " + rollups);
+        for (Map<String, Object> handler : bill) {
+            assertEquals(List.of("billPaid", "billCredited"), members(handler).stream()
+                                                                              .map(member -> member.get("name"))
+                                                                              .toList(),
+                    "every bill handler names both, in declaration order: " + handler.get("className"));
+        }
+        Map<String, Object> credited = members(bill.get(0)).get(1);
+        assertEquals("Credited", credited.get("countField"));
+        assertEquals("Total", credited.get("capacityField"));
+        assertEquals("7", credited.get("statusWhenFull"));
+        assertEquals("6", credited.get("statusWhenPartial"));
+        assertEquals(List.of("5"), members(bill.get(0)).get(0)
+                                                       .get("statusKeeps"),
+                "the payments' own keeps travel with them");
+        assertTrue(rollups.stream()
+                          .filter(r -> "Receipt".equals(r.get("parentEntity")))
+                          .noneMatch(r -> r.containsKey("statusGroup")),
+                "a status one roll-up moves is not decided together");
+    }
+
+    /** Two roll-ups may share a seed (#9978): Settled, reached by a full payment or a full credit. */
+    @Test
+    void twoStatusRollupsOnOneStatusMayShareASeed() {
+        IntentModel model = IntentParser.parse(TWO_ON_ONE_STATUS.replace("statusWhenFull: 7", "statusWhenFull: 2"));
+
+        List<Map<String, Object>> rollups = GlueIntentGenerator.buildRollupsForTest(model);
+        assertTrue(rollups.stream()
+                          .filter(r -> "Bill".equals(r.get("parentEntity")))
+                          .allMatch(r -> members(r).size() == 2),
+                "got: " + rollups);
+    }
+
+    /**
+     * A keep that names another roll-up's status on the relation changes nothing - the status is
+     * decided between them - so the author is told, and the transition advisory does not ask for it
+     * either.
+     */
+    @Test
+    void aKeepOfAnotherRollupsStatusIsReportedAsChangingNothing() {
+        IntentModel model = IntentParser.parse(TWO_ON_ONE_STATUS.replace("statusKeeps: [5]", "statusKeeps: [5, 7]"));
+
+        List<String> advisories = RollupStatusSupport.advisories(model, IntentEntities.byName(model)
+                                                                                      .get("Bill"),
+                model.getRollups()
+                     .get(0));
+        assertTrue(advisories.stream()
+                             .anyMatch(a -> a.startsWith(
+                                     "rollup [billPaid] lists 7 in statusKeeps, a status another roll-up on [Bill.Status] sets")),
+                "got: " + advisories);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> members(Map<String, Object> handler) {
+        return (List<Map<String, Object>>) handler.getOrDefault("statusGroup", List.of());
+    }
 }
