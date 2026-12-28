@@ -13,6 +13,8 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -74,6 +76,28 @@ final class ProcessInstanceRows {
             statement.executeUpdate();
         } catch (SQLException ex) {
             throw new FlowableException("Could not lock process instance [" + instanceId + "]", ex);
+        }
+    }
+
+    /**
+     * Whether no exclusive job has locked an instance, by the condition under which the engine lets one
+     * lock it. Asked of the database, as the engine leaves the lock out of an execution it loads by id.
+     *
+     * @param commandContext the running command
+     * @param instanceId the process instance
+     * @param now the current time of the engine
+     * @return false also when the instance is gone
+     */
+    static boolean isFree(CommandContext commandContext, String instanceId, Instant now) {
+        String sql = "SELECT ID_ FROM " + table(commandContext, EXECUTIONS) + " WHERE ID_ = ? AND (LOCK_TIME_ IS NULL OR LOCK_TIME_ < ?)";
+        try (PreparedStatement statement = connection(commandContext).prepareStatement(sql)) {
+            statement.setString(1, instanceId);
+            statement.setTimestamp(2, Timestamp.from(now));
+            try (ResultSet rows = statement.executeQuery()) {
+                return rows.next();
+            }
+        } catch (SQLException ex) {
+            throw new FlowableException("Could not read the lock of process instance [" + instanceId + "]", ex);
         }
     }
 

@@ -13,7 +13,6 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.util.Comparator;
 import java.util.Date;
 import java.util.Objects;
 import java.util.Optional;
@@ -21,8 +20,6 @@ import java.util.Optional;
 import org.flowable.common.engine.api.FlowableOptimisticLockingException;
 import org.flowable.common.engine.impl.interceptor.CommandContext;
 import org.flowable.engine.impl.cfg.ProcessEngineConfigurationImpl;
-import org.flowable.engine.impl.persistence.entity.ExecutionEntity;
-import org.flowable.engine.impl.util.CommandContextUtil;
 import org.flowable.job.api.Job;
 import org.flowable.job.api.JobInfo;
 import org.flowable.job.service.JobServiceConfiguration;
@@ -78,6 +75,12 @@ import org.slf4j.LoggerFactory;
  * that released it may not have seen its job yet.
  *
  * <p>
+ * <b>The jobs of an instance run in the order in which they were created</b> (#9961). A job is
+ * given back also when an older one of its instance has yet to run ({@link ExclusiveJobOrder}), and
+ * the older one is started if no thread has it. The end of its run starts the job that was given
+ * back.
+ *
+ * <p>
  * Nothing here looks for locks to clear: the thread that took a lock releases it, once its own job
  * has ended. Whether it took one is remembered, as a job whose step was interrupted locks nothing:
  * its execution is gone. Once the lock time has passed another thread may have locked the instance,
@@ -102,6 +105,7 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
     private static final Duration DATABASE_TIME_ROUNDING = Duration.ofMillis(2);
 
     private final RunningSteps runningSteps;
+    private final ExclusiveJobOrder jobOrder;
 
     /** Whether this run locked the job's process instance. Written and read by the running thread. */
     private boolean instanceLocked;
@@ -123,6 +127,7 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
     InstanceReleasingAsyncRunnable(JobInfo job, JobServiceConfiguration jobServiceConfiguration, RunningSteps runningSteps) {
         super(job, jobServiceConfiguration, jobServiceConfiguration.getJobEntityManager(), null, JobExecutionObservationProvider.NOOP);
         this.runningSteps = runningSteps;
+        this.jobOrder = new ExclusiveJobOrder(jobServiceConfiguration, runningSteps);
     }
 
     /**
@@ -132,6 +137,22 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
      */
     static void register(ProcessEngineConfigurationImpl configuration) {
         RunningSteps.register(configuration);
+        ExclusiveJobOrder.register(configuration);
+    }
+
+    /** Whether this is a run of a job. */
+    boolean isOf(String jobId) {
+        return job.getId()
+                  .equals(jobId);
+    }
+
+    @Override
+    public void run() {
+        try {
+            super.run();
+        } finally {
+            runningSteps.leave(this);
+        }
     }
 
     @Override
@@ -164,13 +185,8 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
     }
 
     private Optional<JobEntity> acquireNextJob(CommandContext commandContext, String instanceId, AsyncExecutor executor) {
-        Optional<JobEntity> next = jobServiceConfiguration.getJobEntityManager()
-                                                          .findJobsByProcessInstanceId(instanceId)
-                                                          .stream()
-                                                          .filter(waiting -> waiting.isExclusive() && waiting.getLockOwner() == null)
-                                                          .min(Comparator.comparing(JobEntity::getCreateTime));
-        if (next.isEmpty() || !isFree(CommandContextUtil.getExecutionEntityManager(commandContext)
-                                                        .findById(instanceId))) {
+        Optional<JobEntity> next = jobOrder.findNextToStart(instanceId);
+        if (next.isEmpty() || !ProcessInstanceRows.isFree(commandContext, instanceId, now())) {
             return Optional.empty();
         }
         next.get()
@@ -178,12 +194,6 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
         next.get()
             .setLockExpirationTime(Date.from(now().plusMillis(executor.getAsyncJobLockTimeInMillis())));
         return next;
-    }
-
-    private boolean isFree(ExecutionEntity instance) {
-        return instance != null && (instance.getLockTime() == null || instance.getLockTime()
-                                                                              .toInstant()
-                                                                              .isBefore(now()));
     }
 
     private Instant now() {
@@ -196,6 +206,7 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
      * Locks the job's process instance as the engine does, and remembers whether there was one to lock:
      * the engine locks nothing, and says nothing, when the job's execution is gone. The execution is
      * looked up in the transaction that locks, which reads the same one, so nothing can come between.
+     * An older job of the instance goes first, as if it had locked the instance already.
      */
     @Override
     protected boolean lockJob(JobExecutionObservation observation) {
@@ -203,6 +214,10 @@ class InstanceReleasingAsyncRunnable extends ExecuteAsyncRunnable {
         try (JobExecutionObservation.Scope ignored = observation.lockScope()) {
             instanceLocked = jobServiceConfiguration.getCommandExecutor()
                                                     .execute(commandContext -> {
+                                                        if (jobOrder.isPrecededByAnother(exclusive)) {
+                                                            throw new FlowableOptimisticLockingException(
+                                                                    "An older job of the process instance has yet to run");
+                                                        }
                                                         boolean lockable = jobServiceConfiguration.getInternalJobManager()
                                                                                                   .resolveVariableScope(exclusive) != null;
                                                         new LockExclusiveJobCmd(exclusive, jobServiceConfiguration).execute(commandContext);
