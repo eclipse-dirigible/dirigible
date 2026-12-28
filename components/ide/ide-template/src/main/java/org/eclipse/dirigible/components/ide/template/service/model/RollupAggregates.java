@@ -213,7 +213,12 @@ final class RollupAggregates {
                    .append(balanceField)
                    .append(");\n");
             }
-            if (!statusField.isEmpty()
+            if (!statusGroup(rollup).isEmpty()) {
+                // Decided with the other roll-ups on the relation, once the handler has every sum (#9978).
+                out.append("                ")
+                   .append(sumMovedVariable(rollup))
+                   .append(" = true;\n");
+            } else if (!statusField.isEmpty()
                     && !(strOrEmpty(rollup, "statusWhenFull").isEmpty() && strOrEmpty(rollup, "statusWhenPartial").isEmpty())) {
                 appendStatus(out, rollup, statusField);
             }
@@ -250,8 +255,9 @@ final class RollupAggregates {
      * the whole client-Java batch down.
      *
      * <p>
-     * The status is compared with {@code Objects.equals} because the seed ids are emitted as int
-     * literals and the property is the boxed FK type.
+     * The status is compared by its number and written as a literal of its key's type (#9897): with a
+     * status entity keyed by {@code long} the property is a {@code Long}, which never
+     * {@code Objects.equals} an {@code int} seed and cannot be assigned one.
      *
      * @param out the Java source being built
      * @param rollup the roll-up descriptor, naming at least one of the two seeds
@@ -261,26 +267,10 @@ final class RollupAggregates {
         String displacedField = str(rollup, "statusDisplacedField");
         String whenFull = strOrEmpty(rollup, "statusWhenFull");
         String whenPartial = strOrEmpty(rollup, "statusWhenPartial");
-        String owned = Stream.of(whenFull, whenPartial)
-                             .filter(seed -> !seed.isEmpty())
-                             .map(seed -> "java.util.Objects.equals(parent." + statusField + ", " + seed + ")")
-                             .collect(Collectors.joining(" || "));
-        String band;
-        String target;
-        if (whenPartial.isEmpty()) {
-            band = "sum.signum() > 0 && sum.compareTo(capacity) >= 0";
-            target = whenFull;
-        } else if (whenFull.isEmpty()) {
-            band = "sum.signum() > 0 && sum.compareTo(capacity) < 0";
-            target = whenPartial;
-        } else {
-            band = "sum.signum() > 0";
-            target = "sum.compareTo(capacity) >= 0 ? " + whenFull + " : " + whenPartial;
-        }
-        String kept = keptStatus(rollup, statusField, whenFull, whenPartial);
-        if (!kept.isEmpty()) {
-            band = band + " && (" + owned + " || !(" + kept + "))";
-        }
+        StatusBand status = statusBand(rollup, statusField);
+        String owned = status.owned();
+        String band = status.kept()
+                            .isEmpty() ? status.band() : status.band() + " && (" + owned + " || !(" + status.kept() + "))";
         out.append("                if (")
            .append(band)
            .append(") {\n");
@@ -301,7 +291,7 @@ final class RollupAggregates {
         out.append("                    parent.")
            .append(statusField)
            .append(" = ")
-           .append(target)
+           .append(status.target())
            .append(";\n");
         out.append("                    derived.put(\"")
            .append(statusField)
@@ -315,7 +305,7 @@ final class RollupAggregates {
            .append(displacedField)
            .append(" == null) {\n");
         if (!whenFull.isEmpty() && !whenPartial.isEmpty()) {
-            appendFullFallsBackToPartial(out, statusField, whenFull, whenPartial);
+            appendFullFallsBackToPartial(out, statusField, whenFull, statusLiteral(rollup, whenPartial));
         } else {
             appendNoDisplacedStatusWarning(out, rollup, statusField);
         }
@@ -341,25 +331,158 @@ final class RollupAggregates {
     }
 
     /**
-     * The condition under which the parent's current status is one the roll-up leaves alone, or
-     * {@code ""} when the roll-up may take over any status: a {@code statusKeeps} entry, or - when the
-     * parent's lifecycle decides - a status no declared edge leads from into the status this sum moves
-     * it to. A status is compared by its number, so a {@code long} key compares as an {@code int} one.
+     * The Java conditions one status roll-up is decided by, shared by the recompute on a child's event
+     * and the take-over on the parent's own move (#9896).
+     *
+     * @param owned the parent holds one of the roll-up's own statuses
+     * @param band the sum puts the parent in the roll-up's band
+     * @param target the status the band moves the parent to
+     * @param kept the parent holds a status the roll-up leaves alone, or empty when it may take over
+     *        any
+     */
+    private record StatusBand(String owned, String band, String target, String kept) {
+    }
+
+    private static StatusBand statusBand(Map<String, Object> rollup, String statusField) {
+        String whenFull = strOrEmpty(rollup, "statusWhenFull");
+        String whenPartial = strOrEmpty(rollup, "statusWhenPartial");
+        String owned = ownedStatus(rollup, "parent", statusField);
+        String band;
+        String target;
+        if (whenPartial.isEmpty()) {
+            band = "sum.signum() > 0 && sum.compareTo(capacity) >= 0";
+            target = statusLiteral(rollup, whenFull);
+        } else if (whenFull.isEmpty()) {
+            band = "sum.signum() > 0 && sum.compareTo(capacity) < 0";
+            target = statusLiteral(rollup, whenPartial);
+        } else {
+            band = "sum.signum() > 0";
+            target = "sum.compareTo(capacity) >= 0 ? " + statusLiteral(rollup, whenFull) + " : " + statusLiteral(rollup, whenPartial);
+        }
+        return new StatusBand(owned, band, target, keptStatus(rollup, "parent." + statusField, whenFull, whenPartial));
+    }
+
+    /**
+     * Whether the owner's status is one of the roll-up's own - its {@code statusWhenFull} /
+     * {@code statusWhenPartial}.
+     */
+    private static String ownedStatus(Map<String, Object> rollup, String owner, String statusField) {
+        return owner + "." + statusField + " != null && ("
+                + Stream.of(strOrEmpty(rollup, "statusWhenFull"), strOrEmpty(rollup, "statusWhenPartial"))
+                        .filter(seed -> !seed.isEmpty())
+                        .map(seed -> statusIs(owner, statusField, seed))
+                        .collect(Collectors.joining(" || "))
+                + ")";
+    }
+
+    /**
+     * Renders the take-over half of a status roll-up for the handler on the parent's
+     * {@code "-statusMoved"} notice (#9896), whose {@code entity} is the parent row as it stood BEFORE
+     * an authored move of its status and whose {@code written} holds the status(es) that move wrote. A
+     * parent can hold money in a status the roll-up leaves alone - a {@code statusKeeps} entry, or a
+     * status its lifecycle leads no edge from into the roll-up's own - and an authored move of the
+     * parent out of it changes no child, so no child event recomputes it. Here the parent, moved out of
+     * such a status into one the roll-up may displace, is moved into the band its money puts it in, the
+     * status it now holds recorded as displaced, exactly as the first payment would have done.
+     *
+     * <p>
+     * Only that move is made, and only for a parent that LEFT a status the roll-up was kept from and
+     * still holds what the move wrote: a move out of one of the roll-up's own statuses (a paid invoice
+     * shipped) is the author's and stays - under a lifecycle the kept test alone reads the roll-up's
+     * own statuses as kept, so they are ruled out first -, a notice handled late or twice never undoes
+     * a later move, a parent already in one of the roll-up's statuses is left as it is (so the write
+     * settles after one step), and money leaving is a child event, handled by the recompute there.
+     *
+     * @param rollup the roll-up descriptor, a capacity sum with a status and at least one seed
+     * @param totals the variable holding the totals of the rows the roll-up's filter selects
+     * @return the Java source of the take-over block
+     */
+    static String renderStatusTakeOver(Map<String, Object> rollup, String totals) {
+        String statusField = str(rollup, "statusField");
+        String displacedField = str(rollup, "statusDisplacedField");
+        String capacityField = str(rollup, "capacityField");
+        StatusBand status = statusBand(rollup, statusField);
+        String keptBefore =
+                keptStatus(rollup, "entity." + statusField, strOrEmpty(rollup, "statusWhenFull"), strOrEmpty(rollup, "statusWhenPartial"));
+        if (keptBefore.isEmpty()) {
+            // A roll-up that keeps nothing never leaves money in a status it did not take over.
+            return "";
+        }
+        StringBuilder out = new StringBuilder(512);
+        out.append("        {\n");
+        out.append("            java.math.BigDecimal sum = ")
+           .append(totals)
+           .append(".sum(\"")
+           .append(str(rollup, "sumField"))
+           .append("\");\n");
+        out.append("            java.math.BigDecimal capacity = parent.")
+           .append(capacityField)
+           .append(" == null ? java.math.BigDecimal.ZERO : ")
+           .append(decimal(rollup, "capacityFieldType", "parent." + capacityField))
+           .append(";\n");
+        out.append("            if (parent.")
+           .append(statusField)
+           .append(" != null && java.util.Objects.equals(written(written, \"")
+           .append(statusField)
+           .append("\"), parent.")
+           .append(statusField)
+           .append(".longValue()) && !(")
+           .append(ownedStatus(rollup, "entity", statusField))
+           .append(") && ")
+           .append(keptBefore)
+           .append(" && ")
+           .append(status.band())
+           .append(" && !(")
+           .append(status.owned())
+           .append(") && !(")
+           .append(status.kept())
+           .append(")) {\n");
+        out.append("                parent.")
+           .append(displacedField)
+           .append(" = parent.")
+           .append(statusField)
+           .append(";\n");
+        out.append("                derived.put(\"")
+           .append(displacedField)
+           .append("\", parent.")
+           .append(displacedField)
+           .append(");\n");
+        out.append("                parent.")
+           .append(statusField)
+           .append(" = ")
+           .append(status.target())
+           .append(";\n");
+        out.append("                derived.put(\"")
+           .append(statusField)
+           .append("\", parent.")
+           .append(statusField)
+           .append(");\n");
+        out.append("                changed = true;\n");
+        out.append("            }\n");
+        out.append("        }\n");
+        return out.toString();
+    }
+
+    /**
+     * The condition under which the status judged is one the roll-up leaves alone, or {@code ""} when
+     * the roll-up may take over any status: a {@code statusKeeps} entry, or - when the parent's
+     * lifecycle decides - a status no declared edge leads from into the status this sum moves it to. A
+     * status is compared by its number, so a {@code long} key compares as an {@code int} one.
      *
      * @param rollup the roll-up descriptor
-     * @param statusField the parent status property
+     * @param subject the Java expression of the status judged: a status property, or a {@code Long}
      * @param whenFull the full-band seed id, or empty
      * @param whenPartial the partial-band seed id, or empty
      * @return the Java condition, or empty
      */
-    private static String keptStatus(Map<String, Object> rollup, String statusField, String whenFull, String whenPartial) {
+    private static String keptStatus(Map<String, Object> rollup, String subject, String whenFull, String whenPartial) {
         List<String> terms = new ArrayList<>();
         for (String kept : seeds(rollup, "statusKeeps")) {
-            terms.add(statusIs(statusField, kept));
+            terms.add(isStatus(subject, kept));
         }
         if ("true".equals(String.valueOf(rollup.get("statusFollowsLifecycle")))) {
-            String intoFull = anyStatus(statusField, seeds(rollup, "statusDisplacesFull"));
-            String intoPartial = anyStatus(statusField, seeds(rollup, "statusDisplacesPartial"));
+            String intoFull = anyStatus(subject, seeds(rollup, "statusDisplacesFull"));
+            String intoPartial = anyStatus(subject, seeds(rollup, "statusDisplacesPartial"));
             String displaceable;
             if (whenPartial.isEmpty()) {
                 displaceable = intoFull;
@@ -373,22 +496,38 @@ final class RollupAggregates {
         if (terms.isEmpty()) {
             return "";
         }
-        return "parent." + statusField + " != null && (" + String.join(" || ", terms) + ")";
+        return subject + " != null && (" + String.join(" || ", terms) + ")";
     }
 
-    /** Whether the parent's status is one of the seeds - {@code false} for none. */
-    private static String anyStatus(String statusField, List<String> seeds) {
+    /** Whether the status is one of the seeds - {@code false} for none. */
+    private static String anyStatus(String subject, List<String> seeds) {
         if (seeds.isEmpty()) {
             return "false";
         }
         return "(" + seeds.stream()
-                          .map(seed -> statusIs(statusField, seed))
+                          .map(seed -> isStatus(subject, seed))
                           .collect(Collectors.joining(" || "))
                 + ")";
     }
 
     private static String statusIs(String statusField, String seed) {
-        return "parent." + statusField + ".longValue() == " + seed + "L";
+        return statusIs("parent", statusField, seed);
+    }
+
+    private static String statusIs(String owner, String statusField, String seed) {
+        return isStatus(owner + "." + statusField, seed);
+    }
+
+    private static String isStatus(String subject, String seed) {
+        return subject + ".longValue() == " + seed + "L";
+    }
+
+    /**
+     * A seed id as a literal the status property takes (#9897): a {@code long} one for a status entity
+     * keyed by {@code long}, whose foreign key is a {@code Long} an {@code int} cannot be assigned to.
+     */
+    private static String statusLiteral(Map<String, Object> rollup, String seed) {
+        return "long".equals(str(rollup, "statusKeyType")) ? seed + "L" : seed;
     }
 
     /** The seed ids a descriptor key lists, or none. */
@@ -416,18 +555,18 @@ final class RollupAggregates {
      * @param out the Java source being built
      * @param statusField the parent status property
      * @param whenFull the full-band seed id
-     * @param whenPartial the partial-band seed id
+     * @param partialLiteral the partial-band seed, as the literal the status property takes
      */
-    private static void appendFullFallsBackToPartial(StringBuilder out, String statusField, String whenFull, String whenPartial) {
-        out.append("                        if (java.util.Objects.equals(parent.")
+    private static void appendFullFallsBackToPartial(StringBuilder out, String statusField, String whenFull, String partialLiteral) {
+        out.append("                        if (parent.")
            .append(statusField)
-           .append(", ")
-           .append(whenFull)
-           .append(")) {\n");
+           .append(" != null && ")
+           .append(statusIs(statusField, whenFull))
+           .append(") {\n");
         out.append("                            parent.")
            .append(statusField)
            .append(" = ")
-           .append(whenPartial)
+           .append(partialLiteral)
            .append(";\n");
         out.append("                            derived.put(\"")
            .append(statusField)
@@ -453,6 +592,393 @@ final class RollupAggregates {
            .append(", parent.")
            .append(statusField)
            .append(");\n");
+    }
+
+    /**
+     * The roll-ups that decide the parent's status together with this one (#9978): every status roll-up
+     * on its status relation, in declaration order, when there are two or more; empty otherwise.
+     *
+     * @param rollup the roll-up descriptor
+     * @return the member summaries
+     */
+    static List<Map<String, Object>> statusGroup(Map<String, Object> rollup) {
+        List<Map<String, Object>> members = new ArrayList<>();
+        if (rollup.get("statusGroup") instanceof List<?> list) {
+            for (Object member : list) {
+                if (member instanceof Map<?, ?> map) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> summary = (Map<String, Object>) map;
+                    members.add(summary);
+                }
+            }
+        }
+        return members;
+    }
+
+    /**
+     * The flag a handler raises when the sum of a roll-up of the status relation moved, so the status
+     * is decided again - and only then, as a lone roll-up moves it only when its sum moves.
+     *
+     * @param rollup a roll-up descriptor carrying {@code statusGroup}
+     * @return the Java variable name
+     */
+    private static String sumMovedVariable(Map<String, Object> rollup) {
+        return "sumMoved" + str(rollup, "statusField");
+    }
+
+    /**
+     * Declares the flag of {@link #sumMovedVariable}, ahead of the handler's aggregate blocks.
+     *
+     * @param rollup a roll-up descriptor carrying {@code statusGroup}
+     * @return the Java source of the declaration
+     */
+    static String renderStatusGroupFlag(Map<String, Object> rollup) {
+        return "        boolean " + sumMovedVariable(rollup) + " = false;\n";
+    }
+
+    /**
+     * Decides the status of a parent two or more roll-ups move (#9978), from the parent row alone:
+     * every roll-up's stored sum against its capacity, and the authored status they displaced. One
+     * displaced column serves the relation, so roll-ups that each moved the status on their own took
+     * each other's status over and recorded it as the one to restore - payments' Paid replaced by
+     * credit notes' Partially credited and back, the status whichever handler ran last. Decided from
+     * the row, the status is the same whatever order the events came in:
+     *
+     * <ul>
+     * <li>every roll-up whose sum is in its band and which does not leave the authored status alone
+     * ({@code statusKeeps}, or its lifecycle) proposes its status; a full band goes before a partial
+     * one, and among equals the roll-up declared first;</li>
+     * <li>the status the first proposal displaces is the authored one, recorded once; while a roll-up's
+     * status is held, the displaced column is the authored status, so the lifecycle and the kept
+     * statuses are judged on it;</li>
+     * <li>when no roll-up proposes, the authored status comes back - so when one roll-up hands the
+     * status back, another with money takes the parent over in the same recompute;</li>
+     * <li>a displaced column holding one of the roll-ups' own statuses - written before #9978, when
+     * they took each other's statuses over - is not an authored status, so it is cleared, never
+     * restored (#9985); with nothing displaced, a full status falls back to its roll-up's partial one
+     * as a lone roll-up's does (#8312).</li>
+     * </ul>
+     *
+     * <p>
+     * Two roll-ups may share a seed: the shared status stays while either sum puts the parent there.
+     * The handler holds the parent's row lock (#9893), so two roll-ups' events for one parent decide in
+     * turn, the second on the first's sum.
+     *
+     * @param rollup the descriptor of a roll-up of the handler that carries {@code statusGroup}
+     * @return the Java source of the decision, run when a sum of the handler moved
+     */
+    static String renderStatusGroup(Map<String, Object> rollup) {
+        List<Map<String, Object>> members = statusGroup(rollup);
+        String statusField = str(rollup, "statusField");
+        String displacedField = str(rollup, "statusDisplacedField");
+        StringBuilder out = new StringBuilder(2048);
+        out.append("        if (")
+           .append(sumMovedVariable(rollup))
+           .append(") {\n");
+        out.append("            // ")
+           .append(statusField)
+           .append(" is decided by the roll-ups ")
+           .append(memberNames(members))
+           .append(" together (#9978).\n");
+        appendStatusNow(out, members, statusField);
+        String seedsOf = anyStatus("statusDisplaced", groupSeeds(members));
+        out.append("            Long statusDisplaced = parent.")
+           .append(displacedField)
+           .append(" == null ? null : parent.")
+           .append(displacedField)
+           .append(".longValue();\n");
+        out.append("            if (statusDisplaced != null && ")
+           .append(seedsOf)
+           .append(") {\n");
+        out.append("                // A roll-up's own status is not the authored one (#9985): written before #9978, when the\n");
+        out.append("                // roll-ups took each other's statuses over. Cleared, never restored.\n");
+        out.append(
+                "                LOG.warn(\"Roll-up: [{}] recorded the roll-up-owned status [{}] as the status to restore - cleared\", entity.")
+           .append(str(rollup, "fkProperty"))
+           .append(", statusDisplaced);\n");
+        appendWrite(out, displacedField, "null", "                ");
+        out.append("                statusDisplaced = null;\n");
+        out.append("            }\n");
+        out.append("            Long statusBase = statusHeld ? statusDisplaced : statusNow;\n");
+        appendProposals(out, members, "statusBase", "");
+        out.append("            if (statusTarget != null) {\n");
+        out.append("                if (!statusHeld) {\n");
+        appendWrite(out, displacedField, "parent." + statusField, "                    ");
+        out.append("                }\n");
+        out.append("                if (!statusTarget.equals(statusNow)) {\n");
+        appendWrite(out, statusField, statusTargetLiteral(rollup), "                    ");
+        out.append("                }\n");
+        out.append("            } else if (statusHeld) {\n");
+        out.append("                if (statusDisplaced != null) {\n");
+        appendWrite(out, statusField, "parent." + displacedField, "                    ");
+        appendWrite(out, displacedField, "null", "                    ");
+        out.append("                } else {\n");
+        appendGroupFallback(out, rollup, members, statusField);
+        out.append("                }\n");
+        out.append("            }\n");
+        out.append("        }\n");
+        return out.toString();
+    }
+
+    /**
+     * The take-over of {@link #renderStatusTakeOver} for a parent two or more roll-ups move: on the
+     * parent's authored move out of a status one of them leaves alone, into a status none of them sets,
+     * the parent takes the status {@link #renderStatusGroup} decides - only while it still holds what
+     * the move wrote, and never after a move out of one of the roll-ups' own statuses, which is the
+     * author's.
+     *
+     * @param rollup the descriptor of a roll-up of the handler that carries {@code statusGroup}
+     * @return the Java source of the take-over
+     */
+    static String renderStatusGroupTakeOver(Map<String, Object> rollup) {
+        List<Map<String, Object>> members = statusGroup(rollup);
+        String statusField = str(rollup, "statusField");
+        String displacedField = str(rollup, "statusDisplacedField");
+        StringBuilder out = new StringBuilder(2048);
+        out.append("        {\n");
+        out.append("            // ")
+           .append(statusField)
+           .append(" is decided by the roll-ups ")
+           .append(memberNames(members))
+           .append(" together (#9978).\n");
+        appendStatusNow(out, members, statusField);
+        out.append("            if (statusNow != null && !statusHeld && statusNow.equals(written(written, \"")
+           .append(statusField)
+           .append("\")) && !(entity.")
+           .append(statusField)
+           .append(" != null && ")
+           .append(anyStatus("entity." + statusField, groupSeeds(members)))
+           .append(")) {\n");
+        out.append("                Long statusBase = statusNow;\n");
+        out.append("                boolean keptBefore = false;\n");
+        appendProposals(out, members, "statusBase", "entity." + statusField);
+        out.append("                if (keptBefore && statusTarget != null) {\n");
+        appendWrite(out, displacedField, "parent." + statusField, "                    ");
+        appendWrite(out, statusField, statusTargetLiteral(rollup), "                    ");
+        out.append("                }\n");
+        out.append("            }\n");
+        out.append("        }\n");
+        return out.toString();
+    }
+
+    /**
+     * Declares the status the parent holds, as a number, and whether it is one of the roll-ups' own.
+     */
+    private static void appendStatusNow(StringBuilder out, List<Map<String, Object>> members, String statusField) {
+        out.append("            Long statusNow = parent.")
+           .append(statusField)
+           .append(" == null ? null : parent.")
+           .append(statusField)
+           .append(".longValue();\n");
+        out.append("            boolean statusHeld = statusNow != null && ")
+           .append(anyStatus("statusNow", groupSeeds(members)))
+           .append(";\n");
+    }
+
+    /**
+     * Declares {@code statusTarget}: the status the roll-ups' sums propose against the base, a full
+     * band before a partial one, then the roll-up declared first. With a {@code before} subject, also
+     * raises {@code keptBefore} when a roll-up left that status alone.
+     *
+     * @param out the Java source being built
+     * @param members the roll-ups, in declaration order
+     * @param base the variable holding the authored status the proposals are judged against
+     * @param before the status the parent held before an authored move, or empty
+     */
+    private static void appendProposals(StringBuilder out, List<Map<String, Object>> members, String base, String before) {
+        String indent = before.isEmpty() ? "            " : "                ";
+        out.append(indent)
+           .append("Long statusTarget = null;\n");
+        out.append(indent)
+           .append("int statusRank = 0;\n");
+        for (Map<String, Object> member : members) {
+            String whenFull = strOrEmpty(member, "statusWhenFull");
+            String whenPartial = strOrEmpty(member, "statusWhenPartial");
+            String capacityField = str(member, "capacityField");
+            String countField = str(member, "countField");
+            out.append(indent)
+               .append("{\n");
+            out.append(indent)
+               .append("    // ")
+               .append(str(member, "name"))
+               .append("\n");
+            out.append(indent)
+               .append("    java.math.BigDecimal sum = parent.")
+               .append(countField)
+               .append(" == null ? java.math.BigDecimal.ZERO : ")
+               .append(decimal(member, "countFieldType", "parent." + countField))
+               .append(";\n");
+            out.append(indent)
+               .append("    java.math.BigDecimal capacity = parent.")
+               .append(capacityField)
+               .append(" == null ? java.math.BigDecimal.ZERO : ")
+               .append(decimal(member, "capacityFieldType", "parent." + capacityField))
+               .append(";\n");
+            if (!before.isEmpty()) {
+                String keptBefore = keptStatus(member, before, whenFull, whenPartial);
+                if (!keptBefore.isEmpty()) {
+                    out.append(indent)
+                       .append("    if (")
+                       .append(keptBefore)
+                       .append(") {\n");
+                    out.append(indent)
+                       .append("        keptBefore = true;\n");
+                    out.append(indent)
+                       .append("    }\n");
+                }
+            }
+            // A member already holding one of its own statuses moves between them freely, as a lone
+            // roll-up does: its lifecycle edge from the partial status into the full one starts at a
+            // status of its own, never at the authored one.
+            String kept = keptStatus(member, base, whenFull, whenPartial);
+            String free = kept.isEmpty() ? ""
+                    : " && (statusNow != null && " + anyStatus("statusNow", groupSeeds(List.of(member))) + " || !(" + kept + "))";
+            if (!whenFull.isEmpty() && !whenPartial.isEmpty()) {
+                out.append(indent)
+                   .append("    if (sum.signum() > 0")
+                   .append(free)
+                   .append(") {\n");
+                out.append(indent)
+                   .append("        if (sum.compareTo(capacity) >= 0) {\n");
+                appendPropose(out, indent + "            ", whenFull, 2);
+                out.append(indent)
+                   .append("        } else {\n");
+                appendPropose(out, indent + "            ", whenPartial, 1);
+                out.append(indent)
+                   .append("        }\n");
+                out.append(indent)
+                   .append("    }\n");
+            } else if (!whenFull.isEmpty()) {
+                out.append(indent)
+                   .append("    if (sum.signum() > 0 && sum.compareTo(capacity) >= 0")
+                   .append(free)
+                   .append(") {\n");
+                appendPropose(out, indent + "        ", whenFull, 2);
+                out.append(indent)
+                   .append("    }\n");
+            } else {
+                out.append(indent)
+                   .append("    if (sum.signum() > 0 && sum.compareTo(capacity) < 0")
+                   .append(free)
+                   .append(") {\n");
+                appendPropose(out, indent + "        ", whenPartial, 1);
+                out.append(indent)
+                   .append("    }\n");
+            }
+            out.append(indent)
+               .append("}\n");
+        }
+    }
+
+    /** Proposes the seed at the rank unless an earlier roll-up proposed at that rank or higher. */
+    private static void appendPropose(StringBuilder out, String indent, String seed, int rank) {
+        out.append(indent)
+           .append("if (statusRank < ")
+           .append(rank)
+           .append(") {\n");
+        out.append(indent)
+           .append("    statusTarget = ")
+           .append(seed)
+           .append("L;\n");
+        out.append(indent)
+           .append("    statusRank = ")
+           .append(rank)
+           .append(";\n");
+        out.append(indent)
+           .append("}\n");
+    }
+
+    /**
+     * Nothing displaced to restore at a zero sum: a full status falls back to the partial one of the
+     * first roll-up whose full status it is (#8312); a partial status of a roll-up with both seeds
+     * stays; any other is reported rather than guessed.
+     */
+    private static void appendGroupFallback(StringBuilder out, Map<String, Object> rollup, List<Map<String, Object>> members,
+            String statusField) {
+        String indent = "                    ";
+        Set<String> fulls = new LinkedHashSet<>();
+        Set<String> partials = new LinkedHashSet<>();
+        String opening = "";
+        for (Map<String, Object> member : members) {
+            String whenFull = strOrEmpty(member, "statusWhenFull");
+            String whenPartial = strOrEmpty(member, "statusWhenPartial");
+            if (whenFull.isEmpty() || whenPartial.isEmpty()) {
+                continue;
+            }
+            partials.add(whenPartial);
+            if (fulls.add(whenFull)) {
+                out.append(opening.isEmpty() ? indent : opening)
+                   .append("if (")
+                   .append(isStatus("statusNow", whenFull))
+                   .append(") {\n");
+                appendWrite(out, statusField, statusLiteral(rollup, whenPartial), indent + "    ");
+                opening = indent + "} else ";
+            }
+        }
+        partials.removeAll(fulls);
+        String warned = partials.isEmpty() ? "" : "if (!" + anyStatus("statusNow", new ArrayList<>(partials)) + ") ";
+        if (opening.isEmpty() && warned.isEmpty()) {
+            out.append(indent)
+               .append(noDisplacedStatusWarning(rollup, statusField));
+            return;
+        }
+        out.append(opening.isEmpty() ? indent : opening)
+           .append(warned)
+           .append("{\n");
+        out.append(indent)
+           .append("    ")
+           .append(noDisplacedStatusWarning(rollup, statusField));
+        out.append(indent)
+           .append("}\n");
+    }
+
+    private static String noDisplacedStatusWarning(Map<String, Object> rollup, String statusField) {
+        return "LOG.warn(\"Roll-up: [{}] holds the roll-up-owned status [{}] with nothing summed, but records no"
+                + " displaced status to restore - left as it is\", entity." + str(rollup, "fkProperty") + ", parent." + statusField
+                + ");\n";
+    }
+
+    /** Writes a parent property, as one derived column, and marks the parent changed. */
+    private static void appendWrite(StringBuilder out, String property, String value, String indent) {
+        out.append(indent)
+           .append("parent.")
+           .append(property)
+           .append(" = ")
+           .append(value)
+           .append(";\n");
+        out.append(indent)
+           .append("derived.put(\"")
+           .append(property)
+           .append("\", parent.")
+           .append(property)
+           .append(");\n");
+        out.append(indent)
+           .append("changed = true;\n");
+    }
+
+    /** The proposed status as the value the status property takes (#9897). */
+    private static String statusTargetLiteral(Map<String, Object> rollup) {
+        return "long".equals(str(rollup, "statusKeyType")) ? "statusTarget" : "statusTarget.intValue()";
+    }
+
+    /** Every seed of the roll-ups, in declaration order, without duplicates. */
+    private static List<String> groupSeeds(List<Map<String, Object>> members) {
+        Set<String> seeds = new LinkedHashSet<>();
+        for (Map<String, Object> member : members) {
+            for (String key : List.of("statusWhenFull", "statusWhenPartial")) {
+                String seed = strOrEmpty(member, key);
+                if (!seed.isEmpty()) {
+                    seeds.add(seed);
+                }
+            }
+        }
+        return new ArrayList<>(seeds);
+    }
+
+    private static String memberNames(List<Map<String, Object>> members) {
+        return members.stream()
+                      .map(member -> str(member, "name"))
+                      .collect(Collectors.joining(", ", "[", "]"));
     }
 
     /**

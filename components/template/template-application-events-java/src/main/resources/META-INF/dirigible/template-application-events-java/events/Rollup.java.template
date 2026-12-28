@@ -1,6 +1,7 @@
 package gen.events.${javaGenFolderName};
 
 import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
+import org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork;
 import org.eclipse.dirigible.sdk.component.Component;
 import org.eclipse.dirigible.sdk.log.Logger;
 import org.eclipse.dirigible.sdk.log.Logging;
@@ -8,7 +9,9 @@ import org.eclipse.dirigible.sdk.messaging.ListenerKind;
 import org.eclipse.dirigible.sdk.messaging.MessageHandler;
 import org.eclipse.dirigible.sdk.utils.Json;
 
+#if(!$onParent)
 import gen.${childGenFolder}.data.${javaChildPerspective}.${childEntity}Entity;
+#end
 import gen.${childGenFolder}.data.${javaChildPerspective}.${childEntity}Repository;
 import gen.${parentGenFolder}.data.${javaParentPerspective}.${parentEntity}Entity;
 import gen.${parentGenFolder}.data.${javaParentPerspective}.${parentEntity}Repository;
@@ -35,6 +38,16 @@ import gen.${parentGenFolder}.data.${javaParentPerspective}.${parentEntity}Repos
  * The write itself is TARGETED (updateDerived persists only the recomputed columns), so a concurrent user
  * write to any other column of the parent cannot be reverted by this recompute - the same lost-update
  * shape fixed for the trigger write-back in #6226 and the workflow setters/writers in #6306.
+#if($onParent)
+ *
+ * This handler listens on the ${parentEntity}'s OWN "${topicSuffix}" notice (#9896), which its repository
+ * records with every authored move of the status, carrying the row as it stood BEFORE the move and the
+ * status(es) the move wrote. A parent that leaves a status the roll-up was kept from - with the money
+ * still in it - changes no child, so the child's handlers never run for it: here it is taken over when
+ * its money puts it in the roll-up's band, and only while it still holds what that move wrote, so a
+ * notice handled late or twice never undoes a later move. A move out of the roll-up's own statuses is
+ * the author's and stays; money leaving is a child event.
+#end
  */
 @Component("${javaGenFolderName}_${className}")
 public class ${className} implements MessageHandler {
@@ -43,7 +56,11 @@ public class ${className} implements MessageHandler {
 
     @Override
     public String destination() {
+#if($onParent)
+        return "${projectName}-${parentPerspective}-${parentEntity}${topicSuffix}";
+#else
         return "${childProject}-${childPerspective}-${childEntity}${topicSuffix}";
+#end
     }
 
     @Override
@@ -53,12 +70,43 @@ public class ${className} implements MessageHandler {
 
     @Override
     public void onMessage(String message) {
-        ${childEntity}Entity entity = Json.parse(message, ${childEntity}Entity.class);
-        if (entity == null || entity.${fkProperty} == null) {
+#if($onParent)
+        Moved moved = Json.parse(message, Moved.class);
+        if (moved == null || moved.before == null || moved.before.${payloadKey} == null) {
             return;
         }
+        UnitOfWork.callRetryingDeadlock(() -> {
+            takeOver(moved.before, moved.written);
+            return null;
+        });
+    }
+
+    /** The "${topicSuffix}" notice: the ${parentEntity} row before the move, and the status(es) it wrote. */
+    static final class Moved {
+
+        ${parentEntity}Entity before;
+
+        java.util.Map<String, Object> written;
+    }
+
+    /** The status the move wrote into the property, as a number, or {@code null} when it wrote none. */
+    private static Long written(java.util.Map<String, Object> written, String property) {
+        Object value = written == null ? null : written.get(property);
+        return value instanceof Number number ? number.longValue() : null;
+    }
+
+    /**
+     * Takes the ${parentEntity} over as one unit of work, under a lock on its row taken before it is read:
+     * a writer moving the row in that window - a second transition, which locks the row it moves - waits
+     * for this write, or this read waits for it and judges the row as stored. Safe to repeat: once the
+     * status is the roll-up's, or once the row has moved on from what the move wrote, nothing is written.
+     *
+     * @param entity the ${parentEntity} row as it stood before the move
+     * @param written the status(es) the move wrote
+     */
+    private static void takeOver(${parentEntity}Entity entity, java.util.Map<String, Object> written) {
         ${parentEntity}Repository parents = new ${parentEntity}Repository();
-        ${parentEntity}Entity parent = parents.findById(entity.${fkProperty});
+        ${parentEntity}Entity parent = parents.lockAndFind(entity.${payloadKey});
         if (parent == null) {
             return;
         }
@@ -66,9 +114,44 @@ public class ${className} implements MessageHandler {
         java.util.Map<String, Object> derived = new java.util.LinkedHashMap<>();
 ${aggregateBlock}
         if (changed) {
-            parents.updateDerived(entity.${fkProperty}, derived);
+            parents.updateDerived(entity.${payloadKey}, derived);
         }
     }
+#else
+        ${childEntity}Entity entity = Json.parse(message, ${childEntity}Entity.class);
+        if (entity == null || entity.${payloadKey} == null) {
+            return;
+        }
+        UnitOfWork.callRetryingDeadlock(() -> {
+            recompute(entity);
+            return null;
+        });
+    }
+
+    /**
+     * Recomputes the ${parentEntity}'s roll-up column(s) as one unit of work, under a lock on the
+     * ${parentEntity} row taken before it is read (#9893). A writer that moves the row in that window - a
+     * transition voiding it, which locks the row it moves - waits for the recompute, or the recompute
+     * waits for it and reads the moved row: a status the roll-up must leave alone is judged on the row
+     * as stored, never on one read before a void committed. Safe to repeat: it builds what it writes
+     * from what it reads inside the unit.
+     *
+     * @param entity the ${childEntity} row the event carries, which names the ${parentEntity}
+     */
+    private static void recompute(${childEntity}Entity entity) {
+        ${parentEntity}Repository parents = new ${parentEntity}Repository();
+        ${parentEntity}Entity parent = parents.lockAndFind(entity.${payloadKey});
+        if (parent == null) {
+            return;
+        }
+        boolean changed = false;
+        java.util.Map<String, Object> derived = new java.util.LinkedHashMap<>();
+${aggregateBlock}
+        if (changed) {
+            parents.updateDerived(entity.${payloadKey}, derived);
+        }
+    }
+#end
 
     @Override
     public void onError(String error) {

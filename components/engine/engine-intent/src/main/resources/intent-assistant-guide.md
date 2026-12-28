@@ -6638,6 +6638,10 @@ payment is deleted or arrives, whether a transition or a process step voided it,
 `balance` keep following the payments. With a `lifecycle:` on the parent that has an edge into
 `statusWhenFull` or `statusWhenPartial`, the roll-up moves only along such an edge and needs no list;
 a lifecycle with no edge into those two restricts nothing, so it does not protect a void either.
+Money a kept status holds is not lost: when a transition or a process step moves the parent OUT of a
+kept status into one the roll-up may move from (issuing a prepaid draft, reopening a void), the parent
+takes `statusWhenFull` / `statusWhenPartial` at once. A move out of those two (a paid order shipped)
+stays as the author made it.
 Generate warns about a transition into a status the roll-up would take over. Either seed may be left out:
 naming only `statusWhenFull` (or only `statusWhenPartial`) makes the roll-up own just that band, and a
 sum outside it gives the status back as a zero sum does; naming neither is refused. Declare no
@@ -6650,6 +6654,16 @@ rollups:
       capacity: total, balance: balance, status: Status, statusWhenFull: 7, statusWhenPartial: 6,
       statusKeeps: [9] }   # 9 = VOIDED: a payment change never un-voids the invoice
 ```
+
+Two or more roll-ups may move one status relation: payments and credit notes on one invoice status,
+each with seeds of its own, or sharing one (Settled by a full payment or a full credit). They decide the
+status together from the parent row:
+- a roll-up whose sum is full goes before one whose sum is partial;
+- among equals, the roll-up listed first wins;
+- when none is in its band, the status the invoice had before them comes back.
+
+List the roll-ups in the order they should win. `statusKeeps` names statuses the authors set, never
+another roll-up's.
 
 **Latest child value (`op: latest`).** Keeps `field` equal to the `of` value of the **most-recent**
 child row - the row with the greatest `by` date/timestamp. Use it to mirror a latest child onto its

@@ -11,6 +11,7 @@ package org.eclipse.dirigible.components.intent.generator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Map;
@@ -305,6 +306,28 @@ class GlueSettersTest {
         assertFalse(failed.containsKey("rollupDisplacedStatus"), "the kept status is written over the roll-up's: " + failed);
         assertEquals("DisplacedStatus", setter(keeps, "TenantProvisioningRestart").get("rollupDisplacedStatus"),
                 "a status the roll-up still takes over goes where it restores from");
+    }
+
+    /**
+     * Where two roll-ups decide the status together (#9978), a step writing one of their own statuses
+     * writes the status itself: the column the roll-ups restore from holds only an authored status. A
+     * step writing an authored status still goes there.
+     */
+    @Test
+    void aStatusSetterWritingAStatusTwoRollupsDecideWritesTheStatusItself() {
+        String twoRollups =
+                YAML.replace("- { name: paid, type: decimal }",
+                        "- { name: paid, type: decimal }\n      - { name: refunded, type: decimal }")
+                    .replace("\nprocesses:\n",
+                            "\n  - { name: appRefunded, entity: Charge, via: application, field: refunded, op: sum, of: amount,\n"
+                                    + "      capacity: fee, status: Status, statusWhenFull: 2, statusWhenPartial: 8 }\nprocesses:\n");
+        assertTrue(twoRollups.contains("appRefunded") && twoRollups.contains("name: refunded"), twoRollups);
+
+        Map<String, Object> restart = setter(twoRollups, "TenantProvisioningRestart");
+        assertFalse(restart.containsKey("rollupDisplacedStatus"), "Status 2 is the refunds' own status: " + restart);
+        Map<String, Object> failed = setter(twoRollups, "TenantProvisioningMarkFailed");
+        assertEquals("DisplacedStatus", failed.get("rollupDisplacedStatus"), "an authored status goes where they restore from");
+        assertEquals("5, 4, 2, 8", failed.get("rollupOwnedStatuses"));
     }
 
     @Test

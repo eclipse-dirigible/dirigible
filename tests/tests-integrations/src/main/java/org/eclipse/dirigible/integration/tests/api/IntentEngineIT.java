@@ -2888,8 +2888,8 @@ class IntentEngineIT extends IntegrationTest {
                 "the create-side rollup listener should be generated");
         assertTrue(onCreate.contains("@Component") && onCreate.contains("return \"intent-test-Loan-Loan\""),
                 "the create listener (self-describing @Component) binds the child's base topic via destination()");
-        assertTrue(onCreate.contains("MemberEntity parent = parents.findById(entity.Member)"),
-                "it should load the parent via the child's FK");
+        assertTrue(onCreate.contains("MemberEntity parent = parents.lockAndFind(entity.Member)"),
+                "it should load the parent via the child's FK, under the parent's row lock (#9893)");
         assertTrue(
                 onCreate.contains("new LoanRepository().totals(Criteria.create().eq(\"Member\", entity.Member), java.util.List.of())")
                         && onCreate.contains("int count = (int) totals.count();") && onCreate.contains("parent.LoanCount = count"),
@@ -2964,7 +2964,7 @@ class IntentEngineIT extends IntegrationTest {
             String handler = codeOf("gen/events/billing/BillPaymentBillRollup" + variant + ".java");
             assertTrue(
                     handler.contains("parent.DisplacedStatus = parent.Status;") && handler.contains(
-                            "} else if (java.util.Objects.equals(parent.Status, 2) || java.util.Objects.equals(parent.Status, 1)) {")
+                            "} else if (parent.Status != null && (parent.Status.longValue() == 2L || parent.Status.longValue() == 1L)) {")
                             && handler.contains("parent.Status = parent.DisplacedStatus;")
                             && handler.contains("derived.put(\"DisplacedStatus\", null);"),
                     variant + " must snapshot the displaced status on the way in and restore it when the sum is back at zero");

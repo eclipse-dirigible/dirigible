@@ -893,6 +893,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
     private static List<Map<String, Object>> buildRollups(IntentModel model, Map<String, EntityIntent> byName,
             Map<String, String> compositionParents, IntentSettings settings, IntentGenerationContext context) {
         List<Map<String, Object>> rollups = new ArrayList<>();
+        Map<String, List<StatusGroupMember>> statusGroups = new LinkedHashMap<>();
         for (RollupIntent rollup : model.getRollups()) {
             if (rollup.getName() == null || rollup.getName()
                                                   .isBlank()) {
@@ -1090,6 +1091,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // either says something, so every other roll-up renders as before.
             EntityIntent statusParent = crossModelChild ? byName.get(rollup.getParent()) : crossModelParent ? null : parent;
             if (withStatus) {
+                // A status entity keyed by long makes the status a Long (#9897): the seeds are then
+                // written as long literals, so the handler compiles and its comparisons hold.
+                IntentEntities.putLongKey(base, "statusKeyType",
+                        statusKeySqlType(model, context, byName, statusParent, rollup.getStatus()));
                 putStatusRestrictions(base, rollup, statusParent);
                 RollupStatusSupport.advisories(model, statusParent, rollup)
                                    .forEach(advisory -> {
@@ -1120,6 +1125,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // rolling up through the same relation are two different handlers, and one class name for
             // both would have the pipeline write one over the other.
             String className = (crossModelChild ? IntentNaming.pascalIdentifier(rollup.getModel()) : "") + rollup.getEntity() + fkProperty;
+            int firstEntry = rollups.size();
             rollups.add(rollupEntry(base, className + "RollupOnCreate", ""));
             // EVERY op recomputes on update, not just sum / latest: a line edit changes the sum (or which
             // row is latest, or its value), and an edit that RE-PARENTS a child - the ordinary way a child
@@ -1144,8 +1150,97 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             if (!filter.isEmpty()) {
                 rollups.add(rollupEntry(base, className + "RollupOnTransition", "-transitioned"));
             }
+            // A parent can hold money in a status the roll-up leaves alone (#9883): a statusKeeps entry, or
+            // one its lifecycle leads no edge from into the roll-up's own. An authored move of the PARENT
+            // out of such a status changes no child, so the child's handlers never ran and the parent kept
+            // that status until the next payment (#9896). The parent's repository announces every
+            // authored move of the status on "-statusMoved" with the row as it stood before
+            // (EdmIntentGenerator.keptRollupStatusProperties), and this handler takes the parent over
+            // when the status it left was one the roll-up was kept from - only then: a move out of the
+            // roll-up's own statuses (a paid invoice shipped) is the author's, and money leaving is a
+            // child event. A roll-up that keeps nothing never leaves money behind, so it has no handler.
+            if (withStatus && statusParent != null && RollupStatusSupport.keepsAStatus(statusParent, rollup) && !(base.get("statusWhenFull")
+                                                                                                                      .toString()
+                                                                                                                      .isEmpty()
+                    && base.get("statusWhenPartial")
+                           .toString()
+                           .isEmpty())) {
+                FieldIntent parentKey = IntentEntities.primaryKeyOf(statusParent);
+                Map<String, Object> onParent = new LinkedHashMap<>(base);
+                onParent.put("onParent", true);
+                onParent.put("parentKey", parentKey == null ? "Id" : IntentNaming.pascalCase(parentKey.getName()));
+                rollups.add(rollupEntry(onParent, className + "RollupOnParentMove", "-statusMoved"));
+            }
+            if (withStatus && statusParent != null && !(base.get("statusWhenFull")
+                                                            .toString()
+                                                            .isEmpty()
+                    && base.get("statusWhenPartial")
+                           .toString()
+                           .isEmpty())) {
+                statusGroups.computeIfAbsent(statusParent.getName() + "." + base.get("statusField"), ignored -> new ArrayList<>())
+                            .add(new StatusGroupMember(statusGroupMember(rollup, base),
+                                    new ArrayList<>(rollups.subList(firstEntry, rollups.size()))));
+            }
         }
+        putStatusGroups(statusGroups);
         return rollups;
+    }
+
+    /**
+     * A status roll-up of a local parent: what the others on its status relation read of it, and the
+     * handler entries it was generated into.
+     *
+     * @param summary the roll-up's part of the status decision ({@link #statusGroupMember})
+     * @param entries the handler descriptors of the roll-up
+     */
+    private record StatusGroupMember(Map<String, Object> summary, List<Map<String, Object>> entries) {
+    }
+
+    /**
+     * Two or more roll-ups that move ONE status relation of one parent decide its status together
+     * (#9978): each handler of each of them carries {@code statusGroup}, every roll-up of the relation
+     * in declaration order, and the emitter decides the status from the parent row - every roll-up's
+     * stored sum against its capacity, and the authored status they displaced - instead of each moving
+     * it on its own. Payments and credit notes on one invoice each took the other's status over and
+     * recorded it as the one to restore, so the status was whichever handler ran last. A relation one
+     * roll-up moves carries nothing, so its handlers render as before.
+     *
+     * @param statusGroups the status roll-ups, by local parent and status relation
+     */
+    private static void putStatusGroups(Map<String, List<StatusGroupMember>> statusGroups) {
+        for (List<StatusGroupMember> members : statusGroups.values()) {
+            if (members.size() < 2) {
+                continue;
+            }
+            List<Map<String, Object>> summaries = members.stream()
+                                                         .map(StatusGroupMember::summary)
+                                                         .toList();
+            for (StatusGroupMember member : members) {
+                for (Map<String, Object> entry : member.entries()) {
+                    entry.put("statusGroup", summaries);
+                }
+            }
+        }
+    }
+
+    /**
+     * What the status decision reads of one roll-up: its name, the parent columns holding its sum and
+     * its capacity (with their integral types), its seeds and the statuses it leaves alone.
+     *
+     * @param rollup the roll-up
+     * @param base its descriptor
+     * @return the summary
+     */
+    private static Map<String, Object> statusGroupMember(RollupIntent rollup, Map<String, Object> base) {
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("name", rollup.getName());
+        for (String key : List.of("countField", "countFieldType", "capacityField", "capacityFieldType", "statusWhenFull",
+                "statusWhenPartial", "statusKeeps", "statusFollowsLifecycle", "statusDisplacesFull", "statusDisplacesPartial")) {
+            if (base.containsKey(key)) {
+                summary.put(key, base.get(key));
+            }
+        }
+        return summary;
     }
 
     /**
@@ -7626,7 +7721,11 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
                         assignment.relation() ? rollupOwnedStatuses(model, byName, setter.writtenEntity(), assignment.field()) : List.of();
                 // ...unless every such roll-up leaves the status this step writes alone (#9883): a void the
                 // roll-up must not undo is the row's status at once, not the one restored at a zero sum.
-                if (!owned.isEmpty() && !rollupsLeaveAlone(model, byName, setter.writtenEntity(), assignment.field(), assignment.value())) {
+                // ...nor when two or more roll-ups decide the status together and the step writes one of their
+                // own statuses (#9978): that is not the authored status to restore, which may hold only an
+                // authored one - written there, the next recompute would clear it.
+                if (!owned.isEmpty() && !rollupsLeaveAlone(model, byName, setter.writtenEntity(), assignment.field(), assignment.value())
+                        && !writesAGroupSeed(model, byName, setter.writtenEntity(), assignment.field(), assignment.value(), owned)) {
                     entry.put("rollupStatus", assignment.field());
                     entry.put("rollupDisplacedStatus", IntentNaming.displacedStatusProperty(assignment.field()));
                     entry.put("rollupOwnedStatuses", String.join(", ", owned));
@@ -7696,6 +7795,17 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         return listeners;
     }
 
+    /**
+     * The SQL type of the key the parent's status relation references - a cross-model target's as its
+     * owner model types it - or {@code null} when the relation does not resolve (the parser reports
+     * it).
+     */
+    private static String statusKeySqlType(IntentModel model, IntentGenerationContext context, Map<String, EntityIntent> byName,
+            EntityIntent parent, String status) {
+        RelationIntent relation = parent == null ? null : toOneRelation(parent, status);
+        return relation == null ? null : CrossModelSupport.keySqlType(relation, model, byName, context);
+    }
+
     /** The statuses a roll-up's status move leaves alone - see {@link RollupStatusSupport}. */
     private static void putStatusRestrictions(Map<String, Object> base, RollupIntent rollup, EntityIntent parent) {
         List<String> keeps = seeds(rollup.getStatusKeeps());
@@ -7756,6 +7866,15 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         List<RollupIntent> rollups = rollupsDriving(model, byName, entity, statusProperty);
         return !rollups.isEmpty() && rollups.stream()
                                             .allMatch(rollup -> RollupStatusSupport.leavesAlone(byName.get(entity), rollup, status));
+    }
+
+    /**
+     * Whether the value is a status of the roll-ups on the relation while two or more of them decide it
+     * together (#9978).
+     */
+    private static boolean writesAGroupSeed(IntentModel model, Map<String, EntityIntent> byName, String entity, String statusProperty,
+            String value, List<String> owned) {
+        return value != null && owned.contains(value.trim()) && rollupsDriving(model, byName, entity, statusProperty).size() > 1;
     }
 
     /** The capacity roll-ups that set the given status relation of the entity. */

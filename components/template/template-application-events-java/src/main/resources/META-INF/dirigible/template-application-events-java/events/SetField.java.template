@@ -110,10 +110,13 @@ public class ${className} implements JavaDelegate {
         // once the sum is back at zero. This step's status is the one the row would hold if it were not
         // settled, so it goes there. Written over ${rollupStatus}, it took the status from the roll-up for
         // good: a paid document read unpaid again, and only a later change of the sum could put it back.
+        // Compared by number (#9897): a status entity keyed by long makes the status a Long, which is
+        // never equal to an int seed.
         ${writtenEntity}Entity current = ${writeRepository}.findOne(${writeKey})
                                            .orElse(null);
-        String statusColumn = current != null && java.util.Arrays.asList(${rollupOwnedStatuses})
-                                                                  .contains(current.${rollupStatus})
+        String statusColumn = current != null && current.${rollupStatus} != null
+                && java.util.stream.LongStream.of(${rollupOwnedStatuses})
+                                              .anyMatch(owned -> owned == current.${rollupStatus}.longValue())
                 ? "${rollupDisplacedStatus}"
                 : "${rollupStatus}";
 #else

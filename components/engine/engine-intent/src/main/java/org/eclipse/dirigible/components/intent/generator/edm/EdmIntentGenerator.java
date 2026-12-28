@@ -39,6 +39,7 @@ import org.eclipse.dirigible.components.intent.generator.CreateItemsSupport;
 import org.eclipse.dirigible.components.intent.generator.WrittenTexts;
 import org.eclipse.dirigible.components.intent.generator.ExportSupport;
 import org.eclipse.dirigible.components.intent.generator.GlueIntentGenerator;
+import org.eclipse.dirigible.components.intent.generator.RollupStatusSupport;
 import org.eclipse.dirigible.components.intent.generator.CaptureSupport;
 import org.eclipse.dirigible.components.intent.generator.capture.CaptureIntentGenerator;
 import org.eclipse.dirigible.components.intent.generator.ImportSupport;
@@ -247,6 +248,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
         Set<String> normalisingLedgers = ExportSupport.normalisingLedgers(model);
         Set<String> languageLedgers = ExportSupport.languageLedgers(model);
         Map<String, List<String>> displacedStatuses = displacedStatusProperties(model, byName);
+        Map<String, List<String>> keptFromRollups = keptRollupStatusProperties(model, byName);
         Map<String, Set<String>> rollupTargets = rollupTargetProperties(model, byName);
         Map<String, Set<String>> systemBackReferences = systemBackReferences(model, byName);
         Map<String, Map<String, RollupIntent>> measuredBalances = measuredBalanceProperties(model, byName);
@@ -1006,6 +1008,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             List<Map<String, Object>> checkMaps =
                     buildChecks(entity, entities, model.getAggregates(), byName, compositionParents, crossModelLookup(context, usesByAlias),
                             systemStatusTargets.getOrDefault(entity.getName(), Set.of()), usesByAlias.keySet());
+            typeRejectedStatuses(properties, checkMaps);
             if (!checkMaps.isEmpty()) {
                 // Declarative validations. A List, so it lives only in the .model twin (the scalar-only
                 // .edm XML skips it via the Iterable guard), consumed by the DAO/REST templates.
@@ -1022,6 +1025,14 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             buildRoundTo(entity, entityMap, properties, byName, compositionParents, crossModelLookup(context, usesByAlias));
             // Dates that follow another date plus a number of days until the user edits them (#9210).
             buildFollows(entity, entityMap, properties, byName, compositionParents, crossModelLookup(context, usesByAlias));
+            typeDisplacedStatuses(properties, displacedStatuses.getOrDefault(name, List.of()));
+            // The status relations a roll-up keeps a status of (#9896): the repository announces every
+            // authored move of them with the row as it stood before, so the roll-up can take a parent over
+            // that leaves a status it was kept from.
+            List<String> keptStatuses = keptFromRollups.getOrDefault(name, List.of());
+            if (!keptStatuses.isEmpty()) {
+                entityMap.put("rollupStatuses", String.join(",", keptStatuses));
+            }
             entityMap.put("properties", properties);
             entityList.add(entityMap);
             builtByName.put(name, entityMap);
@@ -2484,6 +2495,30 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
     }
 
     /**
+     * The status properties of each LOCAL parent that a capacity roll-up keeps a status of - a
+     * {@code statusKeeps} entry or a restricting lifecycle (#9896), by parent entity name: the parents
+     * whose authored status moves the roll-up must hear about. One entry per status relation.
+     */
+    private static Map<String, List<String>> keptRollupStatusProperties(IntentModel model, Map<String, EntityIntent> byName) {
+        Map<String, List<String>> byParent = new LinkedHashMap<>();
+        for (RollupIntent rollup : model.getRollups()) {
+            if (!"sum".equals(rollup.getOp()) || !notBlank(rollup.getCapacity()) || !notBlank(rollup.getStatus())) {
+                continue;
+            }
+            String parentName = localRollupParent(rollup, byName);
+            if (parentName == null || !RollupStatusSupport.keepsAStatus(byName.get(parentName), rollup)) {
+                continue;
+            }
+            List<String> statuses = byParent.computeIfAbsent(parentName, ignored -> new ArrayList<>());
+            String statusProperty = IntentNaming.pascalCase(rollup.getStatus());
+            if (!statuses.contains(statusProperty)) {
+                statuses.add(statusProperty);
+            }
+        }
+        return byParent;
+    }
+
+    /**
      * The fields of each LOCAL parent that a roll-up writes, by parent entity name (#8442): its
      * {@code field:} (every op) and, for a capacity sum, its {@code balance:} - the columns the roll-up
      * handler's {@code updateDerived} maintains. They are derived, so they are read-only whether or not
@@ -2588,6 +2623,51 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             parentName = via == null || notBlank(via.getModel()) ? null : via.getTo();
         }
         return parentName != null && byName.containsKey(parentName) ? parentName : null;
+    }
+
+    /**
+     * Writes the status an aggregate guard's {@code outcome: reject} files the record with as a literal
+     * of the status key's type (#9897): with a status entity keyed by {@code long} the status is a
+     * {@code Long}, which an {@code int} literal cannot be assigned to - the repository did not
+     * compile, and with it the whole client-Java batch. Read off the status relation's own foreign key
+     * once the relations are built, so a cross-model status target is typed as its owner model types
+     * it.
+     */
+    private static void typeRejectedStatuses(List<Map<String, Object>> properties, List<Map<String, Object>> checks) {
+        for (Map<String, Object> check : checks) {
+            if ("reject".equals(check.get("outcome"))
+                    && "BIGINT".equals(dataTypeOf(properties, String.valueOf(check.get("statusProperty"))))) {
+                check.put("statusValue", check.get("statusValue") + "L");
+            }
+        }
+    }
+
+    /** The data type of the named property, or {@code null} when the entity has none of that name. */
+    private static Object dataTypeOf(List<Map<String, Object>> properties, String name) {
+        return properties.stream()
+                         .filter(property -> name.equals(property.get("name")))
+                         .map(property -> property.get("dataType"))
+                         .findFirst()
+                         .orElse(null);
+    }
+
+    /**
+     * Gives each displaced-status column the type of the status key it holds (#9897): the roll-up
+     * copies the status into it and back, so a status entity keyed by {@code long} needs a
+     * {@code BIGINT} column - an {@code INTEGER} one made the roll-up handler fail to compile, and with
+     * it the whole client-Java batch. Read off the status relation's own foreign key once the relations
+     * are built, so a cross-model status target is typed as its owner model types it.
+     */
+    private static void typeDisplacedStatuses(List<Map<String, Object>> properties, List<String> statusProperties) {
+        for (String statusProperty : statusProperties) {
+            if (!"BIGINT".equals(dataTypeOf(properties, statusProperty))) {
+                continue;
+            }
+            String displaced = IntentNaming.displacedStatusProperty(statusProperty);
+            properties.stream()
+                      .filter(property -> displaced.equals(property.get("name")))
+                      .forEach(property -> property.put("dataType", "BIGINT"));
+        }
     }
 
     /**
