@@ -10,11 +10,13 @@
 package org.eclipse.dirigible.components.engine.bpm.flowable.delegate;
 
 import java.util.List;
+import java.util.Optional;
 
 import org.eclipse.dirigible.components.engine.bpm.flowable.config.RowWaits;
 import org.flowable.bpmn.model.Event;
 import org.flowable.bpmn.model.FlowElement;
 import org.flowable.bpmn.model.MessageEventDefinition;
+import org.flowable.bpmn.model.ReceiveTask;
 import org.flowable.common.engine.impl.interceptor.CommandContext;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.impl.cfg.ProcessEngineConfigurationImpl;
@@ -22,6 +24,7 @@ import org.flowable.engine.impl.event.EventDefinitionExpressionUtil;
 import org.flowable.engine.impl.persistence.entity.ExecutionEntity;
 import org.flowable.engine.impl.util.CommandContextUtil;
 import org.flowable.engine.impl.util.JobUtil;
+import org.flowable.engine.impl.util.ProcessDefinitionUtil;
 import org.flowable.job.service.JobService;
 import org.flowable.job.service.impl.persistence.entity.JobEntity;
 import org.springframework.stereotype.Component;
@@ -51,6 +54,9 @@ import org.springframework.stereotype.Component;
  * person completed a task is not an answer to what the process asks after it - only a message kept
  * since the process left its previous user task counts.</li>
  * </ul>
+ * <p>
+ * A receive task that names a message ({@link ReceiveTaskMessages}) carries the same listeners to
+ * the same effect.
  */
 @Component(EarlyMessages.BEAN_NAME)
 public class EarlyMessages {
@@ -119,7 +125,15 @@ public class EarlyMessages {
                 }
             }
         }
+        if (element instanceof ReceiveTask receiveTask) {
+            Optional<String> name =
+                    ReceiveTaskMessages.messageNameOf(receiveTask, ProcessDefinitionUtil.getBpmnModel(execution.getProcessDefinitionId()));
+            if (name.isPresent()) {
+                return name.get();
+            }
+        }
         throw new IllegalStateException("The " + BEAN_NAME + " listener is bound to [" + execution.getCurrentActivityId()
-                + "] of process definition [" + execution.getProcessDefinitionId() + "], which is not a message catch event");
+                + "] of process definition [" + execution.getProcessDefinitionId()
+                + "], which is neither a message catch event nor a receive task that names a message");
     }
 }

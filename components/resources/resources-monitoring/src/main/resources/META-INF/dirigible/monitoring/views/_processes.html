@@ -54,7 +54,11 @@
             <template x-for="instance in state.visibleInstances" :key="instance.id">
               <tr x-h-table-row data-hoverable="true" class="cursor-pointer"
                   :data-state="state.selectedId === instance.id ? 'selected' : ''" @click="state.select(instance)">
-                <td x-h-table-cell x-text="titleOf(instance)"></td>
+                <td x-h-table-cell>
+                  <span x-text="titleOf(instance)"></span>
+                  <span x-show="instance.nothingToWaitFor" x-h-badge data-variant="warning"
+                        x-text="T('monitoring:processes.nothingToWaitFor', 'Does not end')"></span>
+                </td>
                 <td x-h-table-cell x-text="instance.businessKey || ''"></td>
                 <td x-h-table-cell x-text="startedText(instance)"></td>
               </tr>
@@ -114,6 +118,9 @@
               </div>
             </template>
           </div>
+
+          <div x-show="state.selected.nothingToWaitFor" x-cloak class="p-3 text-sm"
+               x-text="T('monitoring:processes.nothingToWaitForHint', 'Every path of this instance has ended, but the instance stayed open. Nothing is left in it to wait for, so it never ends by itself.')"></div>
 
           <div x-show="state.actionResult" x-cloak class="px-3 pb-2">
             <span x-h-badge :data-variant="state.actionResult ? state.actionResult.variant : 'outline'"

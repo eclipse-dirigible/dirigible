@@ -162,7 +162,8 @@ class BpmTenantSuspension implements TenantSuspensionParticipant {
      * passed over, and one that was being started by a step is in the next listing. Not covered is what
      * neither a job nor a user task's completion runs: an instance being started whose first step runs
      * in the start itself is seen by nobody before it is committed, which may be after this has ended,
-     * and one that a message moves on holds nothing meanwhile, so its step can run twice.
+     * and one that a message to a catch event moves on holds nothing meanwhile, so its step can run
+     * twice.
      *
      * @throws IllegalStateException when a step has not ended in time; what was suspended until then
      *         stays so, and repeating the call goes on

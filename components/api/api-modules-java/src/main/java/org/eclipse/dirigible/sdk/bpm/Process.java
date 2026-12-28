@@ -130,11 +130,12 @@ public final class Process {
     }
 
     /**
-     * Delivers a message event with payload variables to all process instances waiting on a matching
-     * intermediate-message catch event. The execution is resumed transactionally.
+     * Delivers a message with payload variables to the process instance waiting for it: at a message
+     * event, or at a receive task that names the message ({@code messageRef}). The execution is resumed
+     * transactionally.
      *
      * @param processInstanceId the instance to correlate the message on
-     * @param messageName the message name declared by the catch event
+     * @param messageName the name of the message the event or the receive task refers to
      * @param variables the variables to deliver with the message
      * @throws IllegalArgumentException the expected miss - the instance has ended, is outside the
      *         current tenant, or is not waiting on a message with this name. Any other runtime
@@ -151,7 +152,8 @@ public final class Process {
      * on it the moment it is armed. A message is kept only until the instance completes a user task:
      * what arrived before a person acted does not resume a wait the process reaches after it. The catch
      * event consumes a kept message only when it carries the platform's {@code EarlyMessages} execution
-     * listeners, as every catch event of an intent {@code wait} step does.
+     * listeners, as every catch event of an intent {@code wait} step does. A receive task that names
+     * the message does the same with the same listeners.
      *
      * @param processInstanceId the instance to deliver the message to
      * @param messageName the message name declared by the catch event

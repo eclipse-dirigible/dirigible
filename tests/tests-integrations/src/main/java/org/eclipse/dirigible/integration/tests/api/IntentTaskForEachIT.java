@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.integration.tests.api;
 
 import static io.restassured.RestAssured.given;
+import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.lessThan;
@@ -169,11 +170,28 @@ class IntentTaskForEachIT extends IntegrationTest {
                                                  .statusCode(200)
                                                  .body("approve.answered", equalTo(1))
                                                  .body("approve.asked", equalTo(3)));
+        assertTheProcessRunsAsItIsWritten(instance);
 
         complete(task(order, "Approve", "assignee", SECOND), "approve", SECOND);
         assertDecision(other, "approve");
         assertUndecided(silent);
         assertState(order, equalTo("approved"));
+    }
+
+    /** One of the tasks has ended, which must not look like an instance left open (#9899). */
+    private void assertTheProcessRunsAsItIsWritten(String instance) {
+        restAssuredExecutor.execute(() -> {
+            given().when()
+                   .get("/services/bpm/bpm-processes/instances")
+                   .then()
+                   .statusCode(200)
+                   .body("find { it.id == '" + instance + "' }.nothingToWaitFor", equalTo(false));
+            given().when()
+                   .get("/services/ide/problems")
+                   .then()
+                   .statusCode(200)
+                   .body("findAll { it.category == 'Process' }", empty());
+        });
     }
 
     private void oneRefusalRefusesIt(int admin, int second) {

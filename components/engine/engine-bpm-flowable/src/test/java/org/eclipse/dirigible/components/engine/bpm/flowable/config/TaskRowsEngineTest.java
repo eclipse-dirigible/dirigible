@@ -20,6 +20,7 @@ import static org.mockito.Mockito.when;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -34,7 +35,10 @@ import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.engine.bpm.flowable.dto.ActivityStatusData;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService;
+import org.eclipse.dirigible.components.engine.bpm.flowable.shape.BpmnShapeCorrections;
+import org.eclipse.dirigible.components.engine.bpm.flowable.shape.BpmnShapes;
 import org.eclipse.dirigible.repository.api.IRepository;
+import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
@@ -143,11 +147,14 @@ class TaskRowsEngineTest {
         configuration.setCustomPreVariableTypes(List.of(new SimpleCollectionVariableType()));
         TaskCompletionLock.register(configuration);
         TaskRowsAnswers.register(configuration);
+        MultiInstanceFailedJobCommandFactory.register(configuration);
+        BpmnShapeCorrections.register(configuration);
         engine = configuration.buildProcessEngine();
         deploy("two", process("two", false, "approve:count:2", "reject:count:1"));
         deploy("everybody", process("everybody", false, "*:percent:100", null));
         deploy("half", process("half", false, "approve:percent:50", null));
         deploy("inOrder", process("inOrder", true, "approve:count:2", "reject:count:1"));
+        deploy("beside", besideAFailingStep(process("beside", false, "approve:count:2", "reject:count:1")));
 
         Tenant tenant = mock(Tenant.class);
         when(tenant.getId()).thenReturn(TENANT_ID);
@@ -296,6 +303,97 @@ class TaskRowsEngineTest {
 
         assertEquals(1, status.answered);
         assertEquals(4, status.asked);
+    }
+
+    /** Asking per row is no shape the engine runs wrongly, although the tasks are beside each other. */
+    @Test
+    void nothingIsReportedAboutTheProcess() {
+        for (String key : List.of("two", "inOrder")) {
+            BpmnModel model = engine.getRepositoryService()
+                                    .getBpmnModel(engine.getRepositoryService()
+                                                        .createProcessDefinitionQuery()
+                                                        .processDefinitionKey(key)
+                                                        .singleResult()
+                                                        .getId());
+            assertEquals(List.of(), BpmnShapes.check("/orders/approval.bpmn", model));
+        }
+    }
+
+    /**
+     * The tasks that ended or were withdrawn do not make the instance look like one left open (#9899).
+     */
+    @Test
+    void anInstanceIsNeverTakenForOneThatDoesNotEnd() {
+        for (String key : List.of("two", "inOrder")) {
+            ProcessInstance instance = start(key, people("ann", "bob", "cid"));
+            assertWaits(instance);
+            answer(instance, "ann", "approve");
+            assertWaits(instance);
+            answer(instance, "bob", "approve");
+            assertEquals("activate", engine.getTaskService()
+                                           .createTaskQuery()
+                                           .processInstanceId(instance.getId())
+                                           .singleResult()
+                                           .getTaskDefinitionKey());
+            assertWaits(instance);
+        }
+    }
+
+    private static void assertWaits(ProcessInstance instance) {
+        assertEquals(Set.of(), provider.getProcessInstancesWithNothingToWaitFor(List.of(instance)));
+    }
+
+    /** A failed item is set active again (#9900), which is not an answer and not an open task. */
+    @Test
+    void theFailedItemsOfAnotherStepDoNotCountAsAnswers() {
+        ProcessInstance instance = start("beside", people("ann", "bob", "cid"));
+        for (int attempt = 0; attempt < 3; attempt++) {
+            engine.getManagementService()
+                  .createTimerJobQuery()
+                  .processInstanceId(instance.getId())
+                  .list()
+                  .forEach(timer -> engine.getManagementService()
+                                          .moveTimerToExecutableJob(timer.getId()));
+            engine.getManagementService()
+                  .createJobQuery()
+                  .processInstanceId(instance.getId())
+                  .list()
+                  .forEach(job -> assertThrows(RuntimeException.class, () -> engine.getManagementService()
+                                                                                   .executeJob(job.getId())));
+        }
+        answer(instance, "ann", "approve");
+
+        Map<String, ActivityStatusData> statuses = provider.getProcessInstanceActiveActivityIds(instance.getId());
+        assertEquals(1, statuses.get("approve").answered);
+        assertEquals(3, statuses.get("approve").asked);
+        assertEquals(0, statuses.get("approve").negative);
+        assertEquals(3, statuses.get("notify").negative);
+        assertEquals(0, statuses.get("notify").positive);
+
+        answer(instance, "bob", "approve");
+        assertEquals(List.of(TaskRows.COMPLETE), DECIDED);
+        assertWaits(instance);
+    }
+
+    /** Fails for every row. */
+    public static class Refused implements JavaDelegate {
+
+        @Override
+        public void execute(DelegateExecution execution) {
+            throw new IllegalStateException("refused");
+        }
+    }
+
+    /** Beside the task, an asynchronous step that fails for each row. */
+    private static String besideAFailingStep(String process) {
+        String step =
+                """
+                        <serviceTask id="notify" flowable:async="true" flowable:class="REFUSED">
+                          <multiInstanceLoopCharacteristics isSequential="false" flowable:collection="${approveRows}" flowable:elementVariable="row"/>
+                        </serviceTask>
+                        <sequenceFlow id="f2b" sourceRef="rows" targetRef="notify"></sequenceFlow>
+                        """;
+        return process.replace("</process>", step.replace("REFUSED", Refused.class.getName()) + "</process>");
     }
 
     @Test

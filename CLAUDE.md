@@ -34,6 +34,7 @@ Area-specific guidance. **Read the file before changing anything in the area it 
 | [`tenants.md`](.claude/docs/tenants.md) | `core-tenants`, tenant resolution/selection, `security-oauth2`, tenant configuration |
 | [`document-templates.md`](.claude/docs/document-templates.md) | `parsers/document`, `engine-document`, `.print` templates, PDF rendering |
 | [`messaging.md`](.claude/docs/messaging.md) | `engine-listeners` broker config, `ide-messaging-monitoring`, messaging perspective |
+| [`process-engine.md`](.claude/docs/process-engine.md) | `engine-bpm-flowable`: how a running process handles errors, timers and messages, a correction of the engine's behaviour |
 | [`java-debugger.md`](.claude/docs/java-debugger.md) | `ide-java-debug`, `view-java-debug`, debug glyphs in `editor-monaco` |
 | [`native-apps.md`](.claude/docs/native-apps.md) | `engine-native-apps` |
 | [`keeping-master-green.md`](.claude/docs/keeping-master-green.md) | adding or changing any `*IT` / `*Test`, running an IT on PostgreSQL locally, or fixing a red master / nightly |

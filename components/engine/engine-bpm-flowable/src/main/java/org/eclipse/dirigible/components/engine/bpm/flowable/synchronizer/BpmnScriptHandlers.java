@@ -9,8 +9,6 @@
  */
 package org.eclipse.dirigible.components.engine.bpm.flowable.synchronizer;
 
-import java.io.ByteArrayInputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -18,7 +16,6 @@ import java.util.Set;
 
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.DirigibleCallDelegate;
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.DirigibleTaskListener;
-import org.flowable.bpmn.converter.BpmnXMLConverter;
 import org.flowable.bpmn.model.BpmnModel;
 import org.flowable.bpmn.model.FieldExtension;
 import org.flowable.bpmn.model.FlowElement;
@@ -27,9 +24,6 @@ import org.flowable.bpmn.model.ImplementationType;
 import org.flowable.bpmn.model.Process;
 import org.flowable.bpmn.model.ServiceTask;
 import org.flowable.bpmn.model.UserTask;
-import org.flowable.common.engine.impl.util.io.InputStreamSource;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Finds the script handler a process definition runs, which only the JavaScript engine can run
@@ -37,8 +31,6 @@ import org.slf4j.LoggerFactory;
  * delegate expression or by class - with the script in its {@code handler} field.
  */
 final class BpmnScriptHandlers {
-
-    private static final Logger logger = LoggerFactory.getLogger(BpmnScriptHandlers.class);
 
     private static final String HANDLER_FIELD = "handler";
 
@@ -58,12 +50,9 @@ final class BpmnScriptHandlers {
      *         when the definition runs no script, or cannot be read - the deployment reports that
      */
     static Optional<String> find(String location, String content) {
-        BpmnModel model;
-        try {
-            model = new BpmnXMLConverter().convertToBpmnModel(
-                    new InputStreamSource(new ByteArrayInputStream(content.getBytes(StandardCharsets.UTF_8))), false, true);
-        } catch (RuntimeException ex) {
-            logger.debug("BPMN [{}] could not be read for its script handlers", location, ex);
+        BpmnModel model = BpmnModels.read(location, content)
+                                    .orElse(null);
+        if (model == null) {
             return Optional.empty();
         }
         for (Process process : model.getProcesses()) {
