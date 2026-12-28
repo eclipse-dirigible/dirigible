@@ -38,6 +38,7 @@ import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.engine.bpm.BpmProvider;
 import org.eclipse.dirigible.components.engine.bpm.flowable.TaskService;
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.EarlyMessages;
+import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.ReceiveTaskMessages;
 import org.eclipse.dirigible.components.engine.bpm.flowable.dto.ActivityStatusData;
 import org.eclipse.dirigible.components.engine.bpm.flowable.dto.ProcessLabelKeys;
 import org.eclipse.dirigible.repository.api.IRepository;
@@ -590,6 +591,10 @@ public class BpmProviderFlowable implements BpmProvider {
      * tenant scope, a mis-generated message name) instead of meeting a NullPointerException.
      *
      * <p>
+     * A receive task that names the message ({@code messageRef}) takes it as a catch event does
+     * (#9904): see {@link ReceiveTaskMessages}. A subscription is asked first.
+     *
+     * <p>
      * The message records who resumed the process ({@link #movedBy()}, issue #9695), so the steps that
      * follow - an asynchronous one, a timer, a retry - act for that user, in their language, and not
      * for whoever completed the last task before the wait. It records no {@link #COMPLETED_BY_PREFIX}
@@ -613,16 +618,22 @@ public class BpmProviderFlowable implements BpmProvider {
                                             .executionTenantId(getTenantId())
                                             .singleResult();
 
-        if (execution == null) {
-            throw new IllegalArgumentException("Process instance with id [" + processInstanceId
-                    + "] is not waiting on a message event with name [" + messageName + "]");
-        }
-
         Map<String, Object> received = new HashMap<>();
         if (variables != null) {
             received.putAll(variables);
         }
         received.putAll(movedBy());
+        if (execution == null) {
+            // A receive task has no subscription: it is found by the message it names (#9904).
+            boolean taken = processEngine.getManagementService()
+                                         .executeCommand(
+                                                 command -> ReceiveTaskMessages.receive(command, processInstanceId, messageName, received));
+            if (!taken) {
+                throw new IllegalArgumentException("Process instance with id [" + processInstanceId
+                        + "] is not waiting on a message event with name [" + messageName + "]");
+            }
+            return;
+        }
         runtimeService.messageEventReceived(messageName, execution.getId(), received);
     }
 
