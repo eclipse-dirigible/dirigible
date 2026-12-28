@@ -94,7 +94,7 @@ class BackgroundDispatcherTest {
 
     @Test
     void theEntriesBehindARefusedOneAreLeftToTheRelayAndTheNextHandOffGoesOn() throws InterruptedException {
-        dispatcher = new BackgroundDispatcher(tenantContext, event -> {
+        dispatcher = new BackgroundDispatcher(tenantContext, (event, relayTakesOverAt) -> {
             if ("a2".equals(event.id())) {
                 return false;
             }
@@ -189,7 +189,7 @@ class BackgroundDispatcherTest {
             }
         });
         List<Tenant> sentIn = Collections.synchronizedList(new ArrayList<>());
-        dispatcher = new BackgroundDispatcher(tenantContext, event -> {
+        dispatcher = new BackgroundDispatcher(tenantContext, (event, relayTakesOverAt) -> {
             sentIn.add(scope.get());
             return delivered.add(event.id());
         });
@@ -217,7 +217,7 @@ class BackgroundDispatcherTest {
         assertThat(delivered).doesNotContain("queued", "after-the-stop");
     }
 
-    private boolean deliverWhenTheBrokerAnswers(PendingEvent event) {
+    private boolean deliverWhenTheBrokerAnswers(PendingEvent event, Instant relayTakesOverAt) {
         firstReachedBroker.countDown();
         try {
             if (!brokerAnswers.await(WAIT_SECONDS, TimeUnit.SECONDS)) {
