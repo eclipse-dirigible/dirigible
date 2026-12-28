@@ -20,7 +20,6 @@ import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.data.store.java.store.JavaEntityStore;
 import org.eclipse.dirigible.components.database.TenantSchemaTable;
-import org.eclipse.dirigible.database.sql.DataType;
 import org.eclipse.dirigible.database.sql.SqlFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -53,6 +52,12 @@ class RegisterLocks implements TenantSchemaTable {
     static final int NAME_MAX_LENGTH = 255;
 
     private static final String QUOTED_TABLE = quoted(TABLE_NAME);
+
+    /**
+     * A constant statement, as every statement of this table: the names in it are the platform's own.
+     */
+    private static final String CREATE =
+            "CREATE TABLE " + QUOTED_TABLE + " (" + quoted(COLUMN_NAME) + " VARCHAR(" + NAME_MAX_LENGTH + ") NOT NULL PRIMARY KEY)";
 
     private static final String SELECT =
             "SELECT " + quoted(COLUMN_NAME) + " FROM " + QUOTED_TABLE + " WHERE " + quoted(COLUMN_NAME) + " = ?";
@@ -121,12 +126,7 @@ class RegisterLocks implements TenantSchemaTable {
                       .existsTable(connection, TABLE_NAME)) {
             return;
         }
-        String sql = SqlFactory.getNative(connection)
-                               .create()
-                               .table(QUOTED_TABLE)
-                               .column(quoted(COLUMN_NAME), DataType.VARCHAR, true, false, false, "(" + NAME_MAX_LENGTH + ")")
-                               .build();
-        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+        try (PreparedStatement statement = connection.prepareStatement(CREATE)) {
             statement.executeUpdate();
         } catch (SQLException ex) {
             if (SqlFactory.getNative(connection)
