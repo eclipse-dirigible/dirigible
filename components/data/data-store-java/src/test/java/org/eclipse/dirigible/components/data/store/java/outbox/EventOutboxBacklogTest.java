@@ -288,13 +288,13 @@ class EventOutboxBacklogTest {
         EventOutbox outbox = instance();
         recordAsJob(outbox, List.of("poison", "one", "two")).dispatch();
 
+        // The two that were sent are cleared together, after the second.
         await(() -> {
             outbox.relay();
-            return published.size() == 2;
+            return count() == 1;
         });
 
         assertThat(published).containsExactly("one", "two");
-        assertThat(count()).isEqualTo(1);
     }
 
     @Test
@@ -310,20 +310,77 @@ class EventOutboxBacklogTest {
         // Five seconds' worth, of which the writing thread has one.
         EventOutbox.Batch batch = record(outbox, payloads(1000));
         Thread relay = new Thread(() -> {
-            for (int i = 0; i < 40; i++) {
+            while (!isOutboxEmpty()) {
                 outbox.relay();
                 sleep(50);
             }
         });
+        relay.setDaemon(true);
         relay.start();
         batch.dispatch();
 
-        relay.join();
-        await(this::isOutboxEmpty);
+        relay.join(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+        assertThat(isOutboxEmpty()).isTrue();
         assertThat(senders).contains(Thread.currentThread());
         assertThat(senders.stream()
                           .distinct()).hasSizeGreaterThan(1);
         assertThat(published).containsExactlyElementsOf(payloads(1000));
+    }
+
+    @Test
+    void anEntryTheGracePeriodRunsOutForWhileItIsSentIsNotSentTwice() throws Exception {
+        CountDownLatch answers = new CountDownLatch(1);
+        Thread writer = holdUpAHandOffPastItsGracePeriod(answers, () -> {
+        });
+
+        answers.countDown();
+        writer.join();
+        await(this::isOutboxEmpty);
+
+        assertThat(published).containsExactly("one", "two");
+    }
+
+    @Test
+    void anEntryTheHandOffCouldNotSendIsSentByTheRelayThatWaitedForIt() throws Exception {
+        CountDownLatch answers = new CountDownLatch(1);
+        Thread writer = holdUpAHandOffPastItsGracePeriod(answers, () -> {
+            throw new IllegalStateException("refused");
+        });
+
+        answers.countDown();
+        writer.join();
+        await(this::isOutboxEmpty);
+
+        assertThat(published).containsExactly("one", "two");
+    }
+
+    /**
+     * Has a write hand over two events, the first of which the broker answers only on the latch, and
+     * returns once the relay has claimed both.
+     */
+    private Thread holdUpAHandOffPastItsGracePeriod(CountDownLatch answers, Runnable answer) throws InterruptedException {
+        DirigibleConfig.EVENT_OUTBOX_RELAY_GRACE_SECONDS.setStringValue("1");
+        EventOutbox outbox = instance();
+        EventOutbox.Batch batch = record(outbox, List.of("one", "two"));
+        CountDownLatch sending = new CountDownLatch(1);
+        Thread writer = new Thread(batch::dispatch);
+        broker = payload -> {
+            if (Thread.currentThread() == writer) {
+                sending.countDown();
+                awaitLatch(answers);
+                answer.run();
+            }
+        };
+        writer.start();
+        awaitLatch(sending);
+        await(() -> {
+            outbox.relay();
+            return claimed() == 2;
+        });
+        // Time for a relay that does not wait to send them.
+        sleep(300);
+        assertThat(published).isEmpty();
+        return writer;
     }
 
     private static List<String> payloads(int count) {
@@ -387,9 +444,17 @@ class EventOutboxBacklogTest {
     }
 
     private int count() {
+        return count("1 = 1");
+    }
+
+    private int claimed() {
+        return count("EVENT_ATTEMPTS > 0");
+    }
+
+    private int count(String condition) {
         try (Connection connection = h2Connection();
                 Statement statement = connection.createStatement();
-                ResultSet resultSet = statement.executeQuery("SELECT COUNT(*) FROM \"DIRIGIBLE_EVENT_OUTBOX\"")) {
+                ResultSet resultSet = statement.executeQuery("SELECT COUNT(*) FROM \"DIRIGIBLE_EVENT_OUTBOX\" WHERE " + condition)) {
             resultSet.next();
             return resultSet.getInt(1);
         } catch (SQLException ex) {
