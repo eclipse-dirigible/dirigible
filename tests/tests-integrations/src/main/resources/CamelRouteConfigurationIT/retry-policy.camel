@@ -1,0 +1,26 @@
+- routeConfiguration:
+    id: CamelRouteConfigurationITRetryPolicy
+    onException:
+      - onException:
+          exception:
+            - java.io.IOException
+          redeliveryPolicy:
+            maximumRedeliveries: "3"
+            redeliveryDelay: "0"
+          handled:
+            constant: "true"
+          steps:
+            - setBody:
+                constant: Recovered by the shared policy
+- route:
+    id: CamelRouteConfigurationITRoute
+    routeConfigurationId: CamelRouteConfigurationITRetryPolicy
+    from:
+      uri: platform-http
+      parameters:
+        path: CamelRouteConfigurationITRoute
+        httpMethodRestrict: GET
+      steps:
+        - throwException:
+            exceptionType: java.io.IOException
+            message: The backend is unavailable
