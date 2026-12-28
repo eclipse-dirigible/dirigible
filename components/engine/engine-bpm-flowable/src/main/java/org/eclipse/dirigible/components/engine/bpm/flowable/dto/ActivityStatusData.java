@@ -15,10 +15,10 @@ public class ActivityStatusData {
 
     public int negative;
 
-    /** How many people have answered a step that asks one task per row; 0 for any other step. */
+    /** How many have answered a step that asks or waits once per row; 0 for any other step. */
     public int answered;
 
-    /** How many people a step that asks one task per row asks; 0 for any other step. */
+    /** How many a step that asks or waits once per row asks; 0 for any other step. */
     public int asked;
 
 }

@@ -140,8 +140,11 @@ public class IntentDiagramGlueIT extends UserInterfaceIntegrationTest {
               - name: FineHandling
                 trigger: { onCreate: Fine }
                 steps:
-                  - { name: declarations, kind: forEach, args: { rows: Declaration, step: annotate, next: close } }
+                  - { name: declarations, kind: forEach, args: { rows: Declaration, step: annotate, next: replies } }
                   - { name: annotate, kind: serviceTask, args: { setField: note, value: checked, next: join } }
+                  - { name: replies, kind: wait, args: { forEach: Declaration, onCreate: Notice, via: Fine, match: { note: note },
+                      completeWhen: any, timeout: { after: P3D, then: nudge }, next: close } }
+                  - { name: nudge, kind: serviceTask, args: { setField: note, value: nudged, next: join } }
                   - { name: close, kind: serviceTask, args: { setField: resolution, value: closed, next: end } }
             """;
 
@@ -192,6 +195,10 @@ public class IntentDiagramGlueIT extends UserInterfaceIntegrationTest {
         // The chain a process runs once per row says of which entity (#9891).
         diagramDrew(PROCESS_DIAGRAM, "each Declaration");
         diagramDrew(PROCESS_DIAGRAM, "annotate");
+        // So does a wait that waits once per row, with what reminds of one.
+        diagramDrew(PROCESS_DIAGRAM, "replies");
+        diagramDrew(PROCESS_DIAGRAM, "timeout P3D");
+        diagramDrew(PROCESS_DIAGRAM, "nudge");
     }
 
     /**

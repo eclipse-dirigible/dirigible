@@ -1,0 +1,112 @@
+package gen.events.${javaGenFolderName};
+
+import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
+import org.eclipse.dirigible.sdk.bpm.ProcessStamps;
+import org.eclipse.dirigible.sdk.bpm.RowWaits;
+import org.eclipse.dirigible.sdk.component.Component;
+import org.eclipse.dirigible.sdk.log.Logger;
+import org.eclipse.dirigible.sdk.log.Logging;
+import org.eclipse.dirigible.sdk.messaging.ListenerKind;
+import org.eclipse.dirigible.sdk.messaging.MessageHandler;
+import org.eclipse.dirigible.sdk.utils.Json;
+
+import gen.${javaGenFolderName}.data.${javaEventPerspective}.${eventEntity}Entity;
+import gen.${javaGenFolderName}.data.${javaParentPerspective}.${parentEntity}Entity;
+import gen.${javaGenFolderName}.data.${javaParentPerspective}.${parentEntity}Repository;
+#if($rowEntity != $eventEntity)
+import gen.${javaGenFolderName}.data.${javaRowPerspective}.${rowEntity}Entity;
+#end
+import gen.${javaGenFolderName}.data.${javaRowPerspective}.${rowEntity}Repository;
+
+/**
+ * Counts a ${eventEntity} as the answer of the party it names, when the ${process} process waits for
+ * that party in step "${step}".
+ *
+ * Generated from the intent wait step - do not edit; it is re-generated with the application. The
+ * record is found through ${viaFkProperty}, and its instance through the stamp of this process. The
+ * ${rowEntity} rows of that record naming the same party say who answered: none, and the event is not
+ * an answer to this request. The platform counts a party once, however many events it sends, and keeps
+ * an answer for an instance that has not reached the step yet.
+ * Fail-soft by design: no stamp, or an instance that has ended, is a no-op, never an error. An answer
+ * that could not be counted for any other reason is logged with its cause, because the process goes on
+ * waiting for a party that has answered.
+ *
+ * Self-describing MessageHandler (strong-interface style): the destination/kind come from the
+ * interface, not an annotation; @Component makes it a managed bean.
+ */
+@Component("${javaGenFolderName}_${className}Wait")
+public class ${className}Wait implements MessageHandler {
+
+    private static final Logger LOG = Logging.getLogger("gen.events.${javaGenFolderName}.${className}Wait");
+
+    @Override
+    public String destination() {
+        return "${projectName}-${eventPerspective}-${eventEntity}${topicSuffix}";
+    }
+
+    @Override
+    public ListenerKind kind() {
+        return ListenerKind.TOPIC;
+    }
+
+    @Override
+    public void onMessage(String message) {
+        ${eventEntity}Entity entity = Json.parse(message, ${eventEntity}Entity.class);
+        if (entity == null) {
+            return;
+        }
+#if(${guardExpression} != "true")
+        if (!(${guardExpression})) {
+            return;
+        }
+#end
+        if (entity.${viaFkProperty} == null#foreach($m in $matches) || entity.${m.eventProperty} == null#end) {
+            return;
+        }
+        ${parentEntity}Entity carrier = new ${parentEntity}Repository().findById(entity.${viaFkProperty});
+        if (carrier == null) {
+            return;
+        }
+        // This process's own instance. The ProcessId fallback covers records stamped before ProcessIds
+        // existed, where the single column is all there is - for them the old reading was also the only
+        // possible one.
+        String instance = ProcessStamps.idFor(carrier.ProcessIds, "${process}");
+        if (instance == null && (carrier.ProcessIds == null || carrier.ProcessIds.isBlank())) {
+            instance = carrier.ProcessId;
+        }
+        if (instance == null || instance.isBlank()) {
+            return;
+        }
+        java.util.List<Number> rows = new java.util.ArrayList<>();
+        for (${rowEntity}Entity row : new ${rowEntity}Repository().findAll(Criteria.create()
+                                                                                   .eq("${rowFkProperty}", entity.${viaFkProperty})#foreach($m in $matches)
+
+                                                                                   .eq("${m.rowProperty}", entity.${m.eventProperty})#end
+
+                                                                                   .orderByAsc("${rowKeyProperty}"))) {
+            rows.add(row.${rowKeyProperty});
+        }
+        if (rows.isEmpty()) {
+            return;
+        }
+        try {
+            if (RowWaits.deliver(instance, "${variablePrefix}", rows)) {
+                LOG.debug("${process} instance [{}]: ${eventEntity} [{}] answers for ${rowEntity} {} in \"${step}\"", instance,
+                        entity.${eventKeyProperty}, rows);
+            }
+        } catch (IllegalArgumentException ended) {
+            // The one expected miss: the instance is no longer running, which the platform reports with
+            // exactly this type.
+            LOG.debug("${process} instance [{}] is not running - ${eventEntity} [{}] is not for it", instance, entity.${eventKeyProperty},
+                    ended);
+        } catch (RuntimeException failed) {
+            LOG.warn("Could not count ${eventEntity} [{}] in \"${step}\" of ${process} instance [{}] - it is still waiting for this answer",
+                    entity.${eventKeyProperty}, instance, failed);
+        }
+    }
+
+    @Override
+    public void onError(String error) {
+        LOG.error("Wait ${className}: the listener on [{}] failed - [{}]", destination(), error);
+    }
+}

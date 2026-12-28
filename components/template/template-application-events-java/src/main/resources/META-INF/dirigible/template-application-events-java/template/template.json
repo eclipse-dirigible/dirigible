@@ -96,6 +96,34 @@
             "collection": "rowFlows"
         },
         {
+            "location": "/template-application-events-java/events/RowWaitRows.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{handler}}.java",
+            "engine": "velocity",
+            "collection": "rowWaits"
+        },
+        {
+            "location": "/template-application-events-java/events/RowWait.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{className}}Wait.java",
+            "engine": "velocity",
+            "collection": "rowWaits"
+        },
+        {
+            "location": "/template-application-events-java/events/RowFlowDeleted.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{deletedHandler}}.java",
+            "engine": "velocity",
+            "collection": "rowWaits"
+        },
+        {
+            "location": "/template-application-events-java/events/RowFlowOpen.java.template",
+            "action": "generate",
+            "rename": "gen/events/{{javaGenFolderName}}/{{openHandler}}.java",
+            "engine": "velocity",
+            "collection": "rowWaitReminders"
+        },
+        {
             "location": "/template-application-events-java/events/TimerLoader.java.template",
             "action": "generate",
             "rename": "gen/events/{{javaGenFolderName}}/{{handler}}.java",

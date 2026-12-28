@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.flowable.bpmn.model.MultiInstanceLoopCharacteristics;
 import org.flowable.bpmn.model.Process;
@@ -162,16 +163,23 @@ public class RowFlows {
         return !name.startsWith("__") && name.endsWith(TaskRows.rowsVariable(""));
     }
 
-    private static SubProcess subProcessOf(DelegateExecution execution, String step) {
+    static SubProcess subProcessOf(DelegateExecution execution, String step) {
         Process process = ProcessDefinitionUtil.getProcess(execution.getProcessDefinitionId());
+        return findSubProcess(process, step).orElseThrow(
+                () -> new IllegalStateException("Process [" + process.getId() + "] runs no flow per row for step [" + step + "]"));
+    }
+
+    /**
+     * The subprocess a step runs once per row, found by the element variable it hands each row; empty
+     * for a definition deployed before the step existed or was given its name.
+     */
+    static Optional<SubProcess> findSubProcess(Process process, String step) {
         return process.findFlowElementsOfType(SubProcess.class, true)
                       .stream()
                       .filter(subProcess -> subProcess.getLoopCharacteristics() != null
                               && (step + ROW_SUFFIX).equals(subProcess.getLoopCharacteristics()
                                                                       .getElementVariable()))
-                      .findFirst()
-                      .orElseThrow(() -> new IllegalStateException(
-                              "Process [" + process.getId() + "] runs no flow per row for step [" + step + "]"));
+                      .findFirst();
     }
 
     private static List<UserTask> userTasks(SubProcess subProcess) {

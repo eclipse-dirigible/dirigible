@@ -51,6 +51,7 @@ import org.eclipse.dirigible.components.intent.generator.WriterSupport;
 import org.eclipse.dirigible.components.intent.generator.WriterSupport.Writer;
 import org.eclipse.dirigible.components.intent.generator.NotifySupport;
 import org.eclipse.dirigible.components.intent.generator.RowFlowSupport;
+import org.eclipse.dirigible.components.intent.generator.RowWaitSupport;
 import org.eclipse.dirigible.components.intent.generator.SetFieldSupport;
 import org.eclipse.dirigible.components.intent.generator.StepEventSupport;
 import org.eclipse.dirigible.components.intent.generator.TriggerSupport;
@@ -138,6 +139,10 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
     private static final String END_ID = "end";
     /** The kind of the synthesized step ending a row's chain. */
     private static final String ROW_DONE = "rowDone";
+    /** The step kind of the receive task a wait per row waits at in each row (#9891). */
+    private static final String ROW_ANSWER = "rowAnswer";
+    /** The step kind of the end event a row's reminder ends at, beside the row's own (#9891). */
+    private static final String ROW_REMINDED = "rowReminded";
     /** The arg, and the BPMN property, of a synthesized step the steps after it cannot go without. */
     private static final String STEP_REQUIRED = "stepRequired";
     /** A {@code call:} the {@code ${JSTask}} delegate runs - see {@link #isScriptHandler}. */
@@ -799,19 +804,19 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
 
     /**
      * One scope laid out as BPMN: the elements to emit, the flows between them, and the ids of its
-     * start and end events.
+     * start and end events. {@code endListener} is an expression the end event evaluates as it is
+     * reached, or null.
      */
     private record Scope(ScopeInput input, List<StepIntent> steps, List<SequenceFlow> flows, List<String> effectiveSteps, String startId,
             String endId, List<BoundaryTimer> boundaryTimers, List<BoundaryMessage> boundaryMessages, List<BoundaryError> boundaryErrors,
-            TargetResolver targets, Set<String> synchronousNodes, StepIntent abortCleanup, boolean endsInJob) {
+            TargetResolver targets, Set<String> synchronousNodes, StepIntent abortCleanup, boolean endsInJob, String endListener) {
     }
 
     /**
      * Build one scope.
      *
      * @param input the scope's steps and what is inserted around them
-     * @param rowFlow the {@code forEach} step running the scope once per row, or {@code null} for the
-     *        process itself
+     * @param rowFlow the step running the scope once per row, or {@code null} for the process itself
      * @param takenIds the ids no element of a row scope may take, extended by the ones it takes
      */
     private static Scope scope(ScopeInput input, StepIntent rowFlow, String eventsPackage, Map<String, String> writerByTask,
@@ -903,8 +908,12 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         Set<String> extraTokenSources = extraTokenSources(process, boundaryTimers);
         flows = convergeOncePerBranch(flows, forks, regions, sourceSteps, extraTokenSources, steps, effectiveSteps);
         Scope scope = new Scope(input, steps, flows, effectiveSteps, startId, END_ID, boundaryTimers, boundaryMessages, boundaryErrors,
-                targets, synchronousNodes, abortThenStep, false);
-        return rowFlow == null ? scope : perRow(scope, rowFlow, sourceSteps, extraTokenSources, eventsPackage, takenIds);
+                targets, synchronousNodes, abortThenStep, false, null);
+        if (rowFlow == null) {
+            return scope;
+        }
+        return RowWaitSupport.isRowWait(rowFlow) ? reminderPerRow(scope, rowFlow, eventsPackage, takenIds)
+                : perRow(scope, rowFlow, sourceSteps, extraTokenSources, eventsPackage, takenIds);
     }
 
     /**
@@ -977,7 +986,110 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         effectiveSteps.add(done.getName());
         effectiveSteps.add(endId);
         return new Scope(chain.input(), steps, flows, effectiveSteps, startId, endId, chain.boundaryTimers(), chain.boundaryMessages(),
-                chain.boundaryErrors(), chain.targets(), chain.synchronousNodes(), null, endsBesideTheRow);
+                chain.boundaryErrors(), chain.targets(), chain.synchronousNodes(), null, endsBesideTheRow, null);
+    }
+
+    /**
+     * Turns a built scope into what a wait per row runs beside the waiting (#9891), when its
+     * {@code timeout} is due: opened as the chain of a row is, and ended at an end event of its own, in
+     * a job, because the row goes on waiting.
+     */
+    private static Scope reminderPerRow(Scope chain, StepIntent rowWait, String eventsPackage, Set<String> takenIds) {
+        String prefix = TaskForEachSupport.variablePrefix(rowWait.getName());
+        StepIntent open = requiredServiceTaskStep(freeId(prefix + "Open", takenIds),
+                eventsPackage + "." + RowFlowSupport.openHandler(chain.input()
+                                                                      .process()
+                                                                      .getName(),
+                        rowWait.getName()));
+        StepIntent found = new StepIntent();
+        found.setName(freeId(prefix + "Found", takenIds));
+        found.setKind("decision");
+        StepIntent reminded = new StepIntent();
+        reminded.setName(freeId(prefix + "Reminded", takenIds));
+        reminded.setKind(ROW_REMINDED);
+
+        List<SequenceFlow> flows = new ArrayList<>();
+        flows.add(flow(open.getName(), found.getName()));
+        flows.add(new SequenceFlow("flow_" + found.getName() + "_then", found.getName(), reminded.getName(), chain.input()
+                                                                                                                  .keyVariable()
+                + " == null"));
+        for (SequenceFlow flow : chain.flows()) {
+            boolean entry = chain.startId()
+                                 .equals(flow.source());
+            boolean leaves = END_ID.equals(flow.target());
+            String source = entry ? found.getName() : flow.source();
+            String target = leaves ? reminded.getName() : flow.target();
+            String id = entry ? "flow_" + found.getName() + "_default"
+                    : leaves && flow.id()
+                                    .equals("flow_" + flow.source() + "_" + END_ID) ? "flow_" + source + "_" + target : flow.id();
+            flows.add(new SequenceFlow(id, source, target, flow.condition()));
+        }
+
+        List<StepIntent> steps = new ArrayList<>(List.of(open, found));
+        steps.addAll(chain.steps());
+        steps.add(reminded);
+        List<String> effectiveSteps = new ArrayList<>(List.of(open.getName(), found.getName()));
+        chain.effectiveSteps()
+             .stream()
+             .filter(id -> !chain.startId()
+                                 .equals(id)
+                     && !END_ID.equals(id))
+             .forEach(effectiveSteps::add);
+        effectiveSteps.add(reminded.getName());
+        return new Scope(chain.input(), steps, flows, effectiveSteps, open.getName(), reminded.getName(), chain.boundaryTimers(),
+                chain.boundaryMessages(), chain.boundaryErrors(), chain.targets(), chain.synchronousNodes(), null, false, null);
+    }
+
+    /**
+     * The inside of a wait per row (#9891): a receive task the platform ends when the row's party
+     * answers, with the reminder, if there is one, beside it. It ends in a job, so what follows the
+     * step never runs with an answer, which is repeated when it loses to another transaction. No
+     * message: whether an event answers, and for which row, is decided by the generated listener and
+     * counted by the platform.
+     */
+    private static Scope waitPerRow(Scope reminder, ScopeInput document, StepIntent rowWait, Set<String> takenIds) {
+        String prefix = TaskForEachSupport.variablePrefix(rowWait.getName());
+        String startId = freeId(prefix + "Start", takenIds);
+        String endId = freeId(prefix + "End", takenIds);
+        StepIntent answer = new StepIntent();
+        answer.setName(freeId(prefix + "Answer", takenIds));
+        answer.setKind(ROW_ANSWER);
+        answer.getArgs()
+              .put(RowFlowSupport.STEP, rowWait.getName());
+
+        List<StepIntent> steps = new ArrayList<>(List.of(answer));
+        List<SequenceFlow> flows = new ArrayList<>(List.of(flow(startId, answer.getName()), flow(answer.getName(), endId)));
+        List<String> effectiveSteps = new ArrayList<>(List.of(startId, answer.getName()));
+        List<BoundaryTimer> timers = new ArrayList<>();
+        ScopeInput input = document;
+        Set<String> synchronousNodes = Set.of();
+        List<BoundaryError> errors = List.of();
+        ProcessParallelSupport.Regions regions = ProcessParallelSupport.regions(List.of());
+        Map<String, List<String>> nodesByStep = Map.of();
+        if (reminder != null) {
+            BoundaryTimer timeout = new BoundaryTimer(freeId(prefix + "Timeout", takenIds), answer.getName(), false, "timeDuration",
+                    ProcessTimerSupport.timerAttribute(rowWait, RowWaitSupport.TIMEOUT, "after")
+                                       .trim(),
+                    reminder.startId());
+            timers.add(timeout);
+            timers.addAll(reminder.boundaryTimers());
+            flows.add(flow(timeout.id(), reminder.startId()));
+            flows.addAll(reminder.flows());
+            steps.addAll(reminder.steps());
+            effectiveSteps.addAll(reminder.effectiveSteps());
+            input = reminder.input();
+            synchronousNodes = reminder.synchronousNodes();
+            errors = reminder.boundaryErrors();
+            regions = reminder.targets()
+                              .regions();
+            nodesByStep = reminder.targets()
+                                  .nodesByStep();
+        }
+        effectiveSteps.add(endId);
+        // The party's own view of the decision: only the one whose answer decided leaves the step on it.
+        String decided = "execution.setVariable('" + prefix + "Decided', __over_" + prefix + ")";
+        return new Scope(input, steps, flows, effectiveSteps, startId, endId, timers, List.of(), errors,
+                new TargetResolver(steps, regions, nodesByStep), synchronousNodes, null, true, decided);
     }
 
     private static SequenceFlow flow(String source, String target) {
@@ -1032,6 +1144,9 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         for (StepIntent step : document.steps()) {
             if ("wait".equals(step.getKind()) && step.getName() != null && !ProcessWaitSupport.isTimed(step)) {
                 hasEventWait = true;
+                if (RowWaitSupport.isRowWait(step)) {
+                    continue; // the platform counts its answers - there is no one message to subscribe to
+                }
                 String message = ProcessWaitSupport.messageName(processId, step.getName());
                 sb.append("  <message id=\"")
                   .append(escapeXmlAttribute(message))
@@ -1094,27 +1209,28 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         return sb.toString();
     }
 
-    /** The scope each {@code forEach} step of the process runs once per row, by step. */
+    /** What each step of the process runs or waits for once per row, by step. */
     private static Map<String, Scope> rowScopes(ProcessIntent process, List<ScopeInput> inputs, Scope document, String eventsPackage,
             Map<String, String> writerByTask, Map<String, String> setterByTask, Set<String> synchronousSetterNodes,
             Set<String> gatedSteps) {
         Map<String, Scope> rows = new LinkedHashMap<>();
-        if (inputs.size() == 1) {
-            return rows;
-        }
         Set<String> takenIds = new HashSet<>(document.effectiveSteps());
         takenIds.add(process.getName());
         process.getSteps()
                .forEach(step -> takenIds.add(step.getName()));
         for (StepIntent step : document.steps()) {
-            if (!RowFlowSupport.isRowFlow(step)) {
+            if (!RowFlowSupport.ownsRows(step)) {
                 continue;
             }
-            for (ScopeInput input : inputs.subList(1, inputs.size())) {
-                if (StepEventSupport.step(input.process(), stringArg(step, RowFlowSupport.STEP)) != null) {
+            String first = RowFlowSupport.firstStep(step);
+            for (ScopeInput input : first == null ? List.<ScopeInput>of() : inputs.subList(1, inputs.size())) {
+                if (StepEventSupport.step(input.process(), first) != null) {
                     rows.put(step.getName(),
                             scope(input, step, eventsPackage, writerByTask, setterByTask, synchronousSetterNodes, gatedSteps, takenIds));
                 }
+            }
+            if (RowWaitSupport.isRowWait(step)) {
+                rows.put(step.getName(), waitPerRow(rows.get(step.getName()), document.input(), step, takenIds));
             }
         }
         return rows;
@@ -1156,12 +1272,18 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         }
         sb.append("    <endEvent id=\"")
           .append(escapeXmlAttribute(scope.endId()))
-          .append(scope.endsInJob() ? "\" flowable:async=\"true\"></endEvent>\n" : "\"></endEvent>\n");
+          .append(scope.endsInJob() ? "\" flowable:async=\"true\">" : "\">");
+        if (scope.endListener() != null) {
+            sb.append("\n      <extensionElements>\n        <flowable:executionListener event=\"start\" expression=\"${")
+              .append(escapeXmlAttribute(scope.endListener()))
+              .append("}\"></flowable:executionListener>\n      </extensionElements>\n    ");
+        }
+        sb.append("</endEvent>\n");
     }
 
     /**
-     * A chain run once per row: a parallel multi-instance subprocess over the rows the delegate before
-     * it published.
+     * A chain, or a wait, run once per row: a parallel multi-instance subprocess over the rows the
+     * delegate before it published. The one of a wait carries the rule its answers are counted by.
      */
     private static void appendRowFlow(StringBuilder sb, StepIntent step, Scope scope, ElementContext context) {
         String prefix = escapeXmlAttribute(TaskForEachSupport.variablePrefix(step.getName()));
@@ -1170,11 +1292,25 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
           .append("\" name=\"")
           .append(escapeXmlAttribute(IntentNaming.humanize(step.getName())))
           .append("\">\n");
+        boolean waits = RowWaitSupport.isRowWait(step);
+        if (waits) {
+            sb.append("      <extensionElements>\n");
+            appendProperty(sb, "taskRows", TaskForEachSupport.variablePrefix(step.getName()));
+            appendProperty(sb, "taskCompleteWhen", TaskForEachSupport.rule(step.getArgs()
+                                                                               .get(TaskForEachSupport.COMPLETE_WHEN)));
+            sb.append("      </extensionElements>\n");
+        }
         sb.append("      <multiInstanceLoopCharacteristics isSequential=\"false\" flowable:collection=\"${")
           .append(prefix)
           .append("Rows}\" flowable:elementVariable=\"")
           .append(prefix)
-          .append("Row\"></multiInstanceLoopCharacteristics>\n");
+          .append("Row\">");
+        if (waits) {
+            sb.append("<completionCondition>${")
+              .append(prefix)
+              .append("Decided}</completionCondition>");
+        }
+        sb.append("</multiInstanceLoopCharacteristics>\n");
         appendScopeElements(sb, scope, Map.of(), context, false);
         writeSequenceFlows(sb, scope.flows());
         sb.append("    </subProcess>\n");
@@ -1213,10 +1349,12 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
     private static List<BoundaryTimer> collectBoundaryTimers(List<StepIntent> steps) {
         List<BoundaryTimer> timers = new ArrayList<>();
         for (StepIntent step : steps) {
-            if (!"userTask".equals(step.getKind()) || step.getName() == null) {
+            boolean rowWait = RowWaitSupport.isRowWait(step);
+            if ((!"userTask".equals(step.getKind()) && !rowWait) || step.getName() == null) {
                 continue;
             }
-            String after = ProcessTimerSupport.timerAttribute(step, "timeout", "after");
+            // The timeout of a wait per row is each row's, inside the step.
+            String after = rowWait ? null : ProcessTimerSupport.timerAttribute(step, "timeout", "after");
             String timeoutThen = ProcessTimerSupport.timerAttribute(step, "timeout", "then");
             if (after != null && timeoutThen != null) {
                 timers.add(new BoundaryTimer(step.getName() + "Timeout", step.getName(), false, "timeDuration", after, timeoutThen));
@@ -1461,6 +1599,9 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
                 String handler = ProcessAssigneeSupport.handler(processName, step.getName());
                 result.add(javaServiceTaskStep(IntentNaming.camelCase(handler), eventsPackage + "." + handler));
             }
+            // A wait per row reads its rows last, in the transaction that enters it: an answer finds the step
+            // either not reached or waiting, never in between.
+            boolean rowWait = RowWaitSupport.isRowWait(step);
             for (StepEventSupport.Emitter emitter : stepEvents) {
                 if (!emitter.completed() && emitter.step()
                                                    .equals(step.getName())) {
@@ -1468,6 +1609,10 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
                     // last of the before-group, so it sits as close to the step as the flow allows.
                     result.add(javaServiceTaskStep(IntentNaming.camelCase(emitter.className()), eventsPackage + "." + emitter.className()));
                 }
+            }
+            if (rowWait) {
+                String handler = TaskForEachSupport.rowsHandler(processName, step.getName());
+                result.add(requiredServiceTaskStep(IntentNaming.camelCase(handler), eventsPackage + "." + handler));
             }
             boolean userTask = "userTask".equals(step.getKind()) && step.getName() != null;
             // Delegates that run right after a step, in order: the writer (persist the reviewer's
@@ -1739,6 +1884,12 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
                 break;
             case ROW_DONE:
                 appendRowDone(sb, step);
+                break;
+            case ROW_ANSWER:
+                appendRowAnswer(sb, step);
+                break;
+            case ROW_REMINDED:
+                appendRowReminded(sb, step);
                 break;
             case "end":
                 break;
@@ -2425,6 +2576,24 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
           .append("\" flowable:async=\"true\" flowable:expression=\"${RowFlows.completed(execution, '")
           .append(escapeXmlAttribute(stringArg(step, RowFlowSupport.STEP)))
           .append("')}\"></serviceTask>\n");
+    }
+
+    /** Where a wait per row (#9891) waits for one party; its shape carries the step's own name. */
+    private static void appendRowAnswer(StringBuilder sb, StepIntent step) {
+        sb.append("    <receiveTask id=\"")
+          .append(escapeXmlAttribute(step.getName()))
+          .append("\" name=\"")
+          .append(escapeXmlAttribute(IntentNaming.humanize(stringArg(step, RowFlowSupport.STEP))))
+          .append("\"></receiveTask>\n");
+    }
+
+    /**
+     * The end of a row's reminder (#9891), a job like every other token that ends beside a row's own.
+     */
+    private static void appendRowReminded(StringBuilder sb, StepIntent step) {
+        sb.append("    <endEvent id=\"")
+          .append(escapeXmlAttribute(step.getName()))
+          .append("\" flowable:async=\"true\"></endEvent>\n");
     }
 
     private static void appendExclusiveGateway(StringBuilder sb, StepIntent step) {
@@ -3155,6 +3324,9 @@ public class BpmnIntentGenerator implements IntentTargetGenerator {
         if ("decision".equalsIgnoreCase(kind) || "parallel".equalsIgnoreCase(kind) || "parallelJoin".equalsIgnoreCase(kind)
                 || "branchMerge".equalsIgnoreCase(kind)) {
             return new int[] {40, 40};
+        }
+        if (ROW_REMINDED.equals(kind)) {
+            return new int[] {28, 28};
         }
         if ("wait".equalsIgnoreCase(kind)) {
             return new int[] {31, 31};

@@ -148,7 +148,8 @@ public final class TaskForEachSupport {
      * @return the candidates
      */
     public static List<RelationIntent> backReferences(StepIntent step, EntityIntent rowEntity, String triggerEntity) {
-        String via = text(step, VIA);
+        // On a wait, `via` is the relation of the event that answers, not of the row.
+        String via = "wait".equals(step.getKind()) ? null : text(step, VIA);
         return rowEntity.getRelations() == null ? List.of()
                 : rowEntity.getRelations()
                            .stream()

@@ -177,13 +177,15 @@ window.IntentDiagrams = (() => {
             const start = graph.insertVertex(parent, null, 'start', 0, 0, 60, 40, shapeStyle('ellipse', COLOR.terminal));
             const end = graph.insertVertex(parent, null, 'end', 0, 0, 60, 40, shapeStyle('ellipse', COLOR.terminal));
             const byName = {};
+            // A wait with a forEach waits once per row (a multi-instance subprocess in the BPMN).
+            const isRowWait = (step) => step.kind === 'wait' && !!step.args && !!step.args['forEach'];
             for (const step of steps) {
                 if (String(step.kind).toLowerCase() === 'end') { byName[step.name] = end; continue; }
                 if (step.kind === 'decision') byName[step.name] = graph.insertVertex(parent, null, step.name, 0, 0, 120, 70, shapeStyle('rhombus', COLOR.decision));
                 else if (step.kind === 'serviceTask' || step.kind === 'script') byName[step.name] = graph.insertVertex(parent, null, step.name, 0, 0, 140, 44, nodeStyle(COLOR.service));
                 // A wait parks the process on an entity event (a message catch event in the BPMN) - an
                 // ellipse like the terminals, but glue-rust so the event-driven resume stands out.
-                else if (step.kind === 'wait') byName[step.name] = graph.insertVertex(parent, null, step.name, 0, 0, 130, 44, shapeStyle('ellipse', COLOR.glue));
+                else if (step.kind === 'wait') byName[step.name] = graph.insertVertex(parent, null, isRowWait(step) ? step.name + '\neach ' + String(step.args['forEach']) : step.name, 0, 0, 130, 44, shapeStyle('ellipse', COLOR.glue));
                 // A parallel fork is a gateway (diamond) that fans to its branches and joins before `next`.
                 else if (step.kind === 'parallel') byName[step.name] = graph.insertVertex(parent, null, step.name, 0, 0, 90, 60, shapeStyle('rhombus', COLOR.decision));
                 // A forEach runs a chain of steps once per row (a multi-instance subprocess in the BPMN) and
@@ -210,6 +212,14 @@ window.IntentDiagrams = (() => {
             for (const f of forks) {
                 joinVertex[f.joinId] = graph.insertVertex(parent, null, '', 0, 0, 50, 50, shapeStyle('rhombus', COLOR.decision));
             }
+            // The steps the timeout of a wait per row leads to run for each row, beside the waiting: a region
+            // of their own, which ends at a terminal of its own.
+            const reminders = steps.filter(s => isRowWait(s) && s.args['timeout'] && s.args['timeout'].then).map(s => ({
+                branches: [s.args['timeout'].then], joinId: s.name + 'Reminded'
+            }));
+            for (const r of reminders) {
+                joinVertex[r.joinId] = graph.insertVertex(parent, null, '', 0, 0, 24, 24, shapeStyle('ellipse', COLOR.terminal));
+            }
             const stepByName = {};
             for (const s of steps) stepByName[s.name] = s;
             const routingTargets = (step) => {
@@ -217,6 +227,7 @@ window.IntentDiagrams = (() => {
                 const targets = step.kind === 'decision' ? [args['then'], args['else']] : [args['next']];
                 for (const timer of ['timeout', 'expire']) {
                     const t = args[timer];
+                    if (timer === 'timeout' && isRowWait(step)) continue; // each row's, never the document's
                     if (t && typeof t === 'object' && t.then) targets.push(t.then);
                 }
                 if (Array.isArray(args['endOn'])) {
@@ -228,7 +239,7 @@ window.IntentDiagrams = (() => {
             // Step name -> the innermost enclosing join id. A nested fork is claimed by the enclosing
             // branch and the walk resumes at its `next`; its own branches are claimed by its own walk.
             const joinOf = {};
-            for (const f of forks) {
+            for (const f of [...forks, ...reminders]) {
                 for (const head of f.branches) {
                     const pending = [head];
                     while (pending.length) {
@@ -306,11 +317,11 @@ window.IntentDiagrams = (() => {
                 }
             }
 
-            // Boundary timers on a user task (timeout: non-cancelling reminder, expire: cancelling
+            // Boundary timers on a user task or a wait per row (timeout: non-cancelling reminder, expire: cancelling
             // date-driven expiry) draw as dashed labelled edges from the task to their `then` branch -
             // mirrors the boundaryEvent + timerEventDefinition BpmnIntentGenerator emits.
             for (const step of steps) {
-                if (step.kind !== 'userTask' || !step.args || !byName[step.name]) continue;
+                if ((step.kind !== 'userTask' && !isRowWait(step)) || !step.args || !byName[step.name]) continue;
                 const timeout = step.args['timeout'];
                 if (timeout && typeof timeout === 'object' && timeout.then) {
                     graph.insertEdge(parent, null, 'timeout ' + String(timeout.after || ''), byName[step.name], vertexFor(timeout.then, joinOf[step.name]), edgeStyle(true));

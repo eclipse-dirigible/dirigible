@@ -168,7 +168,8 @@ public final class ProcessParallelSupport {
      * {@code next}, the {@code then} of a user task's {@code timeout} / {@code expire} boundary timer,
      * the {@code next} of each of its {@code endOn} events, plus a delegate service task's
      * {@code onError} error route. A {@code parallel} step's branches are deliberately NOT routing
-     * targets - they belong to the fork's own branches, not to the chain the fork sits on.
+     * targets - they belong to the fork's own branches, not to the chain the fork sits on. Neither is
+     * the {@code timeout} of a wait per row (#9891): its steps are run for each row, inside the step.
      */
     public static List<String> routingTargets(StepIntent step) {
         return routingTargets(step, true);
@@ -215,7 +216,7 @@ public final class ProcessParallelSupport {
 
     static List<String> routingTargets(StepIntent step, boolean withTimeout) {
         List<String> targets = new ArrayList<>(continuationTargets(step));
-        if (withTimeout) {
+        if (withTimeout && !RowWaitSupport.isRowWait(step)) {
             addIfPresent(targets, timerTarget(step, "timeout"));
         }
         addIfPresent(targets, timerTarget(step, "expire"));

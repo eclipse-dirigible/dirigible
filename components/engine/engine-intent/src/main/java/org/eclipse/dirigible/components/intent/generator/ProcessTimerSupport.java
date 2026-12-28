@@ -38,10 +38,11 @@ public final class ProcessTimerSupport {
     private ProcessTimerSupport() {}
 
     /**
-     * One expire date loader to generate (one per user task with an {@code expire: { until: ... }}).
+     * One expire date loader to generate (one per user task, or wait per row, with an {@code expire: {
+     * until: ... }}).
      *
      * @param process the owning process
-     * @param beforeStep the user task before which the loader is inserted
+     * @param beforeStep the step before which the loader is inserted
      * @param handler the generated handler class simple name (e.g. {@code LoadClaimConfirmExpire})
      * @param ownerEntity the trigger entity loaded by id
      * @param ownerPerspective the trigger entity's resolved perspective (its gen data subfolder)
@@ -68,7 +69,7 @@ public final class ProcessTimerSupport {
                 continue; // no trigger entity -> no date field to load
             }
             for (StepIntent step : process.getSteps()) {
-                if (!"userTask".equals(step.getKind()) || step.getName() == null) {
+                if ((!"userTask".equals(step.getKind()) && !RowWaitSupport.isRowWait(step)) || step.getName() == null) {
                     continue;
                 }
                 String until = timerAttribute(step, "expire", "until");

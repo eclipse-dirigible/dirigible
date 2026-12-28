@@ -12,6 +12,7 @@ package org.eclipse.dirigible.components.intent.generator;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 import org.eclipse.dirigible.components.intent.model.EntityIntent;
 import org.eclipse.dirigible.components.intent.model.IntentModel;
@@ -74,8 +75,16 @@ public final class ProcessWaitSupport {
             String parentPerspective) {
     }
 
-    /** Every wait listener across every process in the model. */
+    /**
+     * Every wait listener across every process in the model; a wait per row has a listener of its own
+     * ({@link RowWaitSupport}).
+     */
     public static List<Wait> waits(IntentModel model) {
+        return waits(model, step -> !RowWaitSupport.isRowWait(step));
+    }
+
+    /** The event waits among the steps that pass the filter. */
+    static List<Wait> waits(IntentModel model, Predicate<StepIntent> filter) {
         List<Wait> waits = new ArrayList<>();
         Map<String, EntityIntent> byName = IntentEntities.byName(model);
         Map<String, String> compositionParents = IntentEntities.compositionParents(model);
@@ -85,7 +94,7 @@ public final class ProcessWaitSupport {
                 continue; // no trigger entity -> no ProcessId column to correlate on
             }
             for (StepIntent step : process.getSteps()) {
-                if (!"wait".equals(step.getKind()) || step.getName() == null || isTimed(step)) {
+                if (!"wait".equals(step.getKind()) || step.getName() == null || isTimed(step) || !filter.test(step)) {
                     continue; // a timed wait resumes on its timer - nothing to correlate
                 }
                 String eventKind = eventKind(step);
