@@ -106,13 +106,13 @@ class RowFlowsEngineTest {
     /** The result each instance went on with. */
     private static final List<String> DECIDED = new CopyOnWriteArrayList<>();
 
-    /** The runs of the synchronous step after a task, and the point all of them reach together. */
     /** What the step that reads the rows does besides, before it commits. */
     private static volatile Runnable afterReading = () -> {
     };
     /** What the author's step does besides, by the row it works on. */
     private static volatile IntConsumer besides = row -> {
     };
+    /** The runs of the synchronous step after a task, and the point all of them reach together. */
     private static final AtomicInteger FOLLOWED = new AtomicInteger();
     private static volatile CountDownLatch meeting;
 
