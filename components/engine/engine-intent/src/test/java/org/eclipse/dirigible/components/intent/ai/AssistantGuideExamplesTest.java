@@ -31,7 +31,9 @@ import org.junit.jupiter.api.Test;
  */
 class AssistantGuideExamplesTest {
 
-    private static final String GUIDE = AssistantGuide.load("/intent-assistant-guide.md");
+    /** With the line ends of a Unix checkout, also where git writes others. */
+    private static final String GUIDE = AssistantGuide.load("/intent-assistant-guide.md")
+                                                      .replace("\r\n", "\n");
 
     private static final String PURCHASE_REQUEST = """
             name: purchasing
