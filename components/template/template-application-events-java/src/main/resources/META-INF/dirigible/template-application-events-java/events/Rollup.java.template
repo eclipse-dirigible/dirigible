@@ -1,6 +1,7 @@
 package gen.events.${javaGenFolderName};
 
 import org.eclipse.dirigible.components.data.store.java.repository.Criteria;
+import org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork;
 import org.eclipse.dirigible.sdk.component.Component;
 import org.eclipse.dirigible.sdk.log.Logger;
 import org.eclipse.dirigible.sdk.log.Logging;
@@ -57,8 +58,25 @@ public class ${className} implements MessageHandler {
         if (entity == null || entity.${fkProperty} == null) {
             return;
         }
+        UnitOfWork.callRetryingDeadlock(() -> {
+            recompute(entity);
+            return null;
+        });
+    }
+
+    /**
+     * Recomputes the ${parentEntity}'s roll-up column(s) as one unit of work, under a lock on the
+     * ${parentEntity} row taken before it is read (#9893). A writer that moves the row in that window - a
+     * transition voiding it, which locks the row it moves - waits for the recompute, or the recompute
+     * waits for it and reads the moved row: a status the roll-up must leave alone is judged on the row
+     * as stored, never on one read before a void committed. Safe to repeat: it builds what it writes
+     * from what it reads inside the unit.
+     *
+     * @param entity the ${childEntity} row the event carries, which names the ${parentEntity}
+     */
+    private static void recompute(${childEntity}Entity entity) {
         ${parentEntity}Repository parents = new ${parentEntity}Repository();
-        ${parentEntity}Entity parent = parents.findById(entity.${fkProperty});
+        ${parentEntity}Entity parent = parents.lockAndFind(entity.${fkProperty});
         if (parent == null) {
             return;
         }
