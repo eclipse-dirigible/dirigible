@@ -1223,12 +1223,16 @@ public class JavaEntityStore implements WriteTransaction, RecordsUnitOfWork {
      *
      * <p>
      * The instance loaded here is also the event payload, so a delete describes exactly what was
-     * removed however the caller addressed it.
+     * removed however the caller addressed it. It is read under the row's write lock (dirigible #9908):
+     * a writer that locks the row in between - a trigger stamping its process instance - would
+     * otherwise commit a value the DELETE then removes and the payload never carried. Under the lock
+     * that writer either committed before the read, and the payload carries its value, or waits for the
+     * delete and finds no row.
      */
     private void removeById(Class<?> type, RegisteredEntity meta, Object id, String eventTopic) {
         prepareOutbox(eventTopic != null);
         write((session, events) -> {
-            Object managed = session.find(meta.entityName(), id);
+            Object managed = session.find(meta.entityName(), id, LockModeType.PESSIMISTIC_WRITE);
             Object deleted = eventTopic == null ? null : toBean(type, meta, managed);
             if (managed != null) {
                 forgetLock(meta, id);
