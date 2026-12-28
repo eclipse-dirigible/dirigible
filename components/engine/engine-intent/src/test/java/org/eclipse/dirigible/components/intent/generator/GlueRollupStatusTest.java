@@ -80,6 +80,36 @@ class GlueRollupStatusTest {
     }
 
     /**
+     * A status roll-up that keeps a status also listens on its PARENT's status moves (#9896): an
+     * authored move out of a kept status changes no child, so only the "-statusMoved" notice the
+     * parent's repository records can hand the parent to the roll-up. The handler is keyed by the
+     * parent's id. A roll-up that keeps nothing never leaves money in a status it did not take over, so
+     * it has no such handler, and neither has a roll-up without a status.
+     */
+    @Test
+    void aRollupThatKeepsAStatusListensOnItsParentsMovesAndOthersDoNot() {
+        List<Map<String, Object>> keeping = GlueIntentGenerator.buildRollupsForTest(
+                IntentParser.parse(YAML.replace("statusWhenPartial: 1 }", "statusWhenPartial: 1, statusKeeps: [9] }")));
+
+        List<Map<String, Object>> onParent = keeping.stream()
+                                                    .filter(r -> Boolean.TRUE.equals(r.get("onParent")))
+                                                    .toList();
+        assertEquals(1, onParent.size(), "one parent-side handler, for the status roll-up only: " + onParent);
+        assertEquals("Paid", onParent.get(0)
+                                     .get("countField"));
+        assertEquals("-statusMoved", onParent.get(0)
+                                             .get("topicSuffix"));
+        assertEquals("Id", onParent.get(0)
+                                   .get("parentKey"));
+        assertEquals("BillPaymentBillRollupOnParentMove", onParent.get(0)
+                                                                  .get("className"));
+        assertTrue(GlueIntentGenerator.buildRollupsForTest(IntentParser.parse(YAML))
+                                      .stream()
+                                      .noneMatch(r -> r.containsKey("onParent")),
+                "a roll-up that keeps nothing has no parent-side handler");
+    }
+
+    /**
      * A status entity keyed by {@code long} is named to the emitter (#9897), which then writes the
      * seeds as long literals; an integer-keyed one is not, so its descriptor is what it was.
      */

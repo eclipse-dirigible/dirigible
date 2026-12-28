@@ -645,9 +645,10 @@ package gen.${javaGenFolderName}.data.${javaPerspectiveName};
 import org.eclipse.dirigible.components.data.store.java.repository.JavaRepository;
 import org.eclipse.dirigible.sdk.component.Component;
 import org.eclipse.dirigible.sdk.component.Repository;
-#if($groupingKeys && $groupingKeys.size() > 0)
-## The rekey notices are the ONLY events this repository still names; both paths record them in the
-## outbox as DomainEvents riding the write's own transaction, so no bare publish remains here.
+#if(($groupingKeys && $groupingKeys.size() > 0) || $rollupStatuses)
+## The rekey and status-moved notices are the ONLY events this repository still names; both paths
+## record them in the outbox as DomainEvents riding the write's own transaction, so no bare publish
+## remains here.
 import org.eclipse.dirigible.components.data.store.java.repository.DomainEvent;
 import org.eclipse.dirigible.sdk.utils.Json;
 #end
@@ -1594,7 +1595,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
         return updated;
     }
-#if(($documentChecks && $documentChecks.size() > 0) || $hasLabel || $lifecycleEdges || $history == "true" || $documentItem || $hasGatedRollupGuards || ($groupingKeys && $groupingKeys.size() > 0) || $hasAgreeGuards || $hasStatusStamps)
+#if(($documentChecks && $documentChecks.size() > 0) || $hasLabel || $lifecycleEdges || $history == "true" || $documentItem || $hasGatedRollupGuards || ($groupingKeys && $groupingKeys.size() > 0) || $hasAgreeGuards || $hasStatusStamps || $rollupStatuses)
 
     /**
      * Targeted single-column write with this entity's semantics preserved: routed through
@@ -1650,6 +1651,31 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         if (values == null || values.isEmpty()) {
             return 0;
         }
+#if($rollupStatuses)
+        // An authored move of a status a roll-up keeps a status of (#9896) - a transition, a workflow
+        // setter, a create-from flip, a resolver, a claim: all of them write it through here. The row as it
+        // stands BEFORE the move and the status(es) the move writes ride the write on the "-statusMoved"
+        // topic only the roll-up handler subscribes to, so a parent that leaves a status the roll-up was
+        // kept from can be taken over at once - the roll-up's money did not move, so no child event would
+        // ever do it - and only while it still holds what this move wrote. A derived write (the roll-up's
+        // own) announces nothing here.
+        String rollupStatusMoved = null;
+        if (#foreach($status in $rollupStatuses.split(","))#if($foreach.count > 1) || #end(values.containsKey("${status}") && !org.eclipse.dirigible.components.data.store.java.repository.DerivedWrite.persists("${status}"))#end) {
+            ${name}Entity statusRow = findBaseById(id);
+            java.util.Map<String, Object> statusWritten = new java.util.LinkedHashMap<>();
+#foreach($status in $rollupStatuses.split(","))
+            if (statusRow != null && values.containsKey("${status}") && !sameStatus(statusRow.${status}, values.get("${status}"))) {
+                statusWritten.put("${status}", values.get("${status}"));
+            }
+#end
+            if (!statusWritten.isEmpty()) {
+                java.util.Map<String, Object> moved = new java.util.LinkedHashMap<>();
+                moved.put("before", statusRow);
+                moved.put("written", statusWritten);
+                rollupStatusMoved = Json.stringify(moved);
+            }
+        }
+#end
 #if($groupingKeys && $groupingKeys.size() > 0)
         // Rekey on the TARGETED path: a workflow setter, a resolver and a task-form writer move a
         // grouping column exactly as a user edit does, but they publish no "-updated" - so without this
@@ -1764,12 +1790,20 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
                         new DomainEvent("${projectName}-${perspectiveName}-${name}-rekeyed", Json.stringify(entity)))
                 : java.util.List.of();
 #end
+#if($rollupStatuses)
+        java.util.List<DomainEvent> writeEvents = new java.util.ArrayList<>(#if($groupingKeys && $groupingKeys.size() > 0)rekeyEvents#end);
+        if (rollupStatusMoved != null) {
+            writeEvents.add(new DomainEvent("${projectName}-${perspectiveName}-${name}-statusMoved", rollupStatusMoved));
+        }
+#end
 #if($history == "true")
         // Change history for the targeted write: it is how the system writes (a roll-up total, a
         // workflow write-back, a stamped number), so the trail attributes it to SYSTEM - a person
         // reading the record must be able to tell those apart from an edit somebody made.
         ${name}Entity historyBefore = findBaseById(id);
-#if($groupingKeys && $groupingKeys.size() > 0)
+#if($rollupStatuses)
+        int updatedCount = super.updateProperties(id, values, eventTopic, writeEvents);
+#elseif($groupingKeys && $groupingKeys.size() > 0)
         int updatedCount = super.updateProperties(id, values, eventTopic, rekeyEvents);
 #else
         int updatedCount = super.updateProperties(id, values, eventTopic);
@@ -1778,7 +1812,9 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
             History.recordUpdate(HISTORY_TABLE, id, History.SYSTEM, historyBefore, findBaseById(id), HISTORY_PROPERTIES);
         }
 #else
-#if($groupingKeys && $groupingKeys.size() > 0)
+#if($rollupStatuses)
+        int updatedCount = super.updateProperties(id, values, eventTopic, writeEvents);
+#elseif($groupingKeys && $groupingKeys.size() > 0)
         int updatedCount = super.updateProperties(id, values, eventTopic, rekeyEvents);
 #else
         int updatedCount = super.updateProperties(id, values, eventTopic);
@@ -1837,6 +1873,19 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         return org.eclipse.dirigible.components.data.store.java.repository.DerivedWrite.run(values.keySet(),
                 () -> updateProperties(id, values, "${projectName}-${perspectiveName}-${name}-updated"));
     }
+#if($rollupStatuses)
+
+    /**
+     * Whether a written status is the stored one, compared by number: the stored key is the column's
+     * type, the written one whatever the writer passed (#9896).
+     */
+    private static boolean sameStatus(Object stored, Object written) {
+        if (stored instanceof Number storedNumber && written instanceof Number writtenNumber) {
+            return storedNumber.longValue() == writtenNumber.longValue();
+        }
+        return java.util.Objects.equals(stored, written);
+    }
+#end
 #if($hasOverflowChecks)
 
     /**

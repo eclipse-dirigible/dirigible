@@ -1148,6 +1148,27 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             if (!filter.isEmpty()) {
                 rollups.add(rollupEntry(base, className + "RollupOnTransition", "-transitioned"));
             }
+            // A parent can hold money in a status the roll-up leaves alone (#9883): a statusKeeps entry, or
+            // one its lifecycle leads no edge from into the roll-up's own. An authored move of the PARENT
+            // out of such a status changes no child, so the child's handlers never ran and the parent kept
+            // that status until the next payment (#9896). The parent's repository announces every
+            // authored move of the status on "-statusMoved" with the row as it stood before
+            // (EdmIntentGenerator.keptRollupStatusProperties), and this handler takes the parent over
+            // when the status it left was one the roll-up was kept from - only then: a move out of the
+            // roll-up's own statuses (a paid invoice shipped) is the author's, and money leaving is a
+            // child event. A roll-up that keeps nothing never leaves money behind, so it has no handler.
+            if (withStatus && statusParent != null && RollupStatusSupport.keepsAStatus(statusParent, rollup) && !(base.get("statusWhenFull")
+                                                                                                                      .toString()
+                                                                                                                      .isEmpty()
+                    && base.get("statusWhenPartial")
+                           .toString()
+                           .isEmpty())) {
+                FieldIntent parentKey = IntentEntities.primaryKeyOf(statusParent);
+                Map<String, Object> onParent = new LinkedHashMap<>(base);
+                onParent.put("onParent", true);
+                onParent.put("parentKey", parentKey == null ? "Id" : IntentNaming.pascalCase(parentKey.getName()));
+                rollups.add(rollupEntry(onParent, className + "RollupOnParentMove", "-statusMoved"));
+            }
         }
         return rollups;
     }
