@@ -24,6 +24,8 @@
  *   IntentDiagrams.render(model, hostElement);   // teardown + entities ER + a flowchart per
  *                                                // process + the Glue & Outputs section
  *   IntentDiagrams.dispose(hostElement);         // explicit teardown (destroy the live graphs)
+ *   IntentDiagrams.graphsOf(hostElement);        // the live graphs, in section order (read-only:
+ *                                                // what a browser test inspects the drawn flow by)
  */
 window.IntentDiagrams = (() => {
 
@@ -208,14 +210,14 @@ window.IntentDiagrams = (() => {
             }));
             const joinVertex = {};
             for (const f of forks) {
-                joinVertex[f.joinId] = graph.insertVertex(parent, null, '', 0, 0, 50, 50, shapeStyle('rhombus', COLOR.decision));
+                joinVertex[f.joinId] = graph.insertVertex(parent, 'join:' + f.joinId, '', 0, 0, 50, 50, shapeStyle('rhombus', COLOR.decision));
             }
             const stepByName = {};
             for (const s of steps) stepByName[s.name] = s;
-            const routingTargets = (step) => {
+            const routingTargets = (step, withTimeout = true) => {
                 const args = step.args || {};
                 const targets = step.kind === 'decision' ? [args['then'], args['else']] : [args['next']];
-                for (const timer of ['timeout', 'expire']) {
+                for (const timer of withTimeout ? ['timeout', 'expire'] : ['expire']) {
                     const t = args[timer];
                     if (t && typeof t === 'object' && t.then) targets.push(t.then);
                 }
@@ -228,6 +230,7 @@ window.IntentDiagrams = (() => {
             // Step name -> the innermost enclosing join id. A nested fork is claimed by the enclosing
             // branch and the walk resumes at its `next`; its own branches are claimed by its own walk.
             const joinOf = {};
+            const branchOf = {};
             for (const f of forks) {
                 for (const head of f.branches) {
                     const pending = [head];
@@ -236,15 +239,42 @@ window.IntentDiagrams = (() => {
                         const step = stepByName[name];
                         if (!step || joinOf[name]) continue;
                         joinOf[name] = f.joinId;
+                        branchOf[name] = String(head);
                         pending.push(...routingTargets(step));
                     }
                 }
             }
+            // The steps only the chain of a non-cancelling `timeout` reaches (mirrors
+            // ProcessParallelSupport.timeoutOnlySteps): the timer leaves its task waiting, so the chain is a
+            // second token beside the branch's own and ends at the end event instead of at the join.
+            const branchTokenSteps = new Set();
+            const tokenPending = forks.flatMap(f => f.branches.map(String));
+            while (tokenPending.length) {
+                const name = String(tokenPending.shift());
+                const step = stepByName[name];
+                if (!step || branchTokenSteps.has(name)) continue;
+                branchTokenSteps.add(name);
+                tokenPending.push(...routingTargets(step, false));
+            }
+            const timeoutOnly = new Set(Object.keys(joinOf).filter(name => !branchTokenSteps.has(name)));
             const vertexFor = (name, enclosingJoin) => {
                 const id = name === undefined || name === null ? '' : String(name);
                 if (id === '' || id.toLowerCase() === 'join') return enclosingJoin ? joinVertex[enclosingJoin] : end;
                 if (id.toLowerCase() === 'end') return end;
                 return byName[id] || end;
+            };
+            // An edge into a join is held back until every edge is known, then drawn where the BPMN sends
+            // it (see drawJoinArrivals); any other edge is drawn at once.
+            const joinIdOf = new Map(forks.map(f => [joinVertex[f.joinId], f.joinId]));
+            const joinArrivals = [];
+            const connect = (label, sourceStep, source, targetName, enclosingJoin, dashed, besideTheBranch = false) => {
+                const target = vertexFor(targetName, enclosingJoin);
+                const joinId = joinIdOf.get(target);
+                if (joinId) {
+                    joinArrivals.push({ label, sourceStep, source, joinId, dashed, beside: besideTheBranch || timeoutOnly.has(sourceStep) });
+                } else {
+                    graph.insertEdge(parent, null, label, source, target, edgeStyle(dashed));
+                }
             };
 
             const chain = [start];
@@ -286,7 +316,7 @@ window.IntentDiagrams = (() => {
                 for (const b of f.branches) {
                     graph.insertEdge(parent, null, f.label, byName[f.id] || start, vertexFor(b), edgeStyle(false));
                 }
-                graph.insertEdge(parent, null, '', joinVertex[f.joinId], vertexFor(f.next, joinOf[f.id]), edgeStyle(false));
+                connect('', f.id, joinVertex[f.joinId], f.next, joinOf[f.id], false);
             }
             // The routing inside the branch regions - explicit, or into the join.
             for (const name of Object.keys(joinOf)) {
@@ -297,12 +327,12 @@ window.IntentDiagrams = (() => {
                 const join = joinOf[name];
                 const args = step.args || {};
                 if (step.kind === 'decision') {
-                    graph.insertEdge(parent, null, '', source, vertexFor(args['else'], join), edgeStyle(true));
+                    connect('', name, source, args['else'], join, true);
                     if (args['if'] && args['then']) {
-                        graph.insertEdge(parent, null, String(args['if']), source, vertexFor(args['then'], join), edgeStyle(false));
+                        connect(String(args['if']), name, source, args['then'], join, false);
                     }
                 } else {
-                    graph.insertEdge(parent, null, '', source, vertexFor(args['next'], join), edgeStyle(false));
+                    connect('', name, source, args['next'], join, false);
                 }
             }
 
@@ -313,11 +343,11 @@ window.IntentDiagrams = (() => {
                 if (step.kind !== 'userTask' || !step.args || !byName[step.name]) continue;
                 const timeout = step.args['timeout'];
                 if (timeout && typeof timeout === 'object' && timeout.then) {
-                    graph.insertEdge(parent, null, 'timeout ' + String(timeout.after || ''), byName[step.name], vertexFor(timeout.then, joinOf[step.name]), edgeStyle(true));
+                    connect('timeout ' + String(timeout.after || ''), step.name, byName[step.name], timeout.then, joinOf[step.name], true, true);
                 }
                 const expire = step.args['expire'];
                 if (expire && typeof expire === 'object' && expire.then) {
-                    graph.insertEdge(parent, null, 'expires ' + String(expire.until || ''), byName[step.name], vertexFor(expire.then, joinOf[step.name]), edgeStyle(true));
+                    connect('expires ' + String(expire.until || ''), step.name, byName[step.name], expire.then, joinOf[step.name], true);
                 }
             }
 
@@ -330,7 +360,7 @@ window.IntentDiagrams = (() => {
                     if (!e || typeof e !== 'object' || !e.next) continue;
                     const event = ['onCreate', 'onUpdate', 'onTransition'].find(k => e[k]);
                     const label = 'ended by ' + (event ? event + ' ' + String(e[event]) : 'event') + (e.when ? ' [' + String(e.when) + ']' : '');
-                    graph.insertEdge(parent, null, label, byName[step.name], vertexFor(e.next, joinOf[step.name]), edgeStyle(true));
+                    connect(label, step.name, byName[step.name], e.next, joinOf[step.name], true);
                 }
             }
 
@@ -342,7 +372,43 @@ window.IntentDiagrams = (() => {
                 const retry = step.args['retry'];
                 const label = retry && typeof retry === 'object' && retry.count !== undefined && retry.count !== null
                     ? 'on error (after ' + String(retry.count) + ' retries)' : 'on error';
-                graph.insertEdge(parent, null, label, byName[step.name], vertexFor(step.args['onError'], joinOf[step.name]), edgeStyle(true));
+                connect(label, step.name, byName[step.name], step.args['onError'], joinOf[step.name], true);
+            }
+
+            // The edges into the joins, where the BPMN sends them (mirrors
+            // BpmnIntentGenerator.convergeOncePerBranch, #9894). A parallel join waits for one token per
+            // branch, so a branch with several ways out - a decision rejoining from both arms, an expire,
+            // endOn or onError route - meets in an exclusive gateway of its own (`<join>_<branch head>`)
+            // that enters the join once. The chain of a non-cancelling timeout is a token beside the
+            // branch's (and beside a forEach's row) and ends at the end event.
+            const parallelJoins = new Set(forks.filter(f => stepByName[f.id].kind === 'parallel').map(f => f.joinId));
+            const forkOfJoin = Object.fromEntries(forks.map(f => [f.joinId, f.id]));
+            // The branch of the join's fork a step lies in, climbing out of nested forks.
+            const branchTowards = (stepName, joinId) => {
+                let current = stepName;
+                while (current && joinOf[current] && joinOf[current] !== joinId) current = forkOfJoin[joinOf[current]];
+                return current && joinOf[current] === joinId ? branchOf[current] : null;
+            };
+            const arrivalsByMerge = new Map();
+            for (const arrival of joinArrivals) {
+                const branch = arrival.beside || !parallelJoins.has(arrival.joinId) ? null : branchTowards(arrival.sourceStep, arrival.joinId);
+                const merge = branch === null ? null : arrival.joinId + '_' + branch;
+                if (merge === null) {
+                    graph.insertEdge(parent, null, arrival.label, arrival.source, arrival.beside ? end : joinVertex[arrival.joinId], edgeStyle(arrival.dashed));
+                    continue;
+                }
+                if (!arrivalsByMerge.has(merge)) arrivalsByMerge.set(merge, []);
+                arrivalsByMerge.get(merge).push(arrival);
+            }
+            for (const [merge, arrivals] of arrivalsByMerge) {
+                const join = joinVertex[arrivals[0].joinId];
+                if (arrivals.length === 1) {
+                    graph.insertEdge(parent, null, arrivals[0].label, arrivals[0].source, join, edgeStyle(arrivals[0].dashed));
+                    continue;
+                }
+                const gateway = graph.insertVertex(parent, 'merge:' + merge, '', 0, 0, 36, 36, shapeStyle('rhombus', COLOR.decision));
+                for (const arrival of arrivals) graph.insertEdge(parent, null, arrival.label, arrival.source, gateway, edgeStyle(arrival.dashed));
+                graph.insertEdge(parent, null, '', gateway, join, edgeStyle(false));
             }
 
             // abortOn: a transition into a listed status cancels the whole in-flight process (an
@@ -589,5 +655,7 @@ window.IntentDiagrams = (() => {
         }
     };
 
-    return { render, dispose, normalize };
+    const graphsOf = (host) => (live.get(host) || []).slice();
+
+    return { render, dispose, normalize, graphsOf };
 })();
