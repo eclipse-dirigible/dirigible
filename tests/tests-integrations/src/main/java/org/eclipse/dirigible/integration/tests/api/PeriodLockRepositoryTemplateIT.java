@@ -48,8 +48,9 @@ class PeriodLockRepositoryTemplateIT {
         assertTrue(rendered.contains("private void requirePeriodOpen(java.time.LocalDate date) {"), rendered);
         assertTrue(rendered.contains(
                 "gen.ledger.data.accountingperiod.AccountingPeriodRepository periods = new gen.ledger.data.accountingperiod.AccountingPeriodRepository();")
-                && rendered.contains("periods.lockForShare(period.") && rendered.contains("periods.findAll(covering)"),
-                "the register is share-locked and then queried through its own repository (#9905): " + rendered);
+                && rendered.contains("lockRegisterForShare(\"ledger/AccountingPeriod\");") && rendered.contains("periods.findAll(covering)")
+                && !rendered.contains("periods.lockForShare("),
+                "the register is held as a whole and then queried through its own repository (#9905, #9969): " + rendered);
         assertTrue(rendered.contains(".le(\"StartDate\", date)") && rendered.contains(".ge(\"EndDate\", date)"),
                 "the covering period: " + rendered);
         assertTrue(rendered.contains("for (String closed : \"2,3\".split(\",\")) {"), "the closed statuses: " + rendered);

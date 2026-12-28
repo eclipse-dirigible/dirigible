@@ -66,6 +66,8 @@ class IntentWriteUnderLockIT extends IntegrationTest {
 
     private static final String WORKSPACE = "workspace";
     private static final String PROJECT = "writelock";
+    /** The lock that stands for the period register as a whole (#9969). */
+    private static final String REGISTER = PROJECT + "/FiscalPeriod";
     private static final String PROJECT_PATH = IRepositoryStructure.PATH_USERS + "/admin/" + WORKSPACE + "/" + PROJECT;
     private static final String API = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api";
     private static final String INVOICES = API + "/invoice/InvoiceController";
@@ -337,6 +339,30 @@ class IntentWriteUnderLockIT extends IntegrationTest {
         return "{\"Amount\":" + amount + ",\"Invoice\":" + invoice + "}";
     }
 
+    /**
+     * A close of a period holds its register as a whole after its row, as the register's repository
+     * does (#9969): a write judged against the register waits for the register, not for the period's
+     * row.
+     */
+    private void holdRegisterOf(Connection connection, Move move) throws SQLException {
+        if (!"FISCAL_PERIOD".equals(move.table())) {
+            return;
+        }
+        try (Connection setup = dataSourcesManager.getDefaultDataSource()
+                                                  .getConnection();
+                Statement statement = setup.createStatement()) {
+            statement.execute("CREATE TABLE IF NOT EXISTS \"DIRIGIBLE_REGISTER_LOCKS\" (\"LOCK_NAME\" VARCHAR(255) PRIMARY KEY)");
+            statement.executeUpdate("INSERT INTO \"DIRIGIBLE_REGISTER_LOCKS\" (\"LOCK_NAME\") SELECT '" + REGISTER
+                    + "' WHERE NOT EXISTS (SELECT 1 FROM \"DIRIGIBLE_REGISTER_LOCKS\" WHERE \"LOCK_NAME\" = '" + REGISTER + "')");
+        }
+        try (PreparedStatement lock =
+                connection.prepareStatement("SELECT \"LOCK_NAME\" FROM \"DIRIGIBLE_REGISTER_LOCKS\" WHERE \"LOCK_NAME\" = ? FOR UPDATE")) {
+            lock.setString(1, REGISTER);
+            lock.executeQuery()
+                .close();
+        }
+    }
+
     /** A row moved into its locking status, by its table's name without the project's prefix. */
     private record Move(String table, int id, String assignment) {
     }
@@ -360,6 +386,7 @@ class IntentWriteUnderLockIT extends IntegrationTest {
                     lock.executeQuery()
                         .close();
                 }
+                holdRegisterOf(other, move);
                 answer = CompletableFuture.supplyAsync(write);
                 TimeUnit.MILLISECONDS.sleep(READ_MILLIS);
                 try (Statement statement = other.createStatement()) {
@@ -391,6 +418,7 @@ class IntentWriteUnderLockIT extends IntegrationTest {
                     lock.executeQuery()
                         .close();
                 }
+                holdRegisterOf(other, move);
                 action.run();
                 TimeUnit.MILLISECONDS.sleep(READ_MILLIS);
                 try (Statement statement = other.createStatement()) {

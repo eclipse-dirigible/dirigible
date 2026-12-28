@@ -13,20 +13,14 @@ package gen.${javaGenFolderName}.api.${javaPerspectiveName};
 #if($messageCatalogJava)#set($catalogJava = $messageCatalogJava)#end
 #if(!$entityRefusalLabelJava)#set($entityRefusalLabelJava = 'new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("' + $name + '", null)')#end
 #macro(lockRefusalLabel $level)#if($level.labelJava)${level.labelJava}#{else}new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("${level.entity}", null)#end#end
-## Share-locks the periods of a register covering a date (#9884): the close waits for the write judged
-## against them, while writes into the same period do not wait for each other. A register of another
-## model is asked at runtime and has nothing here to lock.
+## Holds the register of the periods covering a date as a whole, shared (#9884, #9969): a period
+## created, moved or closed over the date waits for the write judged against it, while writes into the
+## register do not wait for each other. A register of another model is held by the same name, which
+## names no row this model would have to read.
 #macro(lockPeriodsCovering $lock $date)
-#if(!$lock.foreignModel)
         if (${date} != null) {
-            ${lock.repositoryClass} periods = new ${lock.repositoryClass}();
-            for (${lock.entityClass} period : periods.findAll(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
-                                                                                   .le("${lock.startProperty}", ${date})
-                                                                                   .ge("${lock.endProperty}", ${date}))) {
-                periods.lockForShare(period.${lock.keyProperty});
-            }
+            repository.lockRegisterForShare("#if($lock.foreignModel)${lock.foreignModel}#{else}${javaGenFolderName}#end/${lock.entity}");
         }
-#end
 #end
 ## A field a calculated action derives that a caller may also send (#9079): the request's own value
 ## for one is judged by the hard checks beside the derived one. The predicate is the one that builds

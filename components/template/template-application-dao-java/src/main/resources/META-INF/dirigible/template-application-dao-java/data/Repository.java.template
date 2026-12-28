@@ -1184,6 +1184,8 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #if($periodStatusProperty)
         requireNoOverlappingPeriod(entity);
+        // After the overlap check's locks - its rows, then the register (#9969).
+        lockRegisterOnStatusMove(entity);
 #end
 #if($hasAgreeGuards)
         requireAgreementKept(entity);
@@ -1534,6 +1536,8 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
 #if($periodStatusProperty)
         requireNoOverlappingPeriod(entity);
+        // After the overlap check's locks - its rows, then the register (#9969).
+        lockRegisterOnStatusMove(entity);
 #end
 #measuredBalances()
 #if($documentChecks && $documentChecks.size() > 0)
@@ -1606,7 +1610,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
         return updated;
     }
-#if(($documentChecks && $documentChecks.size() > 0) || $hasLabel || $lifecycleEdges || $history == "true" || $documentItem || $hasGatedRollupGuards || ($groupingKeys && $groupingKeys.size() > 0) || $hasAgreeGuards || $hasStatusStamps || $periodLock)
+#if(($documentChecks && $documentChecks.size() > 0) || $hasLabel || $lifecycleEdges || $history == "true" || $documentItem || $hasGatedRollupGuards || ($groupingKeys && $groupingKeys.size() > 0) || $hasAgreeGuards || $hasStatusStamps || $periodLock || $periodStatusProperty)
 
     /**
      * Targeted single-column write with this entity's semantics preserved: routed through
@@ -1649,7 +1653,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 
     @Override
     public int updateProperties(Object id, java.util.Map<String, Object> values, String eventTopic) {
-#if($documentItem || $hasGatedDuplicates || $hasNotExistsChecks || $periodLock)
+#if($documentItem || $hasGatedDuplicates || $hasNotExistsChecks || $periodLock || $periodStatusProperty)
         // One unit with the header total(s) it moves - see save() (#8096) - with the row lock a
         // notExists check counts under (#8002), and with the lock a gated duplicate check holds until
         // the write commits (#7750): a transition button and a workflow setter move the status through
@@ -1662,6 +1666,15 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         if (values == null || values.isEmpty()) {
             return 0;
         }
+#if($periodStatusProperty)
+        // A targeted move of this period's status or bounds - a closing transition, a workflow step - may
+        // close dates (#9969): it holds the register as a whole after the period's row, as update() does.
+        if (values.containsKey("${periodStatusProperty}") || values.containsKey("${periodStartProperty}")
+                || values.containsKey("${periodEndProperty}")) {
+            lockForUpdate(id);
+            lockRegisterForUpdate(REGISTER_LOCK);
+        }
+#end
 #if($groupingKeys && $groupingKeys.size() > 0)
         // Rekey on the TARGETED path: a workflow setter, a resolver and a task-form writer move a
         // grouping column exactly as a user edit does, but they publish no "-updated" - so without this
@@ -4553,27 +4566,30 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #if($periodLock.foreignModel)
         // The register belongs to the ${periodLock.foreignModel} model (#8687): asked at runtime, and
         // open while that model is not deployed.
+        // Its rows cannot be named from this model, so the register is held as a whole (#9969): a period
+        // created, moved or closed over the date waits for this write's commit.
+        if (date != null) {
+            lockRegisterForShare("${periodLock.foreignModel}/${periodLock.entity}");
+        }
         return org.eclipse.dirigible.sdk.db.PeriodRegisters.isClosed("${periodLock.foreignModel}", "${periodLock.entity}", date);
 #else
         if (date == null) {
             return false;
         }
-        // The covering periods are share-locked before they are judged (#9905), as the REST controllers
-        // lock them (#9884): a close waits for this write's commit, while writes into the same period do
-        // not wait for each other. They are read again under the lock, so a close that committed between
-        // the two reads refuses this write instead of being missed. save(), update() and
-        // updateWithoutEvent() reach this inside the unit of work they open for a dated entity, which
-        // covers a date a default or a calculation filled in, a posting, a create-from and a schedule.
-        // A targeted write (updateProperties and what builds on it) asks it only when it moves the
-        // date (#9971).
+        // The register is held as a whole, shared, before its periods are read (#9884, #9905, #9969): a
+        // period created, moved or closed over the date takes it exclusively, so it waits for this write's
+        // commit, while writes judged against the register do not wait for each other - nor for any period
+        // row, so a second judgement in the same unit cannot take a row after the register it holds.
+        // save(), update() and updateWithoutEvent() reach this inside the unit of work they open for a
+        // dated entity, which covers a date a default or a calculation filled in, a posting, a create-from
+        // and a schedule. A targeted write (updateProperties and what builds on it) asks it only when it
+        // moves the date (#9971).
+        lockRegisterForShare("${javaGenFolderName}/${periodLock.entity}");
         ${periodLock.repositoryClass} periods = new ${periodLock.repositoryClass}();
         org.eclipse.dirigible.components.data.store.java.repository.Criteria covering =
                 org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
                                                                                    .le("${periodLock.startProperty}", date)
                                                                                    .ge("${periodLock.endProperty}", date);
-        for (${periodLock.entityClass} period : periods.findAll(covering)) {
-            periods.lockForShare(period.${periodLock.keyProperty});
-        }
         for (${periodLock.entityClass} period : periods.findAll(covering)) {
             if (period.${periodLock.statusProperty} == null) {
                 continue;
@@ -4603,6 +4619,24 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         return "${name}";
     }
 
+    /** The lock that stands for this register as a whole (#9969), as a dated write of any model names it. */
+    private static final String REGISTER_LOCK = "${javaGenFolderName}/${name}";
+
+    /**
+     * A move of this period's status may close its dates (#9969): it holds the register as a whole, after
+     * the period's own row, so a write judged against the register - of any model - either committed
+     * before it or reads the new status. A write of another model has no row of this register to hold.
+     */
+    private void lockRegisterOnStatusMove(${name}Entity entity) {
+        if (entity.${pkPropertyName} == null) {
+            return;
+        }
+        ${name}Entity stored = lockAndFind(entity.${pkPropertyName});
+        if (stored != null && !java.util.Objects.equals(stored.${periodStatusProperty}, entity.${periodStatusProperty})) {
+            lockRegisterForUpdate(REGISTER_LOCK);
+        }
+    }
+
     /**
      * A period register partitions time (intent {@code period:}, dirigible #7829): a date falls in at
      * most one ${name}, or "the period covering this date" - what the period lock and the posting
@@ -4629,6 +4663,9 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
             }
         }
         lockAllForUpdate();
+        // ...and the register as a whole, after its rows (#9969): a created or moved period may close a
+        // date no row covered, so it waits for every write judged against this register.
+        lockRegisterForUpdate(REGISTER_LOCK);
         java.util.List<${name}Entity> overlapping = findAll(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
                                                                                                                          .le("${periodStartProperty}", end)
                                                                                                                          .ge("${periodEndProperty}", start)

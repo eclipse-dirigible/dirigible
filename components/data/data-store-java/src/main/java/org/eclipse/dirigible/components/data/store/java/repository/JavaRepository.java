@@ -1274,6 +1274,31 @@ public abstract class JavaRepository<T> {
     }
 
     /**
+     * Takes the lock that stands for a whole register shared, until the current unit of work ends -
+     * what a write judged against a period register holds, so a write that closes a date waits for it
+     * (dirigible #9969). Call it inside {@link UnitOfWork#run}.
+     *
+     * @param register the register, as {@code <model>/<entity>}
+     */
+    public void lockRegisterForShare(String register) {
+        BeanProvider.getBean(RegisterLocks.class)
+                    .lock(register, false);
+    }
+
+    /**
+     * Takes the lock that stands for a whole register exclusively, until the current unit of work ends
+     * - what a write that can close a date holds: a period created, its bounds moved, its status
+     * changed (dirigible #9969). Call it inside {@link UnitOfWork#run}, after the register rows the
+     * write locks.
+     *
+     * @param register the register, as {@code <model>/<entity>}
+     */
+    public void lockRegisterForUpdate(String register) {
+        BeanProvider.getBean(RegisterLocks.class)
+                    .lock(register, true);
+    }
+
+    /**
      * The shared {@link JavaEntityStore} bean. Fetched lazily so the repository (a client bean built by
      * the engine's component container, not a Spring-scanned bean) can reach the platform store.
      *
