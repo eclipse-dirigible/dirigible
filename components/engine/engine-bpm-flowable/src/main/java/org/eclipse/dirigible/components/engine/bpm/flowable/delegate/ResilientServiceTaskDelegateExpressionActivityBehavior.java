@@ -65,6 +65,10 @@ class ResilientServiceTaskDelegateExpressionActivityBehavior extends ServiceTask
 
     @Override
     public void execute(DelegateExecution execution) {
+        if (StepSkip.take(execution)) {
+            leave(execution);
+            return;
+        }
         try {
             super.execute(execution);
         } catch (Error error) {

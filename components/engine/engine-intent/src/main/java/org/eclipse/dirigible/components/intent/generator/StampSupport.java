@@ -79,7 +79,7 @@ public final class StampSupport {
         List<Stamp> stamps = new ArrayList<>();
         Map<String, EntityIntent> byName = IntentEntities.byName(model);
         Map<String, String> compositionParents = IntentEntities.compositionParents(model);
-        for (ProcessIntent process : model.getProcesses()) {
+        for (ProcessIntent process : RowFlowSupport.scopes(model)) {
             String triggerEntity = TriggerSupport.triggerEntity(process);
             EntityIntent trigger = triggerEntity == null ? null : byName.get(triggerEntity);
             if (trigger == null) {

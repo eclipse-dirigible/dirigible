@@ -96,6 +96,10 @@ class ResilientClassDelegate extends ClassDelegate {
 
     @Override
     public void execute(DelegateExecution execution) {
+        if (StepSkip.take(execution)) {
+            leave(execution);
+            return;
+        }
         try (OriginatingUser.Binding actingUser = ProcessActingUser.bind(execution)) {
             inTenantScope(execution.getTenantId(), describe(execution), () -> executeStep(execution));
         } catch (RuntimeException | Error failure) {

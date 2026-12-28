@@ -157,8 +157,8 @@
     "poolUsageUnbounded": "{{name}}: {{active}} active, {{waiting}} waiting"
   },
   "processes": {
-    "actionDone": "The failed step was resubmitted.",
     "actionFailed": "The action failed.",
+    "allRetried": "The failed steps were submitted again.",
     "active": "Running",
     "close": "Close",
     "colAssignee": "Assignee",
@@ -179,8 +179,11 @@
     "nothingToWaitFor": "Does not end",
     "nothingToWaitForHint": "Every path of this instance has ended, but the instance stayed open. Nothing is left in it to wait for, so it never ends by itself.",
     "retry": "Retry",
+    "retryAll": "Retry all",
     "search": "Search process, business key or id",
     "skip": "Skip step",
+    "stepRetried": "The step \"{{step}}\" was submitted again.",
+    "stepSkipped": "The step \"{{step}}\" was submitted to be skipped.",
     "stuck_one": "Stuck: {{count}} dead-letter job",
     "stuck_other": "Stuck: {{count}} dead-letter jobs",
     "tabDiagram": "Diagram",

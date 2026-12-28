@@ -2393,8 +2393,8 @@ processes:
 ```
 
 **Rules:** step `kind` is one of `userTask` / `serviceTask` / `decision` / `script` / `wait` /
-`parallel` / `end`. A `decision` must have `if` + `then`; `else` is optional. `then` / `else` must name
-a declared step or the literal `end` (or, inside a parallel branch, `join` - see below). The `trigger` fires on exactly one lifecycle event of a declared
+`parallel` / `forEach` / `end`. A `decision` must have `if` + `then`; `else` is optional. `then` / `else` must name
+a declared step or the literal `end` (or, inside a parallel branch or a `forEach` chain, `join` - see below). The `trigger` fires on exactly one lifecycle event of a declared
 entity - `onCreate`, `onUpdate` or `onDelete` - and may carry a `when` guard so the process starts only
 when the guard holds, e.g. `trigger: { onUpdate: Loan, when: "status == 'OVERDUE'" }`. A trigger may
 also start on a status change - `trigger: { onTransition: Invoice }` - which is what to use when the
@@ -2581,6 +2581,41 @@ to-one to the identity entity) and ask the task once per row - never write one s
 - Not with it: `onClaim` / `onUnclaim`, a role or `personal` assignee, a form with `editable` fields.
   `timeout`, `expire`, `endOn` and `setRelationField` act on the step as a whole; `separateFrom` applies
   to each person.
+
+**A few steps for each line: `kind: forEach`.** When every row of a list needs steps of its own - reserve
+each order line, ask about the one that is out of stock - run a chain of steps once per row. Do not write
+one step that loops over the lines in a delegate: there, one failed line holds up all the others.
+
+```yaml
+- { name: lines,    kind: forEach,     args: { rows: OrderLine, step: reserve, next: decide } }
+- { name: reserve,  kind: serviceTask, args: { delegate: custom.orders.ReserveLine,
+                                               retry: { count: 3, every: PT30S }, onError: ask, next: reserved } }
+- { name: ask,      kind: userTask,    args: { assignee: warehouse, form: ResolveLine, next: asked } }   # form forEntity: OrderLine
+- { name: asked,    kind: decision,    args: { if: "action == 'retry'", then: reserve, else: join } }
+- { name: reserved, kind: serviceTask, args: { setField: outcome, value: reserved, next: join } }        # writes the LINE
+- { name: decide,   kind: decision,    args: { if: "linesResult == 'complete'", then: done, else: nothing } }
+```
+
+- `rows` is an entity with one to-one relation to the trigger entity (`via: <relation>` when it has
+  several), `step` the first step of the chain, `next` the step once every row is through.
+- The chain follows the rules of a `parallel` branch: every step names its `next` (a decision its `then`
+  and `else`), `join` ends the row, and no step routes to `end`. It is entered only through the `forEach`
+  step.
+- Inside the chain everything is about the ROW: conditions, `setField` / `setRelationField` / `set`, the
+  assignee walk, notify, `stamp`, a task's form (`forEntity` is the row's entity). The document is
+  `record.<field>`: in a condition (`if: "quantity > 10 && record.priority > 1"` - its fields only, not its
+  to-ones), as what a setter writes (`setField: record.state`), and in a notify's `to`, `subject` and `body`.
+  Never as a `value` or in `fields:` - those are literals, and it is refused there; copy with a `delegate`.
+- Branch afterwards on `<step>Result`: `complete` (at least one row went through) or `exhausted` (no rows,
+  or all were deleted meanwhile). To act on how the rows ended, write it on each row.
+- The rows are read when the step is entered; rows added later are not run, a deleted row's steps end. A
+  process started `onCreate` runs before its rows are added, so put a user task (submit) before this step.
+- A failed row does not hold up the others; `retry` / `onError` are per row. A delegate may be run again
+  after a failure, so make it safe to repeat.
+- Data a delegate hands to a later step of the row is declared in `vars` / `produces`, and only the steps of
+  that chain can read it.
+- Not in the chain: another `forEach` (step or user task), `endOn`, an event `wait` (a timed one works),
+  `script`, a `call` of a script, a notify with `forEach`.
 
 **Approve/Reject on a user task = branch on the chosen `action`.** A task form's button (e.g. Approve,
 Reject) completes the task with an `action` variable; put a `decision` immediately after the task that
@@ -7029,10 +7064,11 @@ or a seeded name.
 | field `type` | `string`, `text`, `integer`, `int`, `long`, `decimal`, `double`, `boolean`, `date`, `timestamp`, `uuid`, `month` (a `YYYY-MM` string, month picker), `week` (a `YYYY-Www` ISO-week string, week picker) |
 | primary-key `type` | `integer`, `int`, `long` (integer only) |
 | relation `kind` | `oneToMany`, `manyToOne`, `oneToOne`, `manyToMany`, `subset` |
-| step `kind` | `userTask`, `serviceTask`, `decision`, `script`, `wait`, `end` |
+| step `kind` | `userTask`, `serviceTask`, `decision`, `script`, `wait`, `parallel`, `forEach`, `end` |
 | wait event | `onCreate`, `onUpdate`, `onTransition` (never `onDelete`) - or `after: <ISO-8601 duration>` (a timed wait), never both |
 | userTask timers | `timeout: { after: <ISO-8601 duration>, then: <step> }`, `expire: { until: <date/timestamp field>, then: <step> }` |
 | userTask `forEach` | an entity with one to-one relation to the trigger entity (or `via:`); needs a walk `assignee` and `completeWhen: all \| any \| { action, count \| percent }`, optional `failWhen: { action, count \| percent }`, `outcome:` (string field of the row), `sequential: true`; result in `<step>Result`: `complete`, `failed`, `exhausted` |
+| step `kind: forEach` | `rows` (entity with one to-one relation to the trigger entity, or `via:`), `step` (first step of the chain), `next`; the chain ends with `join`; result in `<step>Result`: `complete`, `exhausted` |
 | serviceTask `retry` | `{ count: <integer >= 1>, every: <ISO-8601 duration> }` - `delegate:` and non-fan-out `notify:` steps only |
 | serviceTask `onError` | a declared step or `end` - `delegate:` and non-fan-out `notify:` steps only; `{error}` (a whole-value `setField` value) is readable on the route |
 | serviceTask `clearField` | a `string`/`text` field of the trigger entity - erases it; takes no `value`, not combinable with `setField`/`setRelationField` |

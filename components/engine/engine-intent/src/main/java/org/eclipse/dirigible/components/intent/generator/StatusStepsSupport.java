@@ -119,7 +119,7 @@ public final class StatusStepsSupport {
         }
         Set<Integer> walked = new HashSet<>();
         Set<Integer> entries = new HashSet<>();
-        for (ProcessIntent process : model.getProcesses()) {
+        for (ProcessIntent process : RowFlowSupport.scopes(model)) {
             if (!entity.getName()
                        .equals(TriggerSupport.triggerEntity(process))
                     || !selected.test(process)) {

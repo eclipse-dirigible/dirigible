@@ -133,6 +133,7 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         List<Map<String, Object>> fieldLoaders = buildFieldLoaders(model, settings);
         List<Map<String, Object>> assignees = buildAssignees(model, settings, context);
         List<Map<String, Object>> taskRows = buildTaskRows(model, settings, context);
+        List<Map<String, Object>> rowFlows = buildRowFlows(model, byName, compositionParents, settings, context);
         List<Map<String, Object>> timerLoaders = buildTimerLoaders(model, settings);
         List<Map<String, Object>> waits = buildWaits(model, settings);
         List<Map<String, Object>> taskEnds = buildTaskEnds(model, settings);
@@ -193,13 +194,13 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         List<Map<String, Object>> numbering = NumberingSupport.buildNumbering(model, compositionParents);
 
         if (triggers.isEmpty() && resolvers.isEmpty() && fieldLoaders.isEmpty() && assignees.isEmpty() && taskRows.isEmpty()
-                && timerLoaders.isEmpty() && waits.isEmpty() && aborts.isEmpty() && deleteAborts.isEmpty() && writers.isEmpty()
-                && setters.isEmpty() && notifications.isEmpty() && scheduled.isEmpty() && integrations.isEmpty() && inbound.isEmpty()
-                && inboundMessages.isEmpty() && inboundFiles.isEmpty() && imports.isEmpty() && captures.isEmpty() && outbound.isEmpty()
-                && exports.isEmpty() && stepEvents.isEmpty() && rollups.isEmpty() && expansions.isEmpty() && settlements.isEmpty()
-                && generates.isEmpty() && transitions.isEmpty() && printFeeders.isEmpty() && postings.isEmpty() && snapshots.isEmpty()
-                && numbering.isEmpty() && posts.isEmpty() && aggregates.isEmpty() && sends.isEmpty() && resolves.isEmpty()
-                && periodReopenNotices.isEmpty() && members.isEmpty() && createItems.isEmpty()) {
+                && rowFlows.isEmpty() && timerLoaders.isEmpty() && waits.isEmpty() && aborts.isEmpty() && deleteAborts.isEmpty()
+                && writers.isEmpty() && setters.isEmpty() && notifications.isEmpty() && scheduled.isEmpty() && integrations.isEmpty()
+                && inbound.isEmpty() && inboundMessages.isEmpty() && inboundFiles.isEmpty() && imports.isEmpty() && captures.isEmpty()
+                && outbound.isEmpty() && exports.isEmpty() && stepEvents.isEmpty() && rollups.isEmpty() && expansions.isEmpty()
+                && settlements.isEmpty() && generates.isEmpty() && transitions.isEmpty() && printFeeders.isEmpty() && postings.isEmpty()
+                && snapshots.isEmpty() && numbering.isEmpty() && posts.isEmpty() && aggregates.isEmpty() && sends.isEmpty()
+                && resolves.isEmpty() && periodReopenNotices.isEmpty() && members.isEmpty() && createItems.isEmpty()) {
             // No process glue for this intent - any stale .glue is removed by the post-pass scrub.
             return;
         }
@@ -213,6 +214,9 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
         // byte-identical.
         if (!taskRows.isEmpty()) {
             glue.put("taskRows", taskRows);
+        }
+        if (!rowFlows.isEmpty()) {
+            glue.put("rowFlows", rowFlows);
         }
         glue.put("timerLoaders", timerLoaders);
         glue.put("waits", waits);
@@ -6869,6 +6873,50 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             taskRows.add(entry);
         }
         return taskRows;
+    }
+
+    /**
+     * One entry per chain run once per row (#9891): the delegate reading the rows, the one opening the
+     * chain of a row - which names the row's record as a trigger names the document's - and the
+     * listener ending the chain of a deleted row.
+     */
+    private static List<Map<String, Object>> buildRowFlows(IntentModel model, Map<String, EntityIntent> byName,
+            Map<String, String> compositionParents, IntentSettings settings, IntentGenerationContext context) {
+        List<Map<String, Object>> rowFlows = new ArrayList<>();
+        List<Resolver> resolvers = ProcessResolverSupport.resolvers(model, resolverCrossModelLookup(model, context));
+        for (RowFlowSupport.RowFlow flow : RowFlowSupport.rowFlows(model, resolvers)) {
+            if (!settings.shouldGenerate("rowFlows", flow.rowsHandler())) {
+                LOGGER.info("Settings opt-out: keeping existing handlers for row flow [{}] (not generated)",
+                        LoggedValue.of(flow.rowsHandler()));
+                continue;
+            }
+            EntityIntent owner = flow.owner();
+            EntityIntent rows = flow.rowEntity();
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("process", flow.process());
+            entry.put("step", flow.step());
+            entry.put("variablePrefix", flow.variablePrefix());
+            entry.put("handler", flow.rowsHandler());
+            entry.put("openHandler", flow.openHandler());
+            entry.put("deletedHandler", flow.deletedHandler());
+            entry.put("ownerEntity", owner.getName());
+            entry.put("ownerPerspective", IntentEntities.resolvePerspective(owner.getName(), compositionParents, model));
+            entry.put("ownerKeyProperty", IntentEntities.keyFieldName(owner));
+            entry.put("ownerKeyAccessor", keyAccessor(owner));
+            entry.put("rowEntity", rows.getName());
+            entry.put("rowPerspective", IntentEntities.resolvePerspective(rows.getName(), compositionParents, model));
+            entry.put("rowKeyProperty", IntentEntities.keyFieldName(rows));
+            entry.put("rowKeyAccessor", keyAccessor(rows));
+            entry.put("rowFkProperty", IntentNaming.pascalCase(flow.relation()
+                                                                   .getName()));
+            entry.put("relationLinks", buildRelationLinks(rows, model, byName, compositionParents, context));
+            entry.put("itemLinks", buildItemLinks(flow.scope(), rows.getName(), model, compositionParents));
+            entry.put("subjectFields", TaskSubjectSupport.subjectFields(rows));
+            putPersonalOwner(entry, rows, model, byName, compositionParents, context);
+            entry.put("written", flow.written());
+            rowFlows.add(entry);
+        }
+        return rowFlows;
     }
 
     /** The {@link Number} accessor matching the entity's primary-key type. */

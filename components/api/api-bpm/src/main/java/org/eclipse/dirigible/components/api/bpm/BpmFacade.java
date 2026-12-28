@@ -454,4 +454,19 @@ public class BpmFacade implements InitializingBean {
                         .getBpmProviderFlowable()
                         .withdrawTaskRow(processInstanceId, step, rowId);
     }
+
+    /**
+     * Ends the flow the instance runs for a deleted row.
+     *
+     * @param processInstanceId the process instance id
+     * @param step the step running a flow per row, as its variables are named
+     * @param rowId the deleted row's id
+     * @return true when the row has a flow to end
+     * @throws IllegalArgumentException if the instance is not running in the current tenant
+     */
+    public static boolean withdrawRowFlow(String processInstanceId, String step, Object rowId) {
+        return BpmFacade.get()
+                        .getBpmProviderFlowable()
+                        .withdrawRowFlow(processInstanceId, step, rowId);
+    }
 }

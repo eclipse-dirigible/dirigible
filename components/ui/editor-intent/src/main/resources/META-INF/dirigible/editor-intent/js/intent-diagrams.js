@@ -186,6 +186,9 @@ window.IntentDiagrams = (() => {
                 else if (step.kind === 'wait') byName[step.name] = graph.insertVertex(parent, null, step.name, 0, 0, 130, 44, shapeStyle('ellipse', COLOR.glue));
                 // A parallel fork is a gateway (diamond) that fans to its branches and joins before `next`.
                 else if (step.kind === 'parallel') byName[step.name] = graph.insertVertex(parent, null, step.name, 0, 0, 90, 60, shapeStyle('rhombus', COLOR.decision));
+                // A forEach runs a chain of steps once per row (a multi-instance subprocess in the BPMN) and
+                // is drawn like a fork with that one chain: a gateway in, a join back.
+                else if (step.kind === 'forEach') byName[step.name] = graph.insertVertex(parent, null, step.name, 0, 0, 120, 70, shapeStyle('rhombus', COLOR.glue));
                 else byName[step.name] = graph.insertVertex(parent, null, step.name, 0, 0, 140, 44, nodeStyle(COLOR.entity));
             }
             // Parallel fork/join (mirrors BpmnIntentGenerator + ProcessParallelSupport): a branch is a
@@ -193,8 +196,15 @@ window.IntentDiagrams = (() => {
             // included - and the whole branch region is OFF the linear chain. Inside a region a step
             // routes explicitly or, declaring no routing, joins; the literal `join` converges on the
             // enclosing join gateway.
-            const forks = steps.filter(s => s.kind === 'parallel').map(s => ({
-                id: s.name, branches: ((s.args || {}).branches) || [], next: (s.args || {}).next, joinId: s.name + 'Join'
+            const isFork = (step) => step.kind === 'parallel' || step.kind === 'forEach';
+            const branchesOf = (step) => {
+                const args = step.args || {};
+                if (step.kind === 'forEach') return args.step ? [args.step] : [];
+                return args.branches || [];
+            };
+            const forks = steps.filter(isFork).map(s => ({
+                id: s.name, branches: branchesOf(s), next: (s.args || {}).next, joinId: s.name + 'Join',
+                label: s.kind === 'forEach' ? 'each ' + String((s.args || {}).rows || 'row') : ''
             }));
             const joinVertex = {};
             for (const f of forks) {
@@ -274,7 +284,7 @@ window.IntentDiagrams = (() => {
             // `next` joins into its own enclosing join).
             for (const f of forks) {
                 for (const b of f.branches) {
-                    graph.insertEdge(parent, null, '', byName[f.id] || start, vertexFor(b), edgeStyle(false));
+                    graph.insertEdge(parent, null, f.label, byName[f.id] || start, vertexFor(b), edgeStyle(false));
                 }
                 graph.insertEdge(parent, null, '', joinVertex[f.joinId], vertexFor(f.next, joinOf[f.id]), edgeStyle(false));
             }
@@ -283,7 +293,7 @@ window.IntentDiagrams = (() => {
                 const step = stepByName[name];
                 const source = byName[name];
                 // A nested fork's outgoing edge belongs to its join, drawn above.
-                if (!step || !source || step.kind === 'parallel') continue;
+                if (!step || !source || isFork(step)) continue;
                 const join = joinOf[name];
                 const args = step.args || {};
                 if (step.kind === 'decision') {

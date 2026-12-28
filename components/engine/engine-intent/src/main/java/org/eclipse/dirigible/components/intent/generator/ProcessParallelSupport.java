@@ -213,7 +213,7 @@ public final class ProcessParallelSupport {
         return reached;
     }
 
-    private static List<String> routingTargets(StepIntent step, boolean withTimeout) {
+    static List<String> routingTargets(StepIntent step, boolean withTimeout) {
         List<String> targets = new ArrayList<>(continuationTargets(step));
         if (withTimeout) {
             addIfPresent(targets, timerTarget(step, "timeout"));
