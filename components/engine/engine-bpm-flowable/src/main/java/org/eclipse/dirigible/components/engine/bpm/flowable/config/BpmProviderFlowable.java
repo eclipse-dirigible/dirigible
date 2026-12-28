@@ -990,9 +990,18 @@ public class BpmProviderFlowable implements BpmProvider {
                                                                                .getId()))) {
             return false;
         }
-        return TaskRows.answeredBy(processEngine.getRuntimeService()
-                                                .getVariable(task.getProcessInstanceId(), TaskRows.answersVariable(completed.getId())),
-                user);
+        String completers = RowFlows.completerVariable(completed.getId(), "");
+        // In a LIKE the underscores of the name match any character, so the names are compared again.
+        return processEngine.getRuntimeService()
+                            .createVariableInstanceQuery()
+                            .processInstanceId(task.getProcessInstanceId())
+                            .variableNameLike(completers + "%")
+                            .list()
+                            .stream()
+                            .anyMatch(completer -> completer.getName()
+                                                            .startsWith(completers)
+                                    && LoginIdentity.canonical(user)
+                                                    .equals(LoginIdentity.canonical((String) completer.getValue())));
     }
 
     private boolean answered(Task task, UserTask userTask, String user) {
@@ -1011,18 +1020,6 @@ public class BpmProviderFlowable implements BpmProvider {
      */
     public boolean isAskedPerRow(String taskId) {
         return property(userTaskOf(findTask(taskId)), TaskRows.ROWS_PROPERTY).isPresent();
-    }
-
-    /**
-     * Whether completing the task records an answer beside those of other rows (#9891), which people
-     * completing at the same moment do one after another.
-     *
-     * @param taskId the task id
-     * @return true for a task asked once per row, and for one of a flow run per row
-     */
-    public boolean isAnswerOfRow(String taskId) {
-        UserTask userTask = userTaskOf(findTask(taskId));
-        return userTask != null && (userTask.getSubProcess() != null || property(userTask, TaskRows.ROWS_PROPERTY).isPresent());
     }
 
     /**

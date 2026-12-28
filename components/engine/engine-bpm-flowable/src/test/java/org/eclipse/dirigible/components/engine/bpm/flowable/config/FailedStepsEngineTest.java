@@ -26,9 +26,11 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.base.tenant.Tenant;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
+import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.DirigibleTaskListener;
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.ResilientActivityBehaviorFactory;
 import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.ResilientClassDelegateFactory;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService;
+import org.eclipse.dirigible.components.open.telemetry.OpenTelemetryProvider;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.delegate.DelegateExecution;
@@ -42,6 +44,11 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.context.ApplicationContext;
+
+import io.opentelemetry.api.OpenTelemetry;
 
 /**
  * Retry and Skip of failed steps against a REAL Flowable engine (in-memory, async executor on):
@@ -88,12 +95,16 @@ class FailedStepsEngineTest {
     @BeforeAll
     @SuppressWarnings("unchecked")
     static void startEngine() {
+        ApplicationContext telemetry = mock(ApplicationContext.class);
+        when(telemetry.getBean(OpenTelemetry.class)).thenReturn(OpenTelemetry.noop());
+        new OpenTelemetryProvider().setApplicationContext(telemetry);
         StandaloneInMemProcessEngineConfiguration configuration = new StandaloneInMemProcessEngineConfiguration();
         configuration.setJdbcUrl("jdbc:h2:mem:failed-steps-test;DB_CLOSE_DELAY=1000;LOCK_TIMEOUT=10000");
-        configuration.setBeans(Map.of("step", new Step()));
+        configuration.setBeans(Map.of("step", new Step(), "JSListener", scriptListener()));
         ResilientClassDelegateFactory classDelegateFactory = new ResilientClassDelegateFactory();
         configuration.setActivityBehaviorFactory(new ResilientActivityBehaviorFactory(classDelegateFactory));
         configuration.setListenerFactory(new DefaultListenerFactory(classDelegateFactory));
+        configuration.setAsyncFailedJobWaitTime(1);
         configuration.setAsyncExecutorActivate(true);
         configuration.getAsyncExecutorConfiguration()
                      .setDefaultAsyncJobAcquireWaitTime(Duration.ofMillis(100));
@@ -107,11 +118,22 @@ class FailedStepsEngineTest {
         bpmService = new BpmService(mock(ObjectProvider.class), provider, mock(ObjectProvider.class));
     }
 
+    /**
+     * The platform's own listener. No handler is given to it, so it fails whenever it is not passed
+     * over.
+     */
+    private static Object scriptListener() {
+        DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
+        beans.registerSingleton("tenantContext", mock(TenantContext.class));
+        return beans.autowire(DirigibleTaskListener.class, AutowireCapableBeanFactory.AUTOWIRE_CONSTRUCTOR, false);
+    }
+
     @AfterAll
     static void stopEngine() {
         if (engine != null) {
             engine.close();
         }
+        new OpenTelemetryProvider().setApplicationContext(null);
     }
 
     @BeforeEach
@@ -160,6 +182,32 @@ class FailedStepsEngineTest {
     }
 
     /** A step that cannot be passed over is not, and neither is the one after it. */
+    /**
+     * What is passed over at a user task is the script of its creation: the person still gets the task.
+     */
+    @Test
+    void aSkipOfAFailedScriptListenerLeavesTheUserTask() {
+        ProcessInstance instance = start("""
+                <startEvent id="start"></startEvent>
+                <userTask id="wait" flowable:async="true">
+                  <extensionElements>
+                    <flowable:failedJobRetryTimeCycle>R1/PT1S</flowable:failedJobRetryTimeCycle>
+                    <flowable:taskListener event="create" delegateExpression="${JSListener}"></flowable:taskListener>
+                  </extensionElements>
+                </userTask>
+                <sequenceFlow id="f1" sourceRef="start" targetRef="wait"></sequenceFlow>
+                """);
+        Job failed = awaitFailed(instance, 1).get(0);
+        assertTrue(failed.getExceptionMessage()
+                         .contains("Handler cannot be null"),
+                failed.getExceptionMessage());
+
+        bpmService.skipFailedStep(instance.getId(), null);
+
+        awaitTask(instance, "wait");
+        assertNoMark(instance);
+    }
+
     @Test
     void aSkipOfAStepBoundByAnExpressionIsRefused() {
         FAILING.add("work");

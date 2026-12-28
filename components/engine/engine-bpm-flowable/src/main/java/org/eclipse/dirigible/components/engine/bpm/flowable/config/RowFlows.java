@@ -14,6 +14,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
+import org.flowable.bpmn.model.MultiInstanceLoopCharacteristics;
 import org.flowable.bpmn.model.Process;
 import org.flowable.bpmn.model.SubProcess;
 import org.flowable.bpmn.model.UserTask;
@@ -40,8 +41,9 @@ import org.springframework.stereotype.Component;
  * <li>{@code <step>Rows} - the ids of the rows, the multi-instance collection;</li>
  * <li>{@code <step>Result} - {@link TaskRows#COMPLETE} when at least one row went through its flow,
  * {@link TaskRows#EXHAUSTED} when none did (no rows, or all of them deleted meanwhile);</li>
- * <li>{@code __answers_<task>} - who completed the chain's user tasks, for the tasks after the step
- * that are kept separate from them.</li>
+ * <li>{@code __completer_<task>:<task id>} - who completed a user task of the chain, one variable
+ * per completion, so rows answered at the same moment do not wait for each other; read by the tasks
+ * after the step that are kept separate from it.</li>
  * </ul>
  *
  * <p>
@@ -85,8 +87,28 @@ public class RowFlows {
                                                                .toList());
         execution.setVariable(TaskRows.resultVariable(step), TaskRows.EXHAUSTED);
         for (UserTask task : userTasks(subProcessOf(execution, step))) {
-            execution.setVariable(TaskRows.answersVariable(task.getId()), "[]");
+            execution.getVariableNames()
+                     .stream()
+                     .filter(name -> name.startsWith(completerVariable(task.getId(), "")))
+                     .toList()
+                     .forEach(execution::removeVariable);
         }
+    }
+
+    /** The variable of the process instance naming who completed one task of a row's flow. */
+    static String completerVariable(String step, String taskId) {
+        return "__completer_" + step + ":" + taskId;
+    }
+
+    /** Whether the user task belongs to a flow run once per row, not to an ordinary subprocess. */
+    static boolean isInFlow(UserTask task) {
+        MultiInstanceLoopCharacteristics rows = task.getSubProcess() == null ? null
+                : task.getSubProcess()
+                      .getLoopCharacteristics();
+        // The generator's own names: the row <step>Row of the rows <step>Rows.
+        return rows != null && rows.getElementVariable() != null && rows.getElementVariable()
+                                                                        .endsWith(ROW_SUFFIX)
+                && ("${" + rows.getElementVariable() + "s}").equals(rows.getInputDataItem());
     }
 
     /**

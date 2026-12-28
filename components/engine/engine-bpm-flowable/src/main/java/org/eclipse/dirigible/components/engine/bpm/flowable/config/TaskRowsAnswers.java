@@ -41,8 +41,8 @@ import org.flowable.variable.service.impl.persistence.entity.VariableInstanceEnt
  * (issue #9891), on each task's {@code TASK_COMPLETED} event - after the task's own complete
  * listeners, so an answer whose rows turned out to be gone is not counted, and before the engine
  * evaluates the multi-instance completion condition over {@code <step>Decided}. A task of a flow
- * run per row ({@link RowFlows}) is recorded the same way, by the task and with nothing to decide:
- * who completed it is known whatever becomes of the row afterwards.
+ * run per row ({@link RowFlows}) has nothing to decide, so it shares nothing with those of other
+ * rows: who completed it is a variable of its own, known whatever becomes of the row afterwards.
  *
  * <p>
  * Two people answering at the same moment each read the answers without the other's. The engine
@@ -83,25 +83,22 @@ final class TaskRowsAnswers implements FlowableEventListener {
             return;
         }
         Optional<String> declared = BpmProviderFlowable.property(userTask, TaskRows.ROWS_PROPERTY);
-        if (declared.isEmpty() && userTask.getSubProcess() == null) {
-            return;
-        }
-        String step = declared.orElse(userTask.getId());
         ExecutionEntity instance = CommandContextUtil.getExecutionEntityManager()
                                                      .findById(task.getProcessInstanceId());
+        if (declared.isEmpty()) {
+            String completer = RowFlows.isInFlow(userTask) ? answeredBy(task) : null;
+            if (completer != null) {
+                instance.setVariable(RowFlows.completerVariable(userTask.getId(), task.getId()), completer);
+            }
+            return;
+        }
+        String step = declared.get();
         VariableInstance recorded = instance.getVariableInstance(TaskRows.answersVariable(step));
         if (!(recorded instanceof VariableInstanceEntity variable)) {
-            if (declared.isEmpty()) {
-                return; // a subprocess that is not run per row
-            }
             throw new FlowableException("Task [" + task.getId() + "] is asked per row, but its rows were never published");
         }
         lock(task, variable);
         List<TaskRows.Answer> answers = TaskRows.answers(variable.getValue());
-        if (declared.isEmpty()) {
-            record(instance, variable, step, answers, new TaskRows.Answer(answeredBy(task), null, false));
-            return;
-        }
         boolean withdrawn = TaskRows.isWithdrawn(task) || TaskRows.group(task, step)
                                                                   .isEmpty();
         Object action = withdrawn ? null : task.getVariable("action");

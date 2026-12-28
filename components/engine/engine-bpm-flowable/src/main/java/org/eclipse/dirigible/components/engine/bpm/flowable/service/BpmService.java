@@ -704,17 +704,14 @@ public class BpmService {
      * @param variables the completion's variables, as the caller sent them
      */
     public void completeTask(String taskId, Map<String, Object> variables) {
-        if (!bpmProviderFlowable.isAnswerOfRow(taskId)) {
+        if (!bpmProviderFlowable.isAskedPerRow(taskId)) {
             completeOnce(taskId, variables, false);
             return;
         }
-        boolean askedPerRow = bpmProviderFlowable.isAskedPerRow(taskId);
         for (int attempt = 1;; attempt++) {
             try {
-                if (askedPerRow) {
-                    refuseAnswered(taskId);
-                }
-                completeOnce(taskId, variables, askedPerRow);
+                refuseAnswered(taskId);
+                completeOnce(taskId, variables, true);
                 return;
             } catch (RuntimeException e) {
                 if (!bpmProviderFlowable.isWorthRepeating(taskId, e, attempt)) {

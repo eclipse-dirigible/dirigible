@@ -12,6 +12,7 @@ package org.eclipse.dirigible.components.engine.bpm.flowable.config;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -31,10 +32,14 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 
 import org.eclipse.dirigible.components.api.security.UserFacade;
 import org.eclipse.dirigible.components.base.callable.CallableResultAndException;
@@ -49,6 +54,7 @@ import org.eclipse.dirigible.components.engine.bpm.flowable.delegate.ResilientCl
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService;
 import org.eclipse.dirigible.components.engine.bpm.flowable.service.PrincipalType;
 import org.eclipse.dirigible.repository.api.IRepository;
+import org.flowable.common.engine.api.FlowableOptimisticLockingException;
 import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
@@ -90,6 +96,10 @@ class RowFlowsEngineTest {
     private static final List<String> WORKED = new CopyOnWriteArrayList<>();
     /** The result each instance went on with. */
     private static final List<String> DECIDED = new CopyOnWriteArrayList<>();
+
+    /** The runs of the synchronous step after a task, and the point all of them reach together. */
+    private static final AtomicInteger FOLLOWED = new AtomicInteger();
+    private static volatile CountDownLatch meeting;
 
     private static ProcessEngine engine;
     private static BpmProviderFlowable provider;
@@ -148,6 +158,62 @@ class RowFlowsEngineTest {
             DECIDED.add(execution.getVariable("linesResult") + "/" + execution.getVariable("Id") + "/" + execution.getVariable("note"));
         }
     }
+
+    /**
+     * A synchronous step after a user task: it runs inside the completion, and goes on once all have
+     * come.
+     */
+    public static class Follow implements JavaDelegate {
+
+        @Override
+        public void execute(DelegateExecution execution) {
+            FOLLOWED.incrementAndGet();
+            meeting.countDown();
+            try {
+                if (!meeting.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("a completion waits for another one");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread()
+                      .interrupt();
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    /**
+     * A subprocess that is not run per row: two tasks side by side, each followed by a synchronous
+     * step.
+     */
+    private static final String PLAIN_SUBPROCESS =
+            """
+                    <?xml version="1.0" encoding="UTF-8"?>
+                    <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:flowable="http://flowable.org/bpmn" targetNamespace="http://www.flowable.org/processdef">
+                      <process id="subprocess" isExecutable="true">
+                        <startEvent id="start"></startEvent>
+                        <subProcess id="both">
+                          <startEvent id="bothStart"></startEvent>
+                          <parallelGateway id="fork"></parallelGateway>
+                          <userTask id="one" flowable:assignee="one"></userTask>
+                          <userTask id="two" flowable:assignee="two"></userTask>
+                          <serviceTask id="afterOne" flowable:class="%1$s"></serviceTask>
+                          <serviceTask id="afterTwo" flowable:class="%1$s"></serviceTask>
+                          <parallelGateway id="join"></parallelGateway>
+                          <endEvent id="bothEnd"></endEvent>
+                          <sequenceFlow id="s1" sourceRef="bothStart" targetRef="fork"></sequenceFlow>
+                          <sequenceFlow id="s2" sourceRef="fork" targetRef="one"></sequenceFlow>
+                          <sequenceFlow id="s3" sourceRef="fork" targetRef="two"></sequenceFlow>
+                          <sequenceFlow id="s4" sourceRef="one" targetRef="afterOne"></sequenceFlow>
+                          <sequenceFlow id="s5" sourceRef="two" targetRef="afterTwo"></sequenceFlow>
+                          <sequenceFlow id="s6" sourceRef="afterOne" targetRef="join"></sequenceFlow>
+                          <sequenceFlow id="s7" sourceRef="afterTwo" targetRef="join"></sequenceFlow>
+                          <sequenceFlow id="s8" sourceRef="join" targetRef="bothEnd"></sequenceFlow>
+                        </subProcess>
+                        <sequenceFlow id="f1" sourceRef="start" targetRef="both"></sequenceFlow>
+                      </process>
+                    </definitions>
+                    """.formatted(
+                    Follow.class.getName());
 
     private static String process(String key, String retry, boolean confirm, boolean onError, boolean reminder) {
         return """
@@ -236,6 +302,7 @@ class RowFlowsEngineTest {
         new BeanProvider().setApplicationContext(platformContext());
         StandaloneInMemProcessEngineConfiguration configuration = new StandaloneInMemProcessEngineConfiguration();
         configuration.setJdbcUrl("jdbc:h2:mem:row-flows-test;DB_CLOSE_DELAY=1000;LOCK_TIMEOUT=10000");
+        configuration.setJdbcMaxActiveConnections(60);
         configuration.setCustomPreVariableTypes(List.of(new SimpleCollectionVariableType()));
         configuration.setCustomJobHandlers(List.of(new RowWithdrawalJobHandler()));
         configuration.setBeans(Map.of(RowFlows.BEAN_NAME, new RowFlows()));
@@ -254,6 +321,16 @@ class RowFlowsEngineTest {
         deploy("routed", process("routed", "R2/PT1S", false, true, false));
         deploy("reminded", process("reminded", "R1/PT1S", true, false, true));
         deploy("perPerson", process("perPerson", "R1/PT1S", true, false, false));
+
+        deploy("followed",
+                process("followed", "R1/PT1S", true, false, false).replace(
+                        "<sequenceFlow id=\"c3\" sourceRef=\"confirm\" targetRef=\"linesDone\"></sequenceFlow>",
+                        "<serviceTask id=\"follow\" flowable:class=\"" + Follow.class.getName() + "\"></serviceTask>"
+                                + "<sequenceFlow id=\"c3\" sourceRef=\"confirm\" targetRef=\"follow\"></sequenceFlow>"
+                                + "<sequenceFlow id=\"c5\" sourceRef=\"follow\" targetRef=\"linesDone\"></sequenceFlow>"));
+        deploy("subprocess", PLAIN_SUBPROCESS);
+        deploy("again", process("again", "R1/PT1S", true, false, false).replace("sourceRef=\"activate\" targetRef=\"end\"",
+                "sourceRef=\"activate\" targetRef=\"linesRows\""));
 
         Tenant tenant = mock(Tenant.class);
         when(tenant.getId()).thenReturn(TENANT_ID);
@@ -278,6 +355,7 @@ class RowFlowsEngineTest {
         UNPREPARED.clear();
         WORKED.clear();
         DECIDED.clear();
+        FOLLOWED.set(0);
     }
 
     @Test
@@ -472,6 +550,39 @@ class RowFlowsEngineTest {
                            .isEmpty());
     }
 
+    /**
+     * The step reached again asks about the rows anew: those who answered the first time count no more.
+     */
+    @Test
+    void whoAnsweredBeforeTheStepWasReachedAgainIsFree() {
+        ProcessInstance instance = start("again", 1);
+        complete(awaitTask(instance, "confirm").getId(), "ann", Map.of("action", "ok"));
+        complete(awaitTask(instance, "activate").getId(), "bob", Map.of("action", "ok"));
+        complete(awaitTask(instance, "confirm").getId(), "eve", Map.of("action", "ok"));
+
+        String activate = awaitTask(instance, "activate").getId();
+
+        assertTrue(provider.getSeparation(activate, "eve")
+                           .isPresent());
+        assertTrue(provider.getSeparation(activate, "ann")
+                           .isEmpty());
+    }
+
+    /** A system step may complete a task that names nobody: there is nobody to keep apart. */
+    @Test
+    void aTaskCompletedByNobodyIsSeparatedFromNobody() {
+        ProcessInstance instance = start("perPerson", 1);
+        await().atMost(PATIENCE)
+               .until(() -> tasks(instance), tasks -> tasks.size() == 1);
+        String confirm = taskOf(instance, "confirm-1");
+        engine.getTaskService()
+              .unclaim(confirm);
+        bpmService.completeTask(confirm, Map.of("action", "ok"));
+
+        assertTrue(provider.getSeparation(awaitTask(instance, "activate").getId(), "ann")
+                           .isEmpty());
+    }
+
     /** The user who acted last is the document's when a row starts, and from then on the row's own. */
     @Test
     void aRowStartsWithTheLastUserOfTheDocumentAndKeepsItsOwn() {
@@ -599,6 +710,50 @@ class RowFlowsEngineTest {
                               .count());
     }
 
+    /**
+     * Answers for different rows have nothing to do with each other: none waits and none is refused.
+     */
+    @Test
+    void rowsAnsweredTogetherDoNotWaitForEachOther() throws Exception {
+        int people = 16;
+        ProcessInstance instance = start("followed", IntStream.rangeClosed(1, people)
+                                                              .boxed()
+                                                              .toArray(Integer[]::new));
+        await().atMost(PATIENCE)
+               .until(() -> tasks(instance), tasks -> tasks.size() == people);
+        Map<String, String> answers = new HashMap<>();
+        for (int row = 1; row <= people; row++) {
+            answers.put(taskOf(instance, "confirm-" + row), "user" + row);
+        }
+
+        meeting = new CountDownLatch(people);
+        completeTogether(answers);
+
+        assertEquals(people, FOLLOWED.get(), "what follows a task runs once per answer");
+        String activate = awaitTask(instance, "activate").getId();
+        for (String user : answers.values()) {
+            assertTrue(provider.getSeparation(activate, user)
+                               .isPresent(),
+                    user + " answered");
+        }
+    }
+
+    /** Where nothing is asked per row, a completion is tried once, as it always was. */
+    @Test
+    void aCompletionInAnOrdinarySubprocessIsNotRepeated() throws Exception {
+        int rounds = 10;
+        for (int round = 0; round < rounds; round++) {
+            ProcessInstance instance = start("subprocess");
+            meeting = new CountDownLatch(2);
+            try {
+                completeTogether(Map.of(taskOf(instance, "one"), "ann", taskOf(instance, "two"), "bob"));
+            } catch (ExecutionException e) {
+                assertInstanceOf(FlowableOptimisticLockingException.class, e.getCause());
+            }
+        }
+        assertEquals(2 * rounds, FOLLOWED.get());
+    }
+
     /** Completes each task by its user, all at the same moment. */
     private static void completeTogether(Map<String, String> userByTask) throws Exception {
         ExecutorService threads = Executors.newFixedThreadPool(userByTask.size());
@@ -611,8 +766,10 @@ class RowFlowsEngineTest {
                 return null;
             })));
             together.countDown();
+            threads.shutdown();
+            assertTrue(threads.awaitTermination(30, TimeUnit.SECONDS));
             for (Future<?> answer : answers) {
-                answer.get(30, TimeUnit.SECONDS);
+                answer.get();
             }
         } finally {
             threads.shutdownNow();
