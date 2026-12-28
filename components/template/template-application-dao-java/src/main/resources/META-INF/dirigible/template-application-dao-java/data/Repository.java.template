@@ -1263,7 +1263,10 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #roundToMinorUnitsAfterActions()
 #end
 #if($periodLock)
-        // Judged on the date the write stores, after the calculations - see save() (#9905).
+        // Judged on the date the write stores, after the calculations - see save() (#9905) - and on the
+        // date the row stood on when the write moves it (#9971): a row may not leave a closed period
+        // either, as the controllers already refuse.
+        requireStoredPeriodOpen(entity);
         requirePeriodOpen(entity.${periodLock.dateProperty});
 #end
 ## The capacity guards and the aggregate guard run after the update-time calculated fields, as on
@@ -1526,6 +1529,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         computeName(entity);
 #end
 #if($periodLock)
+        requireStoredPeriodOpen(entity);
         requirePeriodOpen(entity.${periodLock.dateProperty});
 #end
 #if($periodStatusProperty)
@@ -1602,7 +1606,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
         return updated;
     }
-#if(($documentChecks && $documentChecks.size() > 0) || $hasLabel || $lifecycleEdges || $history == "true" || $documentItem || $hasGatedRollupGuards || ($groupingKeys && $groupingKeys.size() > 0) || $hasAgreeGuards || $hasStatusStamps)
+#if(($documentChecks && $documentChecks.size() > 0) || $hasLabel || $lifecycleEdges || $history == "true" || $documentItem || $hasGatedRollupGuards || ($groupingKeys && $groupingKeys.size() > 0) || $hasAgreeGuards || $hasStatusStamps || $periodLock)
 
     /**
      * Targeted single-column write with this entity's semantics preserved: routed through
@@ -1645,7 +1649,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 
     @Override
     public int updateProperties(Object id, java.util.Map<String, Object> values, String eventTopic) {
-#if($documentItem || $hasGatedDuplicates || $hasNotExistsChecks)
+#if($documentItem || $hasGatedDuplicates || $hasNotExistsChecks || $periodLock)
         // One unit with the header total(s) it moves - see save() (#8096) - with the row lock a
         // notExists check counts under (#8002), and with the lock a gated duplicate check holds until
         // the write commits (#7750): a transition button and a workflow setter move the status through
@@ -1757,6 +1761,24 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
             // a workflow setter and a glue action all arrive here, so none of them can leave it behind.
             values.putAll(applyStatusStamps(stampPrevious, entity));
 #end
+        }
+#end
+#if($periodLock)
+        // A targeted write of the ${periodLock.dateProperty} moves the row in time, as an update does
+        // (#9971): it may neither take the row out of a closed ${periodLock.entity} nor put it into one,
+        // judged under the row's lock and the periods' share lock until this unit commits - after the
+        // values a status move stamps, which may be the date itself. The other
+        // targeted writes - a transition, a workflow setter of another column, a derived total, a process
+        // stamp - leave the row where it is in time and are not stopped by a closed period: a March
+        // invoice is still paid in April. A derived date is not a move anybody makes (#8750).
+        if (values.containsKey("${periodLock.dateProperty}")
+                && !org.eclipse.dirigible.components.data.store.java.repository.DerivedWrite.persists("${periodLock.dateProperty}")) {
+            ${name}Entity periodStored = lockAndFind(id);
+            ${periodLock.dateJavaClass} periodWritten = periodDateOf(values.get("${periodLock.dateProperty}"));
+            if (periodStored != null && !java.util.Objects.equals(periodStored.${periodLock.dateProperty}, periodWritten)) {
+                requirePeriodOpen(periodStored.${periodLock.dateProperty});
+                requirePeriodOpen(periodWritten);
+            }
         }
 #end
 #if($groupingKeys && $groupingKeys.size() > 0)
@@ -4505,6 +4527,28 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         }
     }
 
+    /**
+     * The stored row's ${periodLock.dateProperty}, judged when an update moves it (#9971), under the row's
+     * lock so the stored date cannot change before this write commits.
+     */
+    private void requireStoredPeriodOpen(${name}Entity entity) {
+        if (entity.${pkPropertyName} == null) {
+            return;
+        }
+        ${name}Entity stored = lockAndFind(entity.${pkPropertyName});
+        if (stored != null && !java.util.Objects.equals(stored.${periodLock.dateProperty}, entity.${periodLock.dateProperty})) {
+            requirePeriodOpen(stored.${periodLock.dateProperty});
+        }
+    }
+
+    /** The ${periodLock.dateProperty} a targeted write carries, typed - a writer may hand it over as text. */
+    private static ${periodLock.dateJavaClass} periodDateOf(Object value) {
+        if (value == null || value instanceof ${periodLock.dateJavaClass}) {
+            return (${periodLock.dateJavaClass}) value;
+        }
+        return ${periodLock.dateJavaClass}.parse(String.valueOf(value));
+    }
+
     private boolean isPeriodClosed(${periodLock.dateJavaClass} date) {
 #if($periodLock.foreignModel)
         // The register belongs to the ${periodLock.foreignModel} model (#8687): asked at runtime, and
@@ -4520,7 +4564,8 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
         // the two reads refuses this write instead of being missed. save(), update() and
         // updateWithoutEvent() reach this inside the unit of work they open for a dated entity, which
         // covers a date a default or a calculation filled in, a posting, a create-from and a schedule.
-        // A targeted write (updateProperties and what builds on it) does not ask the period at all.
+        // A targeted write (updateProperties and what builds on it) asks it only when it moves the
+        // date (#9971).
         ${periodLock.repositoryClass} periods = new ${periodLock.repositoryClass}();
         org.eclipse.dirigible.components.data.store.java.repository.Criteria covering =
                 org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()

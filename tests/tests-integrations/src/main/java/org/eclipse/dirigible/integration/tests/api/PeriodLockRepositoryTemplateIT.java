@@ -57,6 +57,15 @@ class PeriodLockRepositoryTemplateIT {
                 "throw org.eclipse.dirigible.sdk.db.RecordRefusals.periodClosed(null, new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label(\"AccountingPeriod\", null));"),
                 "refused with the controller's own sentence, from the catalog (#8775), as a ValidationException: " + rendered);
         assertTrue(rendered.contains("import org.eclipse.dirigible.sdk.db.ValidationException;"), rendered);
+        // #9971: a targeted write that moves the date is judged on both dates, in a unit, and update() /
+        // updateWithoutEvent() judge the date the row leaves.
+        assertTrue(rendered.contains("if (values.containsKey(\"BookedOn\")")
+                && rendered.contains("requirePeriodOpen(periodStored.BookedOn);") && rendered.contains("requirePeriodOpen(periodWritten);"),
+                "the targeted write of the date: " + rendered);
+        assertTrue(rendered.contains("UnitOfWork.callRetryingDeadlock(() -> updatePropertiesInUnit(id, values, eventTopic))"),
+                "the targeted write runs in a unit, so the periods' share lock lasts to its commit: " + rendered);
+        assertEquals(2, rendered.split(java.util.regex.Pattern.quote("requireStoredPeriodOpen(entity);"), -1).length - 1,
+                "update() and updateWithoutEvent() judge the date the row leaves: " + rendered);
     }
 
     /** An entity declaring no period lock renders exactly as it did. */
