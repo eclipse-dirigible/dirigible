@@ -10,9 +10,11 @@
 package org.eclipse.dirigible.components.engine.bpm.flowable.config;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 
 import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.ProcessEngineConfiguration;
@@ -41,13 +43,20 @@ final class RunningSteps {
     private final Map<String, Integer> running = new HashMap<>();
     /** The tenants of which no job begins, with the process instances that go on nevertheless. */
     private final Map<String, Set<String>> paused = new HashMap<>();
+    /**
+     * The runs handed to the engine's executor that have not ended, whether they wait for a thread or
+     * have one. Weak, as the executor drops a run without a word when its queue is full.
+     */
+    private final Set<InstanceReleasingAsyncRunnable> handedOver = Collections.newSetFromMap(new WeakHashMap<>());
 
     /** Creates the engine's jobs, all with the same register. */
     private record RunnableFactory(RunningSteps steps) implements ExecuteAsyncRunnableFactory {
 
         @Override
         public Runnable createExecuteAsyncRunnable(JobInfo job, JobServiceConfiguration jobServiceConfiguration) {
-            return new InstanceReleasingAsyncRunnable(job, jobServiceConfiguration, steps);
+            InstanceReleasingAsyncRunnable run = new InstanceReleasingAsyncRunnable(job, jobServiceConfiguration, steps);
+            steps.handOver(run);
+            return run;
         }
     }
 
@@ -71,6 +80,30 @@ final class RunningSteps {
         return configuration instanceof ProcessEngineConfigurationImpl engineConfiguration
                 && engineConfiguration.getAsyncExecutorExecuteAsyncRunnableFactory() instanceof RunnableFactory factory ? factory.steps()
                         : new RunningSteps();
+    }
+
+    private synchronized void handOver(InstanceReleasingAsyncRunnable run) {
+        handedOver.add(run);
+    }
+
+    /**
+     * Forgets a run that has ended.
+     *
+     * @param run the run
+     */
+    synchronized void leave(InstanceReleasingAsyncRunnable run) {
+        handedOver.remove(run);
+    }
+
+    /**
+     * Whether a job waits for a thread of this platform instance or has one.
+     *
+     * @param jobId the job
+     * @return true when its run was handed over and has not ended
+     */
+    synchronized boolean isHandedOver(String jobId) {
+        return handedOver.stream()
+                         .anyMatch(run -> run.isOf(jobId));
     }
 
     /**
