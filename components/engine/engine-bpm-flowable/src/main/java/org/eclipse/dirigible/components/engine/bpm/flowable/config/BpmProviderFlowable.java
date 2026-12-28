@@ -1131,7 +1131,8 @@ public class BpmProviderFlowable implements BpmProvider {
      * answered and the other rows go on. It ends in a job of the instance, right after this call, or
      * once the instance is resumed when it is suspended. A step of the instance that runs is waited
      * for, unless it is the one that calls this. A row the step runs no flow for - it was added later,
-     * the step was not reached or is over - leaves everything as it is, and nothing is waited for.
+     * the step was not reached or is over - leaves everything as it is, and nothing is waited for; a
+     * step that waits per row always waits for the one that runs, so it misses nothing.
      *
      * @param processInstanceId the process instance id
      * @param step the step, as its variables are named
