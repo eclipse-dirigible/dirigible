@@ -359,8 +359,11 @@ corrections are flow-generated reversals, never edits.
 `immutableWhen` freezes a record for what it IS; this freezes it for WHEN it falls. Once the period
 covering the named date is closed, that record can no longer be created, edited or deleted through
 the REST surface (409) - including a CREATE dated inside the closed window and an update that would
-MOVE a record into one. Workflow / system writes through the repository stay possible, exactly as for
-the status guard: a correction to a closed period is a reversal booked in an open one.
+MOVE a record into one. A write that moves the date - a transition's prompted answer, a workflow
+setter, a system write through the repository - may neither put the record into a closed period nor
+take it out of one (#9971). Every other workflow / system write stays possible: a status move, a setter
+of another field, a derived total - a March invoice is still paid in April, and a correction to a
+closed period is a reversal booked in an open one.
 
 The register is an ordinary entity, so closing a period is a plain status transition (a
 `transitions:` button, a `lifecycle:` edge, a workflow step) - `period:` only names the two bounds

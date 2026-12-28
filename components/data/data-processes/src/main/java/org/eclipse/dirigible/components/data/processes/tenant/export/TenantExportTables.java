@@ -58,10 +58,10 @@ public class TenantExportTables {
     /**
      * The platform's tables in a tenant's schema that are the tenant's data: its settings, its document
      * numbering, who may open which document, the migrations that ran on it, its events not yet
-     * delivered.
+     * delivered, the rows its period registers are locked by (made again on first use if missing).
      */
     static final Set<String> COPIED_WITH_THE_TENANT = Set.of("DIRIGIBLE_CONFIGURATIONS", "DIRIGIBLE_DOCUMENT_NUMBERS",
-            "DIRIGIBLE_CMS_ACCESS", "DIRIGIBLE_MIGRATIONS", "DIRIGIBLE_EVENT_OUTBOX");
+            "DIRIGIBLE_CMS_ACCESS", "DIRIGIBLE_MIGRATIONS", "DIRIGIBLE_EVENT_OUTBOX", "DIRIGIBLE_REGISTER_LOCKS");
 
     /**
      * The platform's tables in a tenant's schema whose rows mean nothing under another tenant id, so a

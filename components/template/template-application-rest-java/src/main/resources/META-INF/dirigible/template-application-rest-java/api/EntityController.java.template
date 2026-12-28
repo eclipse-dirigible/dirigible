@@ -13,20 +13,14 @@ package gen.${javaGenFolderName}.api.${javaPerspectiveName};
 #if($messageCatalogJava)#set($catalogJava = $messageCatalogJava)#end
 #if(!$entityRefusalLabelJava)#set($entityRefusalLabelJava = 'new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("' + $name + '", null)')#end
 #macro(lockRefusalLabel $level)#if($level.labelJava)${level.labelJava}#{else}new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label("${level.entity}", null)#end#end
-## Share-locks the periods of a register covering a date (#9884): the close waits for the write judged
-## against them, while writes into the same period do not wait for each other. A register of another
-## model is asked at runtime and has nothing here to lock.
+## Holds the register of the periods covering a date as a whole, shared (#9884, #9969): a period
+## created, moved or closed over the date waits for the write judged against it, while writes into the
+## register do not wait for each other. A register of another model is held by the same name, which
+## names no row this model would have to read.
 #macro(lockPeriodsCovering $lock $date)
-#if(!$lock.foreignModel)
         if (${date} != null) {
-            ${lock.repositoryClass} periods = new ${lock.repositoryClass}();
-            for (${lock.entityClass} period : periods.findAll(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
-                                                                                   .le("${lock.startProperty}", ${date})
-                                                                                   .ge("${lock.endProperty}", ${date}))) {
-                periods.lockForShare(period.${lock.keyProperty});
-            }
+            repository.lockRegisterForShare("#if($lock.foreignModel)${lock.foreignModel}#{else}${javaGenFolderName}#end/${lock.entity}");
         }
-#end
 #end
 ## A field a calculated action derives that a caller may also send (#9079): the request's own value
 ## for one is judged by the hard checks beside the derived one. The predicate is the one that builds
@@ -128,7 +122,7 @@ import org.eclipse.dirigible.sdk.http.QueryParam;
 import org.eclipse.dirigible.sdk.mcp.Tool;
 import org.eclipse.dirigible.sdk.security.Roles;
 #end
-#if($reportedOnCreate.size() > 0 || $generatedKey)
+#if($reportedOnCreate.size() > 0 || $generatedKey || ($attachmentEntity && !$attachmentReadOnly))
 import org.eclipse.dirigible.sdk.log.Logger;
 import org.eclipse.dirigible.sdk.log.Logging;
 #end
@@ -152,8 +146,11 @@ public class ${name}Controller {
 
     private static final Set<String> FILTER_FIELDS = Set.of(#foreach($property in $properties)"${property.name}"#if($foreach.hasNext), #end#end);
 
-#if($reportedOnCreate.size() > 0 || $generatedKey)
-    /** Reports a system-owned column or a primary key a create carried - see dropSystemOwnedOnCreate. */
+#if($reportedOnCreate.size() > 0 || $generatedKey || ($attachmentEntity && !$attachmentReadOnly))
+    /**
+     * Reports a system-owned column or a primary key a create carried - see dropSystemOwnedOnCreate -
+     * and a stored file a refused upload could not remove.
+     */
     private static final Logger LOG = Logging.getLogger("gen.${javaGenFolderName}.api.${javaPerspectiveName}.${name}Controller");
 
 #end
@@ -1248,25 +1245,47 @@ public class ${name}Controller {
         referencing.${masterEntityId} = ${masterEntityId};
         repository.requireReferencesExist(referencing);
 #end
-        List<${name}Entity> uploaded = new java.util.ArrayList<>();
         // The SDK parses the multipart request and stores each file in the tenant CMS at
         // /Attachments/${name}/<yyyy>/<MM>/<uuid>/<file> (the multipart/FileItem handling stays inside
         // the SDK); we persist one row per file with the returned reference + metadata. Auth above.
-        for (org.eclipse.dirigible.sdk.cms.Attachments.Attachment stored : org.eclipse.dirigible.sdk.cms.Attachments.storeUploads("${name}")) {
-            ${name}Entity entity = new ${name}Entity();
-            entity.FileName = stored.fileName();
-            entity.ContentType = stored.contentType();
-            entity.FileSize = stored.size();
-            entity.StoragePath = stored.path();
-            entity.Uuid = stored.uuid();
-            entity.${masterEntityId} = ${masterEntityId};
+        List<org.eclipse.dirigible.sdk.cms.Attachments.Attachment> stored = org.eclipse.dirigible.sdk.cms.Attachments.storeUploads("${name}");
+        // The rows are ONE unit of work, and a refused or failed one removes every stored file (#9905):
+        // a write refused under the lock - the ${masterEntityId} approved meanwhile - left the files
+        // stored before it orphaned (#8100) and the rows saved before it committed.
+        try {
+            return org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+                List<${name}Entity> uploaded = new java.util.ArrayList<>();
+                for (org.eclipse.dirigible.sdk.cms.Attachments.Attachment file : stored) {
+                    ${name}Entity entity = new ${name}Entity();
+                    entity.FileName = file.fileName();
+                    entity.ContentType = file.contentType();
+                    entity.FileSize = file.size();
+                    entity.StoragePath = file.path();
+                    entity.Uuid = file.uuid();
+                    entity.${masterEntityId} = ${masterEntityId};
 #if($masterLock || $periodLock)
-            uploaded.add(createUnderLock(entity, () -> repository.save(entity)));
+                    uploaded.add(createUnderLock(entity, () -> repository.save(entity)));
 #else
-            uploaded.add(repository.save(entity));
+                    uploaded.add(repository.save(entity));
 #end
+                }
+                return uploaded;
+            });
+        } catch (RuntimeException e) {
+            for (org.eclipse.dirigible.sdk.cms.Attachments.Attachment file : stored) {
+                // A failure after the commit (a hook of the unit) leaves the rows standing: their files stay.
+                if (repository.count(org.eclipse.dirigible.components.data.store.java.repository.Criteria.create()
+                                                                                                  .eq("StoragePath", file.path())) > 0) {
+                    continue;
+                }
+                try {
+                    org.eclipse.dirigible.sdk.cms.Attachments.delete(file.path());
+                } catch (RuntimeException cleanup) {
+                    LOG.warn("Upload of ${name}: the file stored for a refused upload could not be removed at [{}]", file.path(), cleanup);
+                }
+            }
+            throw e;
         }
-        return uploaded;
     }
 #end
 
@@ -2269,6 +2288,20 @@ public class ${name}Controller {
     public void requireCaptureMasterMutable(${masterEntityIdJavaClass} masterId) {
 #if($masterLock)
         requireMasterMutable(masterId);
+#end
+    }
+
+    /**
+     * The same rules judged again inside the capture's own unit of work, on the ${name} as its defaults
+     * and calculations complete it, after locking the rows they read (#9905) - as create() judges them
+     * (#9884). The early check above runs before a slow document read, so an approval or a period close
+     * committing meanwhile is refused here with the same 409 instead of being written past.
+     *
+     * @param row the ${name} the capture is about to save
+     */
+    public void requireCaptureWritableUnderLock(${name}Entity row) {
+#if($masterLock || $periodLock)
+        requireWritableUnderLock(row);
 #end
     }
 

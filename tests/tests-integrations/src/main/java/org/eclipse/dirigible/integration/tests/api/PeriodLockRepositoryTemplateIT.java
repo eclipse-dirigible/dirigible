@@ -46,8 +46,11 @@ class PeriodLockRepositoryTemplateIT {
         assertEquals(3, rendered.split(java.util.regex.Pattern.quote(CALL), -1).length - 1,
                 "the period check must run on every write path that carries the date: " + rendered);
         assertTrue(rendered.contains("private void requirePeriodOpen(java.time.LocalDate date) {"), rendered);
-        assertTrue(rendered.contains("new gen.ledger.data.accountingperiod.AccountingPeriodRepository().findAll("),
-                "the register is queried through its own repository: " + rendered);
+        assertTrue(rendered.contains(
+                "gen.ledger.data.accountingperiod.AccountingPeriodRepository periods = new gen.ledger.data.accountingperiod.AccountingPeriodRepository();")
+                && rendered.contains("lockRegisterForShare(\"ledger/AccountingPeriod\");") && rendered.contains("periods.findAll(covering)")
+                && !rendered.contains("periods.lockForShare("),
+                "the register is held as a whole and then queried through its own repository (#9905, #9969): " + rendered);
         assertTrue(rendered.contains(".le(\"StartDate\", date)") && rendered.contains(".ge(\"EndDate\", date)"),
                 "the covering period: " + rendered);
         assertTrue(rendered.contains("for (String closed : \"2,3\".split(\",\")) {"), "the closed statuses: " + rendered);
@@ -55,6 +58,15 @@ class PeriodLockRepositoryTemplateIT {
                 "throw org.eclipse.dirigible.sdk.db.RecordRefusals.periodClosed(null, new org.eclipse.dirigible.sdk.db.GenerateRefusals.Label(\"AccountingPeriod\", null));"),
                 "refused with the controller's own sentence, from the catalog (#8775), as a ValidationException: " + rendered);
         assertTrue(rendered.contains("import org.eclipse.dirigible.sdk.db.ValidationException;"), rendered);
+        // #9971: a targeted write that moves the date is judged on both dates, in a unit, and update() /
+        // updateWithoutEvent() judge the date the row leaves.
+        assertTrue(rendered.contains("if (values.containsKey(\"BookedOn\")")
+                && rendered.contains("requirePeriodOpen(periodStored.BookedOn);") && rendered.contains("requirePeriodOpen(periodWritten);"),
+                "the targeted write of the date: " + rendered);
+        assertTrue(rendered.contains("UnitOfWork.callRetryingDeadlock(() -> updatePropertiesInUnit(id, values, eventTopic))"),
+                "the targeted write runs in a unit, so the periods' share lock lasts to its commit: " + rendered);
+        assertEquals(2, rendered.split(java.util.regex.Pattern.quote("requireStoredPeriodOpen(entity);"), -1).length - 1,
+                "update() and updateWithoutEvent() judge the date the row leaves: " + rendered);
     }
 
     /** An entity declaring no period lock renders exactly as it did. */
