@@ -2369,14 +2369,20 @@ class GlueGenerator {
         for (Map<String, Object> rollup : asMaps(model.get("rollups"))) {
             // The child's MODEL is part of the key: a foreign child and a local one of the same name
             // rolling up through the same relation are two handlers, not one coalesced group.
+            // A handler on the PARENT's topic (#9896) is a group of its own: its "-transitioned" is not the
+            // child's.
             String key = strOr(rollup, "childModel", "") + "|" + str(rollup, "childEntity") + "|" + str(rollup, "fkProperty") + "|"
-                    + strOr(rollup, "topicSuffix", "");
+                    + strOr(rollup, "topicSuffix", "") + "|" + truthy(rollup, "onParent");
             groups.computeIfAbsent(key, ignored -> new ArrayList<>())
                   .add(rollup);
         }
         List<GeneratedFile> files = new ArrayList<>();
         for (List<Map<String, Object>> group : groups.values()) {
             Map<String, Object> first = group.get(0);
+            boolean onParent = truthy(first, "onParent");
+            // The key the event names: the child row's foreign key, or - on the parent's own topic - the
+            // parent's id.
+            String payloadKey = onParent ? str(first, "parentKey") : strOr(first, "fkProperty", "");
             // A roll-up recomputes from the store for the parent the fired child row points at, so the
             // key is read off that row itself - narrowed by the roll-up's OWN where:. The roll-ups of a
             // group share the handler, not the filter (#8330): each distinct filter reads its own rows,
@@ -2384,7 +2390,7 @@ class GlueGenerator {
             Map<String, List<Map<String, Object>>> byCriteria = new LinkedHashMap<>();
             for (Map<String, Object> rollup : group) {
                 Map<String, Object> criteria = new LinkedHashMap<>();
-                bindForeignKeyCriteria(criteria, rollup, "entity", strOr(rollup, "fkProperty", ""));
+                bindForeignKeyCriteria(criteria, rollup, "entity", payloadKey);
                 byCriteria.computeIfAbsent(str(criteria, "criteriaExpression"), ignored -> new ArrayList<>())
                           .add(rollup);
             }
@@ -2395,11 +2401,14 @@ class GlueGenerator {
                 String totals = rowSets == 1 ? "totals" : "totals" + rowSets;
                 aggregateBlock.append(RollupAggregates.renderTotals(str(first, "childEntity"), totals, rowSet.getKey(), rowSet.getValue()));
                 for (Map<String, Object> rollup : rowSet.getValue()) {
-                    aggregateBlock.append(RollupAggregates.render(rollup, totals, rowSet.getKey()));
+                    aggregateBlock.append(onParent ? RollupAggregates.renderStatusTakeOver(rollup, totals)
+                            : RollupAggregates.render(rollup, totals, rowSet.getKey()));
                 }
             }
             Map<String, Object> context = ModelValues.copy(parameters);
-            copy(context, first, "className", "childEntity", "childPerspective", "parentEntity", "fkProperty");
+            copy(context, first, "className", "childEntity", "childPerspective", "parentEntity", "parentPerspective", "fkProperty");
+            context.put("onParent", onParent);
+            context.put("payloadKey", payloadKey);
             context.put("javaChildPerspective", sanitize(first, "childPerspective"));
             context.put("javaParentPerspective", sanitize(first, "parentPerspective"));
             // A cross-model roll-up writes into the owner model's generated package.

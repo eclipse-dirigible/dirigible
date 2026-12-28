@@ -934,6 +934,42 @@ class GlueGeneratorTest {
                          .contains("int count = (int) totals.count();");
     }
 
+    /**
+     * The handler on the parent's own status moves (#9896) is not coalesced with a child-side handler,
+     * even one of the same suffix: it is keyed by the parent's id, binds the parent's topic and renders
+     * only the take-over of the status.
+     */
+    @Test
+    void theParentMoveHandlerIsItsOwnHandlerKeyedByTheParentsId() throws IOException {
+        Map<String, Object> onChild =
+                creditNoteRollup("Credited", "sum", List.of(clause("ne", "Status", Map.of("kind", "number", "text", "1"))));
+        onChild.put("sumField", "Total");
+        Map<String, Object> onParent = new LinkedHashMap<>(onChild);
+        onParent.put("className", "CreditNoteSalesInvoiceRollupOnParentMove");
+        onParent.put("onParent", true);
+        onParent.put("parentKey", "Id");
+        onParent.put("capacityField", "Gross");
+        onParent.put("statusField", "Status");
+        onParent.put("statusWhenFull", "7");
+        onParent.put("statusWhenPartial", "6");
+        onParent.put("statusDisplacedField", "DisplacedStatus");
+        onParent.put("statusKeeps", List.of("9"));
+
+        List<Map<String, Object>> handlers = rollupHandlers(List.of(onChild, onParent));
+
+        assertThat(handlers).hasSize(2);
+        assertThat(handlers.get(0)).containsEntry("onParent", false)
+                                   .containsEntry("payloadKey", "SalesInvoice");
+        assertThat(handlers.get(1)).containsEntry("onParent", true)
+                                   .containsEntry("payloadKey", "Id")
+                                   .containsEntry("parentPerspective", "SalesInvoice")
+                                   .containsEntry("className", "CreditNoteSalesInvoiceRollupOnParentMove");
+        assertThat((String) handlers.get(1)
+                                    .get("aggregateBlock")).contains("Criteria.create().eq(\"SalesInvoice\", entity.Id).ne(\"Status\", 1)")
+                                                           .contains("parent.DisplacedStatus = parent.Status;")
+                                                           .doesNotContain("parent.Credited =");
+    }
+
     private static Map<String, Object> creditNoteRollup(String countField, String op, List<Map<String, Object>> filter) {
         Map<String, Object> rollup = new LinkedHashMap<>();
         rollup.put("className", "CreditNoteSalesInvoiceRollupOnTransition");
@@ -950,6 +986,14 @@ class GlueGeneratorTest {
     }
 
     private static Map<String, Object> boundRollups(List<Map<String, Object>> rollups) throws IOException {
+        List<Map<String, Object>> contexts = rollupHandlers(rollups);
+        assertThat(contexts).as("roll-ups sharing a child, a relation and an event share one handler")
+                            .hasSize(1);
+        return contexts.get(0);
+    }
+
+    /** The template context of every roll-up handler the descriptors render into, in order. */
+    private static List<Map<String, Object>> rollupHandlers(List<Map<String, Object>> rollups) throws IOException {
         List<Map<String, Object>> contexts = new ArrayList<>();
         ModelTemplateRenderer capturing = new ModelTemplateRenderer(null, null) {
             @Override
@@ -968,9 +1012,7 @@ class GlueGeneratorTest {
         source.setRename("gen/events/Rollup.java");
         new GlueGenerator(capturing).generate("rollups", source, "", Map.of("rollups", rollups),
                 new LinkedHashMap<>(Map.of("javaGenFolderName", "sales", "projectName", "sales")));
-        assertThat(contexts).as("roll-ups sharing a child, a relation and an event share one handler")
-                            .hasSize(1);
-        return contexts.get(0);
+        return contexts;
     }
 
     private static final Path CAPTURE_TEMPLATE = Path.of("../../template/template-application-events-java/src/main/resources/META-INF/"
