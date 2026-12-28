@@ -1100,7 +1100,7 @@ public class BpmProviderFlowable implements BpmProvider {
      * answered and the other rows go on. It ends in a job of the instance, right after this call, or
      * once the instance is resumed when it is suspended. A step of the instance that runs is waited
      * for, unless it is the one that calls this. A row the step runs no flow for - it was added later,
-     * the step was not reached or is over - leaves everything as it is.
+     * the step was not reached or is over - leaves everything as it is, and nothing is waited for.
      *
      * @param processInstanceId the process instance id
      * @param step the step, as its variables are named
@@ -1110,6 +1110,11 @@ public class BpmProviderFlowable implements BpmProvider {
      */
     public boolean withdrawRowFlow(String processInstanceId, String step, Object rowId) {
         flowableArtefactsValidator.validateProcessInstanceId(processInstanceId);
+        // Asked without the lock, so not behind a step that runs. A flow that is not committed yet has its
+        // first step ahead, and that one passes a deleted row.
+        if (flowOf(processInstanceId, step, String.valueOf(rowId)).isEmpty()) {
+            return false;
+        }
         return moveRow(processInstanceId, commandContext -> endRowFlow(processInstanceId, step, String.valueOf(rowId), commandContext));
     }
 
@@ -1117,19 +1122,24 @@ public class BpmProviderFlowable implements BpmProvider {
         // Before anything of the instance is read, so its suspension is seen or waits. It is the one row of
         // it this transaction locks, so there is nothing it could wait for in a circle.
         ProcessInstanceRows.hold(commandContext, processInstanceId);
-        Optional<ExecutionEntity> row = processEngine.getRuntimeService()
-                                                     .createVariableInstanceQuery()
-                                                     .processInstanceId(processInstanceId)
-                                                     .variableName(step + RowFlows.ROW_SUFFIX)
-                                                     .list()
-                                                     .stream()
-                                                     .filter(variable -> rowId.equals(String.valueOf(variable.getValue())))
-                                                     .map(variable -> CommandContextUtil.getExecutionEntityManager(commandContext)
-                                                                                        .findById(variable.getExecutionId()))
-                                                     .filter(Objects::nonNull)
-                                                     .findFirst();
+        Optional<ExecutionEntity> row =
+                flowOf(processInstanceId, step, rowId).map(executionId -> CommandContextUtil.getExecutionEntityManager(commandContext)
+                                                                                            .findById(executionId));
         row.ifPresent(execution -> RowWithdrawalJobHandler.schedule(execution, commandContext));
         return row.isPresent();
+    }
+
+    /** The id of the execution that runs the row's flow. */
+    private Optional<String> flowOf(String processInstanceId, String step, String rowId) {
+        return processEngine.getRuntimeService()
+                            .createVariableInstanceQuery()
+                            .processInstanceId(processInstanceId)
+                            .variableName(step + RowFlows.ROW_SUFFIX)
+                            .list()
+                            .stream()
+                            .filter(variable -> rowId.equals(String.valueOf(variable.getValue())))
+                            .map(VariableInstance::getExecutionId)
+                            .findFirst();
     }
 
     private boolean withdraw(String processInstanceId, String taskDefinitionKey, String rowId) {

@@ -18,6 +18,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.AdditionalAnswers.delegatesTo;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
@@ -62,6 +64,7 @@ import org.eclipse.dirigible.components.engine.bpm.flowable.service.PrincipalTyp
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.flowable.common.engine.api.FlowableOptimisticLockingException;
 import org.flowable.engine.ProcessEngine;
+import org.flowable.engine.RuntimeService;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.flowable.engine.delegate.JavaDelegate;
 import org.flowable.engine.impl.bpmn.parser.factory.DefaultListenerFactory;
@@ -104,6 +107,9 @@ class RowFlowsEngineTest {
     private static final List<String> DECIDED = new CopyOnWriteArrayList<>();
 
     /** The runs of the synchronous step after a task, and the point all of them reach together. */
+    /** What the step that reads the rows does besides, before it commits. */
+    private static volatile Runnable afterReading = () -> {
+    };
     /** What the author's step does besides, by the row it works on. */
     private static volatile IntConsumer besides = row -> {
     };
@@ -122,6 +128,7 @@ class RowFlowsEngineTest {
         public void execute(DelegateExecution execution) {
             requirePrepared("rows");
             RowFlows.publish(execution, "lines", rows);
+            afterReading.run();
         }
     }
 
@@ -373,6 +380,8 @@ class RowFlowsEngineTest {
         FOLLOWED.set(0);
         besides = row -> {
         };
+        afterReading = () -> {
+        };
     }
 
     @Test
@@ -610,6 +619,130 @@ class RowFlowsEngineTest {
         assertEquals(List.of("confirm-1"), assignees(instance));
         suspension.resume(TENANT_ID);
         awaitExhausted(instance);
+    }
+
+    /** The resume has read the jobs to bring back when the deletion adds one, and commits after it. */
+    @Test
+    void aDeletionDuringTheResumeIsNotLeftBehind() {
+        ProcessInstance instance = start("perPerson", 1, 2);
+        awaitQuiet(instance, () -> tasks(instance).size() == 2);
+        suspension.suspend(TENANT_ID);
+        AtomicInteger resumes = new AtomicInteger();
+
+        resumeBeside(engine, instance, resumes, () -> assertTrue(provider.withdrawRowFlow(instance.getId(), "lines", 1)));
+
+        assertEquals(2, resumes.get(), "the resume that missed the deletion is repeated");
+        assertEquals(0, suspendedJobs(instance));
+        await().atMost(PATIENCE)
+               .until(() -> assignees(instance), List.of("confirm-2")::equals);
+    }
+
+    /**
+     * Resumes the tenant; the first attempt for the instance reads all it needs, and commits after the
+     * action has.
+     */
+    static void resumeBeside(ProcessEngine engine, ProcessInstance instance, AtomicInteger resumes, Runnable action) {
+        RuntimeService runtime = mock(RuntimeService.class, delegatesTo(engine.getRuntimeService()));
+        doAnswer(call -> engine.getManagementService()
+                               .executeCommand(commandContext -> {
+                                   engine.getRuntimeService()
+                                         .activateProcessInstanceById(call.getArgument(0));
+                                   if (instance.getId()
+                                               .equals(call.getArgument(0))
+                                           && resumes.incrementAndGet() == 1) {
+                                       CompletableFuture.runAsync(action)
+                                                        .orTimeout(PATIENCE.toSeconds(), TimeUnit.SECONDS)
+                                                        .join();
+                                   }
+                                   return null;
+                               })).when(runtime)
+                                  .activateProcessInstanceById(anyString());
+        ProcessEngine paused = mock(ProcessEngine.class, delegatesTo(engine));
+        when(paused.getRuntimeService()).thenReturn(runtime);
+        new BpmTenantSuspension(paused, BpmTenantSuspensionTest.suspendedTenants(), List.of()).resume(instance.getTenantId());
+    }
+
+    /** Two deletions beside a resume, in whatever order they come. */
+    @Test
+    void aResumeAndDeletionsAtTheSameMoment() throws Exception {
+        for (int round = 0; round < 40; round++) {
+            DECIDED.clear();
+            ProcessInstance instance = start("perPerson", 1, 2);
+            awaitQuiet(instance, () -> tasks(instance).size() == 2);
+            suspension.suspend(TENANT_ID);
+            ExecutorService threads = Executors.newFixedThreadPool(3);
+            try {
+                List<Callable<Object>> actions = List.of(() -> {
+                    suspension.resume(TENANT_ID);
+                    return null;
+                }, () -> provider.withdrawRowFlow(instance.getId(), "lines", 1),
+                        () -> provider.withdrawRowFlow(instance.getId(), "lines", 2));
+                for (Future<Object> action : threads.invokeAll(actions)) {
+                    action.get();
+                }
+            } finally {
+                threads.shutdownNow();
+            }
+            awaitExhausted(instance);
+            assertEquals(0, suspendedJobs(instance));
+        }
+    }
+
+    /**
+     * Neither a row added later nor one of a step that is over keeps the listener's other deletions.
+     */
+    @Test
+    void aDeletionOfARowWithoutAFlowDoesNotWaitForTheStepThatRuns() throws Exception {
+        CountDownLatch running = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        besides = row -> {
+            running.countDown();
+            awaitLatch(release);
+        };
+        ProcessInstance instance = start("perPerson", 1);
+        awaitLatch(running);
+        try {
+            assertFalse(CompletableFuture.supplyAsync(() -> provider.withdrawRowFlow(instance.getId(), "lines", 99))
+                                         .get(5, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+        }
+        await().atMost(PATIENCE)
+               .until(() -> assignees(instance), List.of("confirm-1")::equals);
+    }
+
+    /**
+     * Its flow is not to be seen yet, so nothing is withdrawn; the flow's first step passes the row.
+     */
+    @Test
+    void aRowDeletedWhileTheRowsAreReadIsPassedOver() throws Exception {
+        CountDownLatch read = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        afterReading = () -> {
+            read.countDown();
+            awaitLatch(release);
+        };
+        ProcessInstance instance = start("perPerson", 1, 2);
+        awaitLatch(read);
+        try {
+            GONE.add(1);
+            assertFalse(CompletableFuture.supplyAsync(() -> provider.withdrawRowFlow(instance.getId(), "lines", 1))
+                                         .get(5, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+        }
+        awaitQuiet(instance, () -> assignees(instance).equals(List.of("confirm-2")));
+        complete(taskOf(instance, "confirm-2"), "bob", Map.of("action", "ok"));
+        awaitTask(instance, "activate");
+        assertEquals(List.of("complete/7/null"), DECIDED);
+    }
+
+    private static void awaitLatch(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(PATIENCE.toSeconds(), TimeUnit.SECONDS));
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /** Whoever comes first: nothing moves while the instance is suspended, and the row ends. */

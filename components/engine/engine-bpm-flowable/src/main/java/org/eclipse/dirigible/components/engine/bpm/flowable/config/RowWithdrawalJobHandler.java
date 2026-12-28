@@ -14,6 +14,7 @@ import org.flowable.bpmn.model.SubProcess;
 import org.flowable.common.engine.impl.interceptor.CommandContext;
 import org.flowable.engine.impl.cfg.ProcessEngineConfigurationImpl;
 import org.flowable.engine.impl.persistence.entity.ExecutionEntity;
+import org.flowable.engine.impl.persistence.entity.ExecutionEntityImpl;
 import org.flowable.engine.impl.persistence.entity.ExecutionEntityManager;
 import org.flowable.engine.impl.util.CommandContextUtil;
 import org.flowable.engine.impl.util.JobUtil;
@@ -50,7 +51,10 @@ final class RowWithdrawalJobHandler implements JobHandler {
      *
      * <p>
      * The command has to hold the instance ({@link ProcessInstanceRows#hold}) before it reads anything
-     * of it, or a suspension that commits at the same moment is missed.
+     * of it, or a suspension that commits at the same moment is missed. Holding it does not change its
+     * revision, so for a suspended instance that is done here: a resume that has read the jobs to bring
+     * back before this one was there then loses, and has to be repeated as {@link BpmTenantSuspension}
+     * does. It would leave the job behind otherwise.
      *
      * @param row the row's execution, the one carrying the element of the multi-instance subprocess
      * @param commandContext the current command
@@ -68,6 +72,7 @@ final class RowWithdrawalJobHandler implements JobHandler {
             jobs.getSuspendedJobEntityManager()
                 .insert(jobs.getJobManager()
                             .createSuspendedJobFromOtherJob(job));
+            ((ExecutionEntityImpl) row.getProcessInstance()).forceUpdate();
         } else {
             jobs.getJobService()
                 .scheduleAsyncJob(job);
