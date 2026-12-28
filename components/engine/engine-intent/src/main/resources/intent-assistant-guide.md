@@ -863,6 +863,9 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   change or vanish. The lock is enforced in the generated REPOSITORY as well (#7590), so a posting,
   a create-from or a schedule booking into a closed period is refused with the same sentence (a 400,
   or the failure of the handler that carried it) - a closed period is closed for the system too. A
+  write that MOVES the date (a transition's prompted date, a workflow setter of the date) is judged on
+  the date it leaves as well as the one it takes (#9971); a status move, a setter of another field and a
+  derived total are NOT stopped by a closed period (a March invoice is still paid in April). A
   POSTING additionally asks the register BEFORE it writes (#7703): it logs which document it left
   unposted and on which period, and re-runs itself for those documents the moment that period
   reopens, so a closed month no longer costs an issued document its ledger entry for good. A date

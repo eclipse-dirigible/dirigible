@@ -21,6 +21,7 @@ import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -36,6 +37,7 @@ import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
 import io.restassured.common.config.NumberReturnType;
 import io.restassured.path.json.config.JsonPathConfig;
+import io.restassured.response.Response;
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.components.base.callable.CallableNoResultAndNoException;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
@@ -160,6 +162,8 @@ class IntentCaptureUnderMasterIT extends IntegrationTest {
 
     private HttpServer provider;
     private final AtomicInteger calls = new AtomicInteger();
+    /** What happens once while the provider reads the next document - a move committed meanwhile. */
+    private final AtomicReference<Runnable> whileReading = new AtomicReference<>();
 
     @BeforeEach
     void startProvider() throws IOException {
@@ -168,6 +172,10 @@ class IntentCaptureUnderMasterIT extends IntegrationTest {
             exchange.getRequestBody()
                     .readAllBytes();
             calls.incrementAndGet();
+            Runnable meanwhile = whileReading.getAndSet(null);
+            if (meanwhile != null) {
+                meanwhile.run();
+            }
             JsonObject reply = new JsonObject();
             reply.addProperty("model", "claude-test-model");
             JsonObject usage = new JsonObject();
@@ -269,6 +277,37 @@ class IntentCaptureUnderMasterIT extends IntegrationTest {
                 action.toString());
 
         assertTheOwnerCapturesOntoTheirOwnClaimFromThePersonalSurface(receipt, lineId.get());
+        assertAClaimSubmittedWhileItsReceiptIsReadGetsNoLine(receipt);
+    }
+
+    /**
+     * A claim submitted while the document is read (#9905): the check before the reading passed, and
+     * the lock is asked again inside the save's unit, under the claim's row lock - the same 409, no
+     * line and no file. Sent once: a repeat would meet the check before the reading and prove nothing.
+     */
+    private void assertAClaimSubmittedWhileItsReceiptIsReadGetsNoLine(byte[] receipt) {
+        int racing = create(CLAIMS, "{\"Description\":\"O'Hara, submitted meanwhile\"}");
+        whileReading.set(() -> submit(racing));
+        Response answer = restAssuredExecutor.executeWithResult(() -> given().multiPart("file", "raced.pdf", receipt, "application/pdf")
+                                                                             .when()
+                                                                             .post(CAPTURE + "/upload?Claim=" + racing));
+        assertEquals(409, answer.statusCode(), "a claim submitted during the reading is refused: " + answer.asString());
+        assertEquals(LOCKED, answer.jsonPath()
+                                   .getString("message"));
+        assertEquals(0, list(LINES + "?Claim=" + racing).size(), "the claim submitted meanwhile gets no line");
+        assertEquals(2, list(RECEIPTS).size(), "no file is kept for the refused capture");
+    }
+
+    private void submit(int claim) {
+        try (Connection connection = dataSourcesManager.getDefaultDataSource()
+                                                       .getConnection();
+                PreparedStatement statement =
+                        connection.prepareStatement("UPDATE \"CLAIMCAPTURE_CLAIM\" SET \"CLAIM_STATUS\" = 2 WHERE \"CLAIM_ID\" = ?")) {
+            statement.setInt(1, claim);
+            assertEquals(1, statement.executeUpdate(), "the claim to submit exists");
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     /**

@@ -357,6 +357,13 @@ public class ${className}Capture {
                 }
                 Warnings.requireConfirmed(warnings);
 #end
+#if($hasMaster)
+                // The ${masterEntity}'s lock asked again under its row lock (#9905): the check before the
+                // document was read is the widest window of all, and an approval committing during the
+                // reading would otherwise let this ${entity} into a ${masterEntity} nobody may change.
+                // The controller field, never a document's own item list of the same name.
+                this.lines.requireCaptureWritableUnderLock(checked);
+#end
                 ${entity}Entity parent = repository.save(entity);
 #if($hasItems)
                 for (int index = 0; index < lines.size(); index++) {
@@ -416,8 +423,10 @@ public class ${className}Capture {
 #end
             ValidationException refusal = refusalIn(e);
             if (refusal != null) {
-                // The entity's own rule, in the sentence authored for the person creating the record.
-                return new Outcome(refused(CaptureResult.rejected(NAME, fileName, checksum, reading, refusal.getMessage(), flags)), 400);
+                // The entity's own rule, in the sentence authored for the person creating the record - a
+                // 409 for a lock or a closed period, as the check before the reading answers it.
+                int status = refusal instanceof org.eclipse.dirigible.sdk.db.ConflictException ? 409 : 400;
+                return new Outcome(refused(CaptureResult.rejected(NAME, fileName, checksum, reading, refusal.getMessage(), flags)), status);
             }
             // Anything else is a fault, not a refusal: its text is for the log, never for the caller.
             LOG.error("Capture {}: the record read from [{}] could not be saved - nothing was saved", NAME, fileName, e);

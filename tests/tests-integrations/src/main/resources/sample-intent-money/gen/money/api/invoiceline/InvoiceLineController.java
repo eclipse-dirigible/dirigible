@@ -33,7 +33,10 @@ public class InvoiceLineController {
 
     private static final Set<String> FILTER_FIELDS = Set.of("Id", "Description", "Quantity", "UnitPrice", "VatRate", "VatAmount");
 
-    /** Reports a system-owned column or a primary key a create carried - see dropSystemOwnedOnCreate. */
+    /**
+     * Reports a system-owned column or a primary key a create carried - see dropSystemOwnedOnCreate -
+     * and a stored file a refused upload could not remove.
+     */
     private static final Logger LOG = Logging.getLogger("gen.money.api.invoiceline.InvoiceLineController");
 
     private final InvoiceLineRepository repository;
