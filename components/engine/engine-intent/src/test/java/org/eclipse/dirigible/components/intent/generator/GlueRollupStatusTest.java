@@ -80,6 +80,32 @@ class GlueRollupStatusTest {
     }
 
     /**
+     * A status entity keyed by {@code long} is named to the emitter (#9897), which then writes the
+     * seeds as long literals; an integer-keyed one is not, so its descriptor is what it was.
+     */
+    @Test
+    void aLongKeyedStatusIsNamedToTheEmitterAndAnIntegerOneIsNot() {
+        List<Map<String, Object>> integerKeyed = GlueIntentGenerator.buildRollupsForTest(IntentParser.parse(YAML));
+        List<Map<String, Object>> longKeyed = GlueIntentGenerator.buildRollupsForTest(
+                IntentParser.parse(YAML.replace("name: id,   type: integer", "name: id,   type: long")));
+
+        assertTrue(integerKeyed.stream()
+                               .noneMatch(r -> r.containsKey("statusKeyType")),
+                "an integer-keyed status changes nothing: " + integerKeyed);
+        List<Map<String, Object>> paid = longKeyed.stream()
+                                                  .filter(r -> "Paid".equals(r.get("countField")))
+                                                  .toList();
+        assertEquals(4, paid.size());
+        assertTrue(paid.stream()
+                       .allMatch(r -> "long".equals(r.get("statusKeyType"))),
+                "every variant of the status roll-up writes long seeds: " + longKeyed);
+        assertTrue(longKeyed.stream()
+                            .filter(r -> "Lines".equals(r.get("countField")))
+                            .noneMatch(r -> r.containsKey("statusKeyType")),
+                "a roll-up without a status has no status key: " + longKeyed);
+    }
+
+    /**
      * Naming only one of the two seeds is valid (#7941): the roll-up owns that band alone, and the
      * other key reaches the emitter empty, which the emitter leaves out instead of splicing it in.
      */

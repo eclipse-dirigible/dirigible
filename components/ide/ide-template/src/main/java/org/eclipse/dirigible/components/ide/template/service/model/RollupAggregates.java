@@ -250,8 +250,9 @@ final class RollupAggregates {
      * the whole client-Java batch down.
      *
      * <p>
-     * The status is compared with {@code Objects.equals} because the seed ids are emitted as int
-     * literals and the property is the boxed FK type.
+     * The status is compared by its number and written as a literal of its key's type (#9897): with a
+     * status entity keyed by {@code long} the property is a {@code Long}, which never
+     * {@code Objects.equals} an {@code int} seed and cannot be assigned one.
      *
      * @param out the Java source being built
      * @param rollup the roll-up descriptor, naming at least one of the two seeds
@@ -261,21 +262,22 @@ final class RollupAggregates {
         String displacedField = str(rollup, "statusDisplacedField");
         String whenFull = strOrEmpty(rollup, "statusWhenFull");
         String whenPartial = strOrEmpty(rollup, "statusWhenPartial");
-        String owned = Stream.of(whenFull, whenPartial)
-                             .filter(seed -> !seed.isEmpty())
-                             .map(seed -> "java.util.Objects.equals(parent." + statusField + ", " + seed + ")")
-                             .collect(Collectors.joining(" || "));
+        String owned = "parent." + statusField + " != null && (" + Stream.of(whenFull, whenPartial)
+                                                                         .filter(seed -> !seed.isEmpty())
+                                                                         .map(seed -> statusIs(statusField, seed))
+                                                                         .collect(Collectors.joining(" || "))
+                + ")";
         String band;
         String target;
         if (whenPartial.isEmpty()) {
             band = "sum.signum() > 0 && sum.compareTo(capacity) >= 0";
-            target = whenFull;
+            target = statusLiteral(rollup, whenFull);
         } else if (whenFull.isEmpty()) {
             band = "sum.signum() > 0 && sum.compareTo(capacity) < 0";
-            target = whenPartial;
+            target = statusLiteral(rollup, whenPartial);
         } else {
             band = "sum.signum() > 0";
-            target = "sum.compareTo(capacity) >= 0 ? " + whenFull + " : " + whenPartial;
+            target = "sum.compareTo(capacity) >= 0 ? " + statusLiteral(rollup, whenFull) + " : " + statusLiteral(rollup, whenPartial);
         }
         String kept = keptStatus(rollup, statusField, whenFull, whenPartial);
         if (!kept.isEmpty()) {
@@ -315,7 +317,7 @@ final class RollupAggregates {
            .append(displacedField)
            .append(" == null) {\n");
         if (!whenFull.isEmpty() && !whenPartial.isEmpty()) {
-            appendFullFallsBackToPartial(out, statusField, whenFull, whenPartial);
+            appendFullFallsBackToPartial(out, statusField, whenFull, statusLiteral(rollup, whenPartial));
         } else {
             appendNoDisplacedStatusWarning(out, rollup, statusField);
         }
@@ -391,6 +393,14 @@ final class RollupAggregates {
         return "parent." + statusField + ".longValue() == " + seed + "L";
     }
 
+    /**
+     * A seed id as a literal the status property takes (#9897): a {@code long} one for a status entity
+     * keyed by {@code long}, whose foreign key is a {@code Long} an {@code int} cannot be assigned to.
+     */
+    private static String statusLiteral(Map<String, Object> rollup, String seed) {
+        return "long".equals(str(rollup, "statusKeyType")) ? seed + "L" : seed;
+    }
+
     /** The seed ids a descriptor key lists, or none. */
     private static List<String> seeds(Map<String, Object> rollup, String key) {
         List<String> seeds = new ArrayList<>();
@@ -416,18 +426,18 @@ final class RollupAggregates {
      * @param out the Java source being built
      * @param statusField the parent status property
      * @param whenFull the full-band seed id
-     * @param whenPartial the partial-band seed id
+     * @param partialLiteral the partial-band seed, as the literal the status property takes
      */
-    private static void appendFullFallsBackToPartial(StringBuilder out, String statusField, String whenFull, String whenPartial) {
-        out.append("                        if (java.util.Objects.equals(parent.")
+    private static void appendFullFallsBackToPartial(StringBuilder out, String statusField, String whenFull, String partialLiteral) {
+        out.append("                        if (parent.")
            .append(statusField)
-           .append(", ")
-           .append(whenFull)
-           .append(")) {\n");
+           .append(" != null && ")
+           .append(statusIs(statusField, whenFull))
+           .append(") {\n");
         out.append("                            parent.")
            .append(statusField)
            .append(" = ")
-           .append(whenPartial)
+           .append(partialLiteral)
            .append(";\n");
         out.append("                            derived.put(\"")
            .append(statusField)

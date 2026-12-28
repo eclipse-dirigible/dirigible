@@ -1006,6 +1006,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             List<Map<String, Object>> checkMaps =
                     buildChecks(entity, entities, model.getAggregates(), byName, compositionParents, crossModelLookup(context, usesByAlias),
                             systemStatusTargets.getOrDefault(entity.getName(), Set.of()), usesByAlias.keySet());
+            typeRejectedStatuses(properties, checkMaps);
             if (!checkMaps.isEmpty()) {
                 // Declarative validations. A List, so it lives only in the .model twin (the scalar-only
                 // .edm XML skips it via the Iterable guard), consumed by the DAO/REST templates.
@@ -1022,6 +1023,7 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             buildRoundTo(entity, entityMap, properties, byName, compositionParents, crossModelLookup(context, usesByAlias));
             // Dates that follow another date plus a number of days until the user edits them (#9210).
             buildFollows(entity, entityMap, properties, byName, compositionParents, crossModelLookup(context, usesByAlias));
+            typeDisplacedStatuses(properties, displacedStatuses.getOrDefault(name, List.of()));
             entityMap.put("properties", properties);
             entityList.add(entityMap);
             builtByName.put(name, entityMap);
@@ -2588,6 +2590,51 @@ public class EdmIntentGenerator implements IntentTargetGenerator {
             parentName = via == null || notBlank(via.getModel()) ? null : via.getTo();
         }
         return parentName != null && byName.containsKey(parentName) ? parentName : null;
+    }
+
+    /**
+     * Writes the status an aggregate guard's {@code outcome: reject} files the record with as a literal
+     * of the status key's type (#9897): with a status entity keyed by {@code long} the status is a
+     * {@code Long}, which an {@code int} literal cannot be assigned to - the repository did not
+     * compile, and with it the whole client-Java batch. Read off the status relation's own foreign key
+     * once the relations are built, so a cross-model status target is typed as its owner model types
+     * it.
+     */
+    private static void typeRejectedStatuses(List<Map<String, Object>> properties, List<Map<String, Object>> checks) {
+        for (Map<String, Object> check : checks) {
+            if ("reject".equals(check.get("outcome"))
+                    && "BIGINT".equals(dataTypeOf(properties, String.valueOf(check.get("statusProperty"))))) {
+                check.put("statusValue", check.get("statusValue") + "L");
+            }
+        }
+    }
+
+    /** The data type of the named property, or {@code null} when the entity has none of that name. */
+    private static Object dataTypeOf(List<Map<String, Object>> properties, String name) {
+        return properties.stream()
+                         .filter(property -> name.equals(property.get("name")))
+                         .map(property -> property.get("dataType"))
+                         .findFirst()
+                         .orElse(null);
+    }
+
+    /**
+     * Gives each displaced-status column the type of the status key it holds (#9897): the roll-up
+     * copies the status into it and back, so a status entity keyed by {@code long} needs a
+     * {@code BIGINT} column - an {@code INTEGER} one made the roll-up handler fail to compile, and with
+     * it the whole client-Java batch. Read off the status relation's own foreign key once the relations
+     * are built, so a cross-model status target is typed as its owner model types it.
+     */
+    private static void typeDisplacedStatuses(List<Map<String, Object>> properties, List<String> statusProperties) {
+        for (String statusProperty : statusProperties) {
+            if (!"BIGINT".equals(dataTypeOf(properties, statusProperty))) {
+                continue;
+            }
+            String displaced = IntentNaming.displacedStatusProperty(statusProperty);
+            properties.stream()
+                      .filter(property -> displaced.equals(property.get("name")))
+                      .forEach(property -> property.put("dataType", "BIGINT"));
+        }
     }
 
     /**

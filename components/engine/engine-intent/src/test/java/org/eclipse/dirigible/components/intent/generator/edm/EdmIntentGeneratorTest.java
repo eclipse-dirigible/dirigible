@@ -5069,6 +5069,91 @@ class EdmIntentGeneratorTest {
         }
     }
 
+    /**
+     * The displaced-status column holds the status's key (#9897): a status entity keyed by {@code long}
+     * needs a {@code BIGINT} column, or the roll-up handler copying the status into it does not
+     * compile.
+     */
+    @Test
+    void aLongKeyedStatusIsDisplacedIntoABigintColumn() {
+        String yaml = """
+                name: billing
+                entities:
+                  - name: Bill
+                    fields:
+                      - { name: id,    type: integer, primaryKey: true, generated: true }
+                      - { name: total, type: decimal, precision: 18, scale: 2 }
+                      - { name: paid,  type: decimal, precision: 18, scale: 2 }
+                    relations:
+                      - { name: Status, kind: manyToOne, to: Bill_Status }
+                  - name: Bill_Status
+                    kind: setting
+                    fields:
+                      - { name: id,   type: long,   primaryKey: true, generated: true }
+                      - { name: name, type: string, required: true, length: 50 }
+                  - name: BillPayment
+                    fields:
+                      - { name: id,     type: integer, primaryKey: true, generated: true }
+                      - { name: amount, type: decimal, precision: 18, scale: 2, required: true }
+                    relations:
+                      - { name: Bill, kind: manyToOne, to: Bill, composition: true, required: true }
+                rollups:
+                  - { name: billPaid, entity: BillPayment, via: Bill, field: paid, op: sum, of: amount,
+                      capacity: total, status: Status, statusWhenFull: 2, statusWhenPartial: 1 }
+                """;
+        Map<String, Object> bill =
+                entityByName(entities(EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml), "billing")), "Bill");
+
+        assertEquals("BIGINT", propertyByName(bill, "Status").get("dataType"));
+        assertEquals("BIGINT", propertyByName(bill, "DisplacedStatus").get("dataType"));
+    }
+
+    /**
+     * An aggregate guard's {@code outcome: reject} assigns its status seed to the status property
+     * (#9897): over a status entity keyed by {@code long} the seed is a long literal, or the repository
+     * does not compile.
+     */
+    @SuppressWarnings("unchecked")
+    @Test
+    void aRejectOutcomeOverALongKeyedStatusWritesALongSeed() {
+        String yaml = """
+                name: bookings
+                entities:
+                  - name: BookingStatus
+                    kind: setting
+                    fields:
+                      - { name: id,   type: %s, primaryKey: true, generated: true }
+                      - { name: name, type: string, required: true, length: 50 }
+                  - name: Booking
+                    fields:
+                      - { name: id,     type: integer, primaryKey: true, generated: true }
+                      - { name: days,   type: decimal }
+                      - { name: member, type: string, length: 50 }
+                    relations:
+                      - { name: Status, kind: manyToOne, to: BookingStatus, function: EntityStatus, init: 1 }
+                    checks:
+                      - { kind: guard, aggregate: memberDays, minimum: 0, outcome: reject, setStatus: 3, message: No days left }
+                  - name: MemberDays
+                    fields:
+                      - { name: id,        type: integer, primaryKey: true, generated: true }
+                      - { name: member,    type: string, length: 50 }
+                      - { name: remaining, type: decimal }
+                aggregates:
+                  - { name: memberDays, of: Booking, op: sum, sum: days, by: [member], into: MemberDays, field: remaining }
+                """;
+        for (String[] keyAndSeed : new String[][] {{"long", "3L"}, {"integer", "3"}}) {
+            Map<String, Object> booking = entityByName(
+                    entities(EdmIntentGenerator.buildModelJsonForTest(IntentParser.parse(yaml.formatted(keyAndSeed[0])), "bookings")),
+                    "Booking");
+            Map<String, Object> reject = ((List<Map<String, Object>>) booking.get("checks")).stream()
+                                                                                            .filter(check -> "reject".equals(
+                                                                                                    check.get("outcome")))
+                                                                                            .findFirst()
+                                                                                            .orElseThrow();
+            assertEquals(keyAndSeed[1], reject.get("statusValue"), "a " + keyAndSeed[0] + " status key");
+        }
+    }
+
     /** The Java a check's neutral condition renders as - the template layer's half of #7405. */
     @SuppressWarnings("unchecked")
     private static String guardJava(Map<String, Object> check) {

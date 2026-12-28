@@ -1090,6 +1090,10 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             // either says something, so every other roll-up renders as before.
             EntityIntent statusParent = crossModelChild ? byName.get(rollup.getParent()) : crossModelParent ? null : parent;
             if (withStatus) {
+                // A status entity keyed by long makes the status a Long (#9897): the seeds are then
+                // written as long literals, so the handler compiles and its comparisons hold.
+                IntentEntities.putLongKey(base, "statusKeyType",
+                        statusKeySqlType(model, context, byName, statusParent, rollup.getStatus()));
                 putStatusRestrictions(base, rollup, statusParent);
                 RollupStatusSupport.advisories(model, statusParent, rollup)
                                    .forEach(advisory -> {
@@ -7694,6 +7698,17 @@ public class GlueIntentGenerator implements IntentTargetGenerator {
             listeners.add(entry);
         }
         return listeners;
+    }
+
+    /**
+     * The SQL type of the key the parent's status relation references - a cross-model target's as its
+     * owner model types it - or {@code null} when the relation does not resolve (the parser reports
+     * it).
+     */
+    private static String statusKeySqlType(IntentModel model, IntentGenerationContext context, Map<String, EntityIntent> byName,
+            EntityIntent parent, String status) {
+        RelationIntent relation = parent == null ? null : toOneRelation(parent, status);
+        return relation == null ? null : CrossModelSupport.keySqlType(relation, model, byName, context);
     }
 
     /** The statuses a roll-up's status move leaves alone - see {@link RollupStatusSupport}. */
