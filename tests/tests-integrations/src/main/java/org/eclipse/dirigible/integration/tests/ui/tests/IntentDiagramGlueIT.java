@@ -52,6 +52,9 @@ public class IntentDiagramGlueIT extends UserInterfaceIntegrationTest {
     private static final String GLUE_DIAGRAM =
             "//h4[contains(@class, 'intent-section-title') and contains(text(), 'Glue')]/following-sibling::div[1]";
 
+    private static final String PROCESS_DIAGRAM =
+            "//h4[contains(@class, 'intent-section-title') and contains(text(), 'Process: FineHandling')]/following-sibling::div[1]";
+
     /**
      * A fine identifies its driver from the vehicle-assignment register valid on the violation date,
      * then mints a declaration per identification and offers a notice on demand - one register lookup
@@ -133,6 +136,13 @@ public class IntentDiagramGlueIT extends UserInterfaceIntegrationTest {
                 to: Notice
                 label: "Create Notice"
                 map: { Fine: id, Note: note }
+            processes:
+              - name: FineHandling
+                trigger: { onCreate: Fine }
+                steps:
+                  - { name: declarations, kind: forEach, args: { rows: Declaration, step: annotate, next: close } }
+                  - { name: annotate, kind: serviceTask, args: { setField: note, value: checked, next: join } }
+                  - { name: close, kind: serviceTask, args: { setField: resolution, value: closed, next: end } }
             """;
 
     @Autowired
@@ -178,6 +188,10 @@ public class IntentDiagramGlueIT extends UserInterfaceIntegrationTest {
         // cardinality it does not have.
         glueDiagramDrew("noticeFromFine");
         glueDiagramDrew("button");
+
+        // The chain a process runs once per row says of which entity (#9891).
+        diagramDrew(PROCESS_DIAGRAM, "each Declaration");
+        diagramDrew(PROCESS_DIAGRAM, "annotate");
     }
 
     /**
@@ -191,7 +205,11 @@ public class IntentDiagramGlueIT extends UserInterfaceIntegrationTest {
      * @param text the label text, matched as a substring of one text node
      */
     private void glueDiagramDrew(String text) {
-        Selenide.$(By.xpath(GLUE_DIAGRAM + "//*[contains(text(), '" + text + "')]"))
+        diagramDrew(GLUE_DIAGRAM, text);
+    }
+
+    private void diagramDrew(String diagram, String text) {
+        Selenide.$(By.xpath(diagram + "//*[contains(text(), '" + text + "')]"))
                 .should(Condition.exist);
     }
 }

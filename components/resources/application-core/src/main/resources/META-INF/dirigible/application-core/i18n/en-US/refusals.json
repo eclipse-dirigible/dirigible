@@ -26,6 +26,9 @@
       "listingType": "This list shows only your own tasks - choose assignee or groups.",
       "unknownInstanceAction": "A process instance can only be retried or have its failed step skipped.",
       "nothingToRetry": "This process instance has no failed step to retry.",
+      "failedStepGone": "This step is no longer among the failed steps of the process instance. Refresh the page.",
+      "chooseFailedStep": "Several steps of this process instance have failed. Choose the one to skip.",
+      "notSkippable": "The step \"{step}\" cannot be skipped, only retried.",
       "claimRequired": "Claim this task before completing it: its record is held for the decision only while the task is claimed.",
       "answeredAlready": "You have already answered this request - someone else has to answer this task.",
       "separation": {

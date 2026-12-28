@@ -93,12 +93,7 @@ public final class TaskRows {
      *         {@code DIRIGIBLE_BPM_FOR_EACH_MAX_ROWS} allows
      */
     public static void publish(DelegateExecution execution, String step, Map<? extends Number, String> loginByRow) {
-        int limit = DirigibleConfig.BPM_FOR_EACH_MAX_ROWS.getIntValue();
-        if (loginByRow.size() > limit) {
-            throw new IllegalStateException(
-                    "Step [" + step + "] of process instance [" + execution.getProcessInstanceId() + "] has " + loginByRow.size()
-                            + " rows to ask, more than the " + limit + " " + DirigibleConfig.BPM_FOR_EACH_MAX_ROWS.getKey() + " allows");
-        }
+        requireAllowed(execution, step, loginByRow.size());
         List<String> rows = new ArrayList<>();
         List<String> assignees = new ArrayList<>();
         List<String> groups = new ArrayList<>();
@@ -124,6 +119,15 @@ public final class TaskRows {
         execution.setVariable(answersVariable(step), "[]");
         execution.setVariable(decidedVariable(step), Boolean.FALSE);
         execution.setVariable(resultVariable(step), EXHAUSTED);
+    }
+
+    /** Refuses a step with more rows than {@code DIRIGIBLE_BPM_FOR_EACH_MAX_ROWS} allows. */
+    static void requireAllowed(DelegateExecution execution, String step, int rows) {
+        int limit = DirigibleConfig.BPM_FOR_EACH_MAX_ROWS.getIntValue();
+        if (rows > limit) {
+            throw new IllegalStateException("Step [" + step + "] of process instance [" + execution.getProcessInstanceId() + "] has " + rows
+                    + " rows, more than the " + limit + " " + DirigibleConfig.BPM_FOR_EACH_MAX_ROWS.getKey() + " allows");
+        }
     }
 
     /**

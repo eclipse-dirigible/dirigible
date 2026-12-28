@@ -40,7 +40,9 @@ import org.flowable.variable.service.impl.persistence.entity.VariableInstanceEnt
  * Counts the answers of a user task asked once per row ({@link TaskRows}) and decides its result
  * (issue #9891), on each task's {@code TASK_COMPLETED} event - after the task's own complete
  * listeners, so an answer whose rows turned out to be gone is not counted, and before the engine
- * evaluates the multi-instance completion condition over {@code <step>Decided}.
+ * evaluates the multi-instance completion condition over {@code <step>Decided}. A task of a flow
+ * run per row ({@link RowFlows}) has nothing to decide, so it shares nothing with those of other
+ * rows: who completed it is a variable of its own, known whatever becomes of the row afterwards.
  *
  * <p>
  * Two people answering at the same moment each read the answers without the other's. The engine
@@ -81,12 +83,16 @@ final class TaskRowsAnswers implements FlowableEventListener {
             return;
         }
         Optional<String> declared = BpmProviderFlowable.property(userTask, TaskRows.ROWS_PROPERTY);
+        ExecutionEntity instance = CommandContextUtil.getExecutionEntityManager()
+                                                     .findById(task.getProcessInstanceId());
         if (declared.isEmpty()) {
+            String completer = RowFlows.isInFlow(userTask) ? answeredBy(task) : null;
+            if (completer != null) {
+                instance.setVariable(RowFlows.completerVariable(userTask.getId(), task.getId()), completer);
+            }
             return;
         }
         String step = declared.get();
-        ExecutionEntity instance = CommandContextUtil.getExecutionEntityManager()
-                                                     .findById(task.getProcessInstanceId());
         VariableInstance recorded = instance.getVariableInstance(TaskRows.answersVariable(step));
         if (!(recorded instanceof VariableInstanceEntity variable)) {
             throw new FlowableException("Task [" + task.getId() + "] is asked per row, but its rows were never published");
@@ -96,10 +102,8 @@ final class TaskRowsAnswers implements FlowableEventListener {
         boolean withdrawn = TaskRows.isWithdrawn(task) || TaskRows.group(task, step)
                                                                   .isEmpty();
         Object action = withdrawn ? null : task.getVariable("action");
-        answers.add(new TaskRows.Answer(withdrawn ? null : answeredBy(task), action == null ? null : action.toString(), withdrawn));
-        instance.setVariable(TaskRows.answersVariable(step), TaskRows.toJson(answers));
-        // The revision moves with every answer, whatever the engine finds changed in the value.
-        variable.forceUpdate();
+        record(instance, variable, step, answers,
+                new TaskRows.Answer(withdrawn ? null : answeredBy(task), action == null ? null : action.toString(), withdrawn));
 
         int asked = instance.getVariable(TaskRows.rowsVariable(step)) instanceof List<?> rows ? rows.size() : 0;
         String result = null;
@@ -112,6 +116,14 @@ final class TaskRowsAnswers implements FlowableEventListener {
             instance.setVariable(TaskRows.resultVariable(step), result);
             instance.setVariable(TaskRows.decidedVariable(step), Boolean.TRUE);
         }
+    }
+
+    private static void record(ExecutionEntity instance, VariableInstanceEntity variable, String step, List<TaskRows.Answer> answers,
+            TaskRows.Answer answer) {
+        answers.add(answer);
+        instance.setVariable(TaskRows.answersVariable(step), TaskRows.toJson(answers));
+        // The revision moves with every answer, whatever the engine finds changed in the value.
+        variable.forceUpdate();
     }
 
     private static boolean isMet(UserTask userTask, String property, List<TaskRows.Answer> answers, int asked) {

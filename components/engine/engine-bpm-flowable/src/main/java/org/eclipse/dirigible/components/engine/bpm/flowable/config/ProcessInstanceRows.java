@@ -68,6 +68,8 @@ final class ProcessInstanceRows {
      *
      * @param commandContext the running command
      * @param instanceId the process instance
+     * @throws HeldException when the database gave up waiting for another transaction that holds the
+     *         row
      */
     static void hold(CommandContext commandContext, String instanceId) {
         String sql = "UPDATE " + table(commandContext, EXECUTIONS) + " SET REV_ = REV_ WHERE ID_ = ?";
@@ -75,6 +77,9 @@ final class ProcessInstanceRows {
             statement.setString(1, instanceId);
             statement.executeUpdate();
         } catch (SQLException ex) {
+            if (isHeld(ex)) {
+                throw new HeldException(EXECUTIONS, ex);
+            }
             throw new FlowableException("Could not lock process instance [" + instanceId + "]", ex);
         }
     }
@@ -138,7 +143,7 @@ final class ProcessInstanceRows {
             }
             return states;
         } catch (SQLException ex) {
-            if (LOCKED_SQL_STATES.contains(ex.getSQLState()) || LOCKED_ERROR_CODES.contains(ex.getErrorCode())) {
+            if (isHeld(ex)) {
                 throw new HeldException(table, ex);
             }
             if (ex.getErrorCode() == MYSQL_SYNTAX_ERROR) {
@@ -148,6 +153,10 @@ final class ProcessInstanceRows {
             }
             throw new FlowableException("Could not lock the rows of process instances " + values + " in [" + table + "]", ex);
         }
+    }
+
+    private static boolean isHeld(SQLException ex) {
+        return LOCKED_SQL_STATES.contains(ex.getSQLState()) || LOCKED_ERROR_CODES.contains(ex.getErrorCode());
     }
 
     private static Connection connection(CommandContext commandContext) {

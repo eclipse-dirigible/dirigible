@@ -17,6 +17,9 @@ public class ActionData {
     /** The action. */
     private String action;
 
+    /** The dead-letter job acted on, when the action is about one failed step of several. */
+    private String jobId;
+
     /**
      * Gets the action.
      *
@@ -24,6 +27,15 @@ public class ActionData {
      */
     public String getAction() {
         return action;
+    }
+
+    /**
+     * Gets the dead-letter job acted on.
+     *
+     * @return the job id, or null when the action names none
+     */
+    public String getJobId() {
+        return jobId;
     }
 
     /**

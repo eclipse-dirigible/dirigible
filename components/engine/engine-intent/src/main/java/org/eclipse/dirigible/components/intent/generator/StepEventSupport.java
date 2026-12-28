@@ -144,7 +144,20 @@ public final class StepEventSupport {
             return EventBinding.entity(event);
         }
         ProcessIntent process = process(model, binding.process());
-        return process == null ? null : TriggerSupport.triggerEntity(process);
+        return process == null ? null : stepEntity(model, process, binding.step());
+    }
+
+    /**
+     * The entity a step is about: the trigger entity of its process, or of the rows a chain runs for
+     * (#9891) when the step belongs to one.
+     *
+     * @param model the parsed model
+     * @param process the process
+     * @param step the step
+     * @return the entity name, or {@code null} when the process has no trigger entity
+     */
+    public static String stepEntity(IntentModel model, ProcessIntent process, String step) {
+        return TriggerSupport.triggerEntity(RowFlowSupport.scopeOf(process, step, IntentEntities.byName(model)));
     }
 
     /**
@@ -204,7 +217,7 @@ public final class StepEventSupport {
                 continue;
             }
             ProcessIntent process = process(model, binding.process());
-            String entity = process == null ? null : TriggerSupport.triggerEntity(process);
+            String entity = process == null ? null : stepEntity(model, process, binding.step());
             EntityIntent owner = entity == null ? null : byName.get(entity);
             if (owner == null || step(process, binding.step()) == null) {
                 continue;

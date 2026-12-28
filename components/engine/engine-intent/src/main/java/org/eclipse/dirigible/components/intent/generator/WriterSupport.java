@@ -96,7 +96,7 @@ public final class WriterSupport {
         Map<String, EntityIntent> byName = IntentEntities.byName(model);
         Map<String, String> compositionParents = IntentEntities.compositionParents(model);
         Map<String, FormIntent> formsByName = formsByName(model);
-        for (ProcessIntent process : model.getProcesses()) {
+        for (ProcessIntent process : RowFlowSupport.scopes(model)) {
             String triggerEntity = TriggerSupport.triggerEntity(process);
             EntityIntent owner = triggerEntity == null ? null : byName.get(triggerEntity);
             if (owner == null) {

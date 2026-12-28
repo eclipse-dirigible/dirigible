@@ -1,0 +1,49 @@
+package gen.events.${javaGenFolderName};
+
+import org.eclipse.dirigible.sdk.bpm.RowFlows;
+import org.flowable.engine.delegate.DelegateExecution;
+import org.flowable.engine.delegate.JavaDelegate;
+
+import gen.${javaGenFolderName}.data.${javaRowPerspective}.${rowEntity}Entity;
+import gen.${javaGenFolderName}.data.${javaRowPerspective}.${rowEntity}Repository;
+
+/**
+ * Opens the steps of "${step}" for one ${rowEntity} row of the ${process} process: from here on the
+ * record they load, write and show is the row. Generated from the intent .glue file - do not edit; it
+ * is re-generated with the application.
+ * <p>
+ * Only locators are set - the row's key and the URLs a task form reads through - never its fields, as
+ * the trigger does for the document. Each row keeps them, and every variable its steps write, to
+ * itself. A row deleted since the rows were read has no key here, and its steps are skipped.
+ */
+public class ${openHandler} implements JavaDelegate {
+
+    @Override
+    public void execute(DelegateExecution execution) {
+        ${rowEntity}Entity row = new ${rowEntity}Repository().findById(RowFlows.rowOf(execution, "${variablePrefix}")
+                                                                               .${rowKeyAccessor}());
+        Object key = row == null ? null : row.${rowKeyProperty};
+        java.util.Map<String, Object> variables = new java.util.LinkedHashMap<>();
+        variables.put("${rowKeyProperty}", key);
+        variables.put("__entityUrl",
+                "/services/java/${projectName}/gen/${javaGenFolderName}/api/${javaRowPerspective}/${rowEntity}Controller");
+        variables.put("__entityId", key);
+#foreach($rl in $relationLinks)
+        variables.put("__${rl.fkProperty}EntityUrl", "${rl.url}");
+        variables.put("__${rl.fkProperty}EntityLabel", "${rl.labelField}");
+#end
+#foreach($il in $itemLinks)
+        variables.put("__${il.entity}RowsUrl", "${il.url}");
+#end
+        variables.put("__subjectFields", "$!{subjectFields}");
+#if($personalFkProperty)
+        // The row's own owner: a task of this row with `assignee: personal` is theirs.
+        var personalOwner = row == null || row.${personalFkProperty} == null ? null
+                : new ${personalIdentityRepositoryClass}().findOne(row.${personalFkProperty}).orElse(null);
+        variables.put("__personalUser", personalOwner == null ? null : personalOwner.${personalIdentityProperty});
+#else
+        variables.put("__personalUser", null);
+#end
+        RowFlows.enter(execution, variables, java.util.List.of(#foreach($name in $written)#if($foreach.count > 1), #end"${name}"#end));
+    }
+}

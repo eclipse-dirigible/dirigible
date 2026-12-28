@@ -10,14 +10,16 @@
 package org.eclipse.dirigible.integration.tests.ui.tests;
 
 import static com.codeborne.selenide.CollectionCondition.itemWithText;
+import static com.codeborne.selenide.CollectionCondition.size;
 import static com.codeborne.selenide.CollectionCondition.texts;
+import static com.codeborne.selenide.Condition.exactText;
 import static com.codeborne.selenide.Condition.text;
+import static com.codeborne.selenide.Condition.visible;
 import static io.restassured.RestAssured.given;
-import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasItem;
-import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -44,6 +46,7 @@ import org.flowable.engine.impl.util.CommandContextUtil;
 import org.openqa.selenium.By;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import com.codeborne.selenide.ElementsCollection;
 import com.codeborne.selenide.Selenide;
 import com.codeborne.selenide.WebDriverRunner;
 
@@ -60,7 +63,7 @@ import io.restassured.http.ContentType;
  * <p>
  * The fixture is an intent-generated module (its {@code TicketApproval} starts on every new ticket)
  * with a translator's bg-BG catalog for its processes, a hand-written process, and a process that
- * declares the module's catalog as a generated one does and dead-letters its only step, so the
+ * declares the module's catalog as a generated one does and dead-letters its two steps, so the
  * Overview has an incident to name. The two hand-written ones live below the project root, where
  * the intent's Generate does not scrub them as stale output. This needs a real browser: the names
  * are resolved by the shell through the shared i18n runtime, in the language the user picked.
@@ -151,6 +154,41 @@ class MonitoringProcessNamesHarmoniaIT extends UserInterfaceIntegrationTest {
                 .setValue("одобрение");
         Selenide.$$(PROCESS_TITLES)
                 .shouldHave(texts(GENERATED_BG), RENDER_TIMEOUT);
+
+        assertAFailedStepIsActedOnByItself();
+    }
+
+    /** Each failed step of an instance is named and carries its own actions (#9891). */
+    private static void assertAFailedStepIsActedOnByItself() {
+        Selenide.$("#monitoring-processes-page input[type=search]")
+                .setValue("ескалация");
+        Selenide.$$(PROCESS_TITLES)
+                .shouldHave(texts(STUCK_BG), RENDER_TIMEOUT)
+                .first()
+                .click();
+        ElementsCollection failed = Selenide.$$("#monitoring-processes-page [data-incident]");
+        failed.shouldHave(size(2), RENDER_TIMEOUT);
+        Selenide.$$("#monitoring-processes-page button")
+                .findBy(exactText("Повторен опит за всички"))
+                .shouldBe(visible);
+
+        skip(failed, "Escalate");
+        Selenide.$("#monitoring-processes-page")
+                .shouldHave(text("Стъпката „Escalate“ не може да бъде прескочена, а само повторена."), RENDER_TIMEOUT);
+
+        skip(failed, "Inform");
+        failed.shouldHave(size(1), RENDER_TIMEOUT)
+              .first()
+              .shouldHave(text("Escalate"));
+        Selenide.$("#monitoring-processes-page")
+                .shouldHave(text("Стъпката „Inform“ беше подадена, за да бъде прескочена."));
+    }
+
+    private static void skip(ElementsCollection failed, String step) {
+        failed.findBy(text(step))
+              .$$("button")
+              .findBy(exactText("Пропускане на стъпката"))
+              .click();
     }
 
     private void generate() {
@@ -225,7 +263,7 @@ class MonitoringProcessNamesHarmoniaIT extends UserInterfaceIntegrationTest {
                                                  .get("/services/bpm/bpm-processes/instance/" + processInstanceId + "/jobs")
                                                  .then()
                                                  .statusCode(200)
-                                                 .body("$", not(empty())),
+                                                 .body("$", hasSize(2)),
                 DEAD_LETTER_TIMEOUT_SECONDS);
     }
 

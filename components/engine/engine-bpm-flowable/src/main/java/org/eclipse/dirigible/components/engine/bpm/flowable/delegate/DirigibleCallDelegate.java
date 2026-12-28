@@ -9,8 +9,6 @@
  */
 package org.eclipse.dirigible.components.engine.bpm.flowable.delegate;
 
-import static org.eclipse.dirigible.components.engine.bpm.flowable.dto.ActionData.Action.SKIP;
-import static org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService.DIRIGIBLE_BPM_INTERNAL_SKIP_STEP;
 import java.util.HashMap;
 import java.util.Map;
 import org.eclipse.dirigible.components.base.script.ScriptEngineUnavailableException;
@@ -166,13 +164,6 @@ public class DirigibleCallDelegate implements JavaDelegate {
     }
 
     private void executeInternal(DelegateExecution execution) {
-        String action = (String) execution.getVariable(DIRIGIBLE_BPM_INTERNAL_SKIP_STEP);
-        if (SKIP.getActionName()
-                .equals(action)) {
-            execution.removeVariable(DIRIGIBLE_BPM_INTERNAL_SKIP_STEP);
-            return;
-        }
-
         Map<Object, Object> context = new HashMap<>();
         context.put("execution", execution);
         if (type == null) {

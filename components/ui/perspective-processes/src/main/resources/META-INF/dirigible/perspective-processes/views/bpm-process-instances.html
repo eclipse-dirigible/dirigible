@@ -53,9 +53,9 @@
             <bk-toolbar-separator></bk-toolbar-separator>
             <bk-button state="transparent" glyph="sap-icon--play" title="Start" aria-label="Start" ng-click="start()"></bk-button>
             <bk-toolbar-separator></bk-toolbar-separator>
-            <bk-button state="transparent" ng-disabled="selected.instanceId === null" glyph="sap-icon--restart" title="Retry" aria-label="Retry" ng-click="retry()"></bk-button>
+            <bk-button state="transparent" ng-disabled="selected.instanceId === null" glyph="sap-icon--restart" title="Retry all failed steps" aria-label="Retry all failed steps" ng-click="retry()"></bk-button>
             <bk-toolbar-separator></bk-toolbar-separator>
-            <bk-button state="transparent" ng-disabled="selected.instanceId === null" glyph="sap-icon--process" title="Skip" aria-label="Skip" ng-click="skip()"></bk-button>
+            <bk-button state="transparent" ng-disabled="selected.instanceId === null" glyph="sap-icon--process" title="Skip the failed step" aria-label="Skip the failed step" ng-click="skip()"></bk-button>
         </bk-toolbar>
         <div class="bk-hbox combo-toolbar" ng-show="!state.isBusy">
             <bk-combobox-input class="bk-full-width bk-border--right" dropdown-items="definitionsList" ng-model="selected.definitionKey" ng-change="definitionSelected()" placeholder="Definitions"

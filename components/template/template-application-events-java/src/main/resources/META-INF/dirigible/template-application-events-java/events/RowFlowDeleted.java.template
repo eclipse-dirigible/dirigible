@@ -1,0 +1,81 @@
+package gen.events.${javaGenFolderName};
+
+import org.eclipse.dirigible.sdk.bpm.ProcessStamps;
+import org.eclipse.dirigible.sdk.bpm.RowFlows;
+import org.eclipse.dirigible.sdk.component.Component;
+import org.eclipse.dirigible.sdk.log.Logger;
+import org.eclipse.dirigible.sdk.log.Logging;
+import org.eclipse.dirigible.sdk.messaging.ListenerKind;
+import org.eclipse.dirigible.sdk.messaging.MessageHandler;
+import org.eclipse.dirigible.sdk.utils.Json;
+
+import gen.${javaGenFolderName}.data.${javaRowPerspective}.${rowEntity}Entity;
+import gen.${javaGenFolderName}.data.${javaOwnerPerspective}.${ownerEntity}Entity;
+import gen.${javaGenFolderName}.data.${javaOwnerPerspective}.${ownerEntity}Repository;
+
+/**
+ * Ends what the ${process} process runs for a deleted ${rowEntity} in step "${step}".
+ *
+ * Generated from the intent forEach step - do not edit; it is re-generated with the application. The
+ * row's steps end wherever they stand - a task leaves its Inbox, a failed job is dropped - and the other
+ * rows go on. A row the step runs nothing for - no stamp, an instance that has ended or is on another
+ * step, a row added after the step was entered - is a no-op, never an error. A withdrawal that fails
+ * for any other reason is logged with its cause, because the process then keeps waiting for a row that
+ * no longer exists.
+ *
+ * Self-describing MessageHandler (strong-interface style): the destination/kind come from the
+ * interface, not an annotation; @Component makes it a managed bean.
+ */
+@Component("${javaGenFolderName}_${deletedHandler}")
+public class ${deletedHandler} implements MessageHandler {
+
+    private static final Logger LOG = Logging.getLogger("gen.events.${javaGenFolderName}.${deletedHandler}");
+
+    @Override
+    public String destination() {
+        return "${projectName}-${rowPerspective}-${rowEntity}-deleted";
+    }
+
+    @Override
+    public ListenerKind kind() {
+        return ListenerKind.TOPIC;
+    }
+
+    @Override
+    public void onMessage(String message) {
+        ${rowEntity}Entity row = Json.parse(message, ${rowEntity}Entity.class);
+        if (row == null || row.${rowFkProperty} == null) {
+            return;
+        }
+        ${ownerEntity}Entity carrier = new ${ownerEntity}Repository().findById(row.${rowFkProperty});
+        if (carrier == null) {
+            return;
+        }
+        // This process's own instance. The ProcessId fallback covers records stamped before ProcessIds
+        // existed, where the single column is all there is.
+        String instance = ProcessStamps.idFor(carrier.ProcessIds, "${process}");
+        if (instance == null && (carrier.ProcessIds == null || carrier.ProcessIds.isBlank())) {
+            instance = carrier.ProcessId;
+        }
+        if (instance == null || instance.isBlank()) {
+            return;
+        }
+        try {
+            if (RowFlows.withdraw(instance, "${variablePrefix}", row.${rowKeyProperty})) {
+                LOG.info("${process} instance [{}]: \"${step}\" ends for ${rowEntity} [{}], which was deleted", instance,
+                        row.${rowKeyProperty});
+            }
+        } catch (IllegalArgumentException ended) {
+            // The one expected miss: the instance has ended, which the platform reports with this type.
+            LOG.debug("${process} instance [{}] had ended when ${rowEntity} [{}] was deleted", instance, row.${rowKeyProperty}, ended);
+        } catch (RuntimeException failed) {
+            LOG.warn("Could not withdraw ${rowEntity} [{}] from \"${step}\" of ${process} instance [{}] - the step is still waiting for it",
+                    row.${rowKeyProperty}, instance, failed);
+        }
+    }
+
+    @Override
+    public void onError(String error) {
+        LOG.error("Row flow ${deletedHandler}: the listener on [{}] failed - [{}]", destination(), error);
+    }
+}

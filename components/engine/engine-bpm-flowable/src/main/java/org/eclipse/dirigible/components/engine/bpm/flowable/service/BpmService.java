@@ -506,13 +506,54 @@ public class BpmService {
     }
 
     /**
-     * Retry dead-letter job by moving it back to active state.
+     * Repeats failed steps of a process instance - several when parallel branches, or the flows of
+     * several rows (#9891), failed.
      *
-     * @param job the job instance
-     * @param numberOfRetries desired number of retries
+     * @param processInstanceId the process instance id
+     * @param jobId the dead-letter job of the one step to repeat, or null for all of them
      */
-    public void retryDeadLetterJob(Job job, int numberOfRetries) {
-        bpmProviderFlowable.retryDeadLetterJob(job.getId(), numberOfRetries);
+    public void retryFailedSteps(String processInstanceId, String jobId) {
+        failedSteps(processInstanceId, jobId).forEach(bpmProviderFlowable::retryDeadLetterJob);
+    }
+
+    /**
+     * Passes over one failed step of a process instance. Refused, changing nothing, when several failed
+     * and none is named, and for a step the ones after it cannot go without - so nothing is ever passed
+     * over that nobody asked to skip (#8963, #9891).
+     *
+     * @param processInstanceId the process instance id
+     * @param jobId the step's dead-letter job, or null when it is the only one
+     */
+    public void skipFailedStep(String processInstanceId, String jobId) {
+        List<Job> jobs = failedSteps(processInstanceId, jobId);
+        if (jobs.size() > 1) {
+            throw Refusal.conflict("application-core:refusals.bpm.chooseFailedStep",
+                    "Several steps of this process instance have failed. Choose the one to skip.");
+        }
+        Job job = jobs.get(0);
+        if (!bpmProviderFlowable.isSkippable(job)) {
+            throw Refusal.conflict("application-core:refusals.bpm.notSkippable", "The step \"{step}\" cannot be skipped, only retried.",
+                    "step", job.getElementName() == null ? job.getElementId() : job.getElementName());
+        }
+        bpmProviderFlowable.skipDeadLetterJob(job);
+    }
+
+    private List<Job> failedSteps(String processInstanceId, String jobId) {
+        List<Job> jobs = getDeadLetterJobs(processInstanceId);
+        if (jobs.isEmpty()) {
+            throw Refusal.conflict("application-core:refusals.bpm.nothingToRetry", "This process instance has no failed step to retry.");
+        }
+        if (jobId == null) {
+            return jobs;
+        }
+        List<Job> named = jobs.stream()
+                              .filter(job -> jobId.equals(job.getId()))
+                              .toList();
+        if (named.isEmpty()) {
+            throw Refusal.conflict("application-core:refusals.bpm.failedStepGone",
+                    "This step is no longer among the failed steps of the process instance. Refresh the page.");
+        }
+        return named;
     }
 
     /**

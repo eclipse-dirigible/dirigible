@@ -30,7 +30,7 @@ The engine itself (architecture, generators, the assistants, glue) is described 
 | [`intent-dsl/copies.md`](intent-dsl/copies.md) | `duplicable:`, `createItems:`, `reversals:` |
 | [`intent-dsl/postings.md`](intent-dsl/postings.md) | `postings:`, a posting item's `when:`, amended and deleted sources, closed periods, settlements |
 | [`intent-dsl/schedules.md`](intent-dsl/schedules.md) | `schedules:`, `generate.unique:`, `batch:`, `children[].where` / `onRefused`, `delegate:`, the cron expression |
-| [`intent-dsl/process-steps.md`](intent-dsl/process-steps.md) | `decision`, `setField`, `clearField`, `setRelationField`, `set:`, `delegate`, `wait`, `parallel`, `retry:` / `onError:`, resolvers |
+| [`intent-dsl/process-steps.md`](intent-dsl/process-steps.md) | `decision`, `setField`, `clearField`, `setRelationField`, `set:`, `delegate`, `wait`, `parallel`, `kind: forEach`, `retry:` / `onError:`, resolvers |
 | [`intent-dsl/process-triggers.md`](intent-dsl/process-triggers.md) | `trigger:`, the `ProcessId` stamp, `abortOn:`, `whenDeleted:`, the business key |
 | [`intent-dsl/user-tasks.md`](intent-dsl/user-tasks.md) | `assignee:`, candidates, `onClaim` / `onUnclaim`, `stamp: { by, at }`, `forEach:` / `completeWhen:`, `timeout:` / `expire:`, `endOn:`, `forms[]`, `editable` |
 | [`intent-dsl/notify.md`](intent-dsl/notify.md) | `notify:`, `attach:`, `outcome:` / `onNotifyFailed`, `cc:` / `bcc:`, `mailLayouts:`, links in a mail, the language of a mail |

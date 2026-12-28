@@ -168,8 +168,9 @@ public class BpmFlowableConfig {
         config.setListenerFactory(new DefaultListenerFactory(classDelegateFactory));
 
         // Delivers a message that reached an instance before its catch event subscribed, once the
-        // arming has committed (EarlyMessages, #8106).
-        config.setCustomJobHandlers(List.of(new EarlyMessageJobHandler()));
+        // arming has committed (EarlyMessages, #8106), and ends the flow of a deleted row (RowFlows,
+        // #9891).
+        config.setCustomJobHandlers(List.of(new EarlyMessageJobHandler(), new RowWithdrawalJobHandler()));
 
         // A completion takes the task's row lock before the process moves on from the task, so a
         // concurrent completion of the same task fails before its service steps write anything (#8547).

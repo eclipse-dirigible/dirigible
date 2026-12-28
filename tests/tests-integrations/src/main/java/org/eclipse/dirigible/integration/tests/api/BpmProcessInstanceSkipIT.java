@@ -38,12 +38,11 @@ import io.restassured.http.ContentType;
  * dead-letter job - and on nothing else (dirigible #8963).
  *
  * <p>
- * Skip marks the instance so the next step that runs is passed over, then retries the dead-letter
- * job. The mark used to be written before the dead-letter job was looked up, so a Skip refused
- * because the instance was merely waiting still armed it, and the instance silently passed over its
- * next {@code ${JavaTask}} step - a posting, a notification - whenever it got there. A mark left
- * behind that way also outlived every Retry, which skipped the failed step again instead of running
- * it.
+ * Skip marks the failed step so that it is passed over, then retries the dead-letter job. The mark
+ * used to be written before the dead-letter job was looked up, so a Skip refused because the
+ * instance was merely waiting still armed it, and the instance silently passed over its next
+ * {@code ${JavaTask}} step - a posting, a notification - whenever it got there. A mark left behind
+ * that way also outlived every Retry, which skipped the failed step again instead of running it.
  *
  * <p>
  * The process: Approve (a user task) - Charge (an asynchronous {@code ${JavaTask}} step that sets
