@@ -47,7 +47,7 @@ public class SchemaUpdateProcessor {
                                .existsTable(connection.get(), tableModel.getName())) {
                     TableCreateProcessor.execute(connection.get(), tableModel, true);
                 } else {
-                    TableAlterProcessor.execute(connection.get(), tableModel);
+                    TableAlterProcessor.execute(connection.get(), tableModel, true);
                 }
             } catch (SQLException | RuntimeException e) {
                 logger.error("Failed to create or alter table [{}] of schema [{}]", tableModel.getName(), schemaModel.getName(), e);

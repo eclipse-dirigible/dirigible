@@ -92,6 +92,24 @@ public class TableAlterProcessor {
      *         were applied (#9274)
      */
     public static void execute(Connection connection, Table tableModel) throws SQLException {
+        execute(connection, tableModel, false);
+    }
+
+    /**
+     * Execute the corresponding statement.
+     *
+     * @param connection the connection
+     * @param tableModel the table model
+     * @param widenLargeTexts whether a bounded {@code VARCHAR} the model declares a large text is
+     *        widened to it (#9910) - the alter of a {@code .schema}, whose generated entities map such
+     *        a property {@code @Lob} since #9886. A {@code .table} keeps the column as it is (#6346):
+     *        its hand-written entity may map it as a bounded {@code String}, and would cut it back on
+     *        every deploy
+     * @throws SQLException when the database refuses a change, or naming every column whose declared
+     *         type is narrower than the live one - those are refused after the table's other changes
+     *         were applied (#9274)
+     */
+    public static void execute(Connection connection, Table tableModel, boolean widenLargeTexts) throws SQLException {
         String tableName = "\"" + tableModel.getName() + "\"";
 
         logger.info("Processing Alter Table: " + tableName);
@@ -205,7 +223,8 @@ public class TableAlterProcessor {
                 ColumnSize liveSize = liveSizes.get(nameOriginalCanonical);
                 ColumnTypeChange typeChange = ColumnTypeChange.of(typeFromMetadata, liveSize.size(), liveSize.scale(), type, length,
                         columnModel.getPrecision(), scale);
-                if (typeChange.kind() != ColumnTypeChange.Kind.NONE) {
+                if (typeChange.kind() != ColumnTypeChange.Kind.NONE
+                        && (widenLargeTexts || typeChange.kind() != ColumnTypeChange.Kind.LARGE_TEXT_WIDENING)) {
                     String refusal = changeColumnType(connection, tableModel, liveNames.get(nameOriginalCanonical), type, typeChange);
                     if (refusal != null) {
                         refusedTypeChanges.add(refusal);
@@ -252,14 +271,17 @@ public class TableAlterProcessor {
      * type (#9312) - before the seed import and the migrations of the same publish run (their
      * synchronizers come after the tables'). A foreign key column in another table, or another project,
      * is widened by that table's own declaration, which names the wider type too. A narrower type is
-     * never applied: it could cut or refuse values the column holds.
+     * never applied: it could cut or refuse values the column holds. A bounded {@code VARCHAR} declared
+     * a large text - cut by an entity mapping before #9886 - is widened back where the database can,
+     * and kept as it is with a warning where it cannot (#9910).
      *
      * @param connection the connection
      * @param tableModel the model
      * @param column the live column name
      * @param type the declared type
      * @param change how the declared type relates to the live one
-     * @return the refusal, naming the table and the column, or {@code null} when the column was widened
+     * @return the refusal, naming the table and the column, or {@code null} when the column was
+     *         widened, or kept as a large text
      * @throws SQLException when the database refuses the widening
      */
     private static String changeColumnType(Connection connection, Table tableModel, String column, DataType type, ColumnTypeChange change)
@@ -271,6 +293,10 @@ public class TableAlterProcessor {
         }
         ISqlDialect dialect = SqlFactory.deriveDialect(connection);
         String sql = dialect.alterColumnType(table, column, dialect.getDataTypeName(type) + change.arguments());
+        if (change.kind() == ColumnTypeChange.Kind.LARGE_TEXT_WIDENING) {
+            widenToLargeText(connection, tableModel, column, change, sql);
+            return null;
+        }
         if (sql == null) {
             return String.format(WIDENING_UNSUPPORTED, column, table, change.live(), change.declared(), tableModel.getLocation());
         }
@@ -278,6 +304,37 @@ public class TableAlterProcessor {
                 change.declared(), tableModel.getLocation());
         executeStatement(connection, sql);
         return null;
+    }
+
+    /**
+     * Widens a bounded {@code VARCHAR} the model declares a large text (#9910) - a column an entity
+     * mapping cut before #9886. Before, every character column was kept whatever its declared type, so
+     * a database that cannot widen it, or refuses the statement, keeps it as it is with a warning and
+     * the table's other changes stand.
+     *
+     * @param connection the connection
+     * @param tableModel the model
+     * @param column the live column name
+     * @param change the widening
+     * @param sql the dialect's statement, {@code null} when it has none
+     */
+    private static void widenToLargeText(Connection connection, Table tableModel, String column, ColumnTypeChange change, String sql) {
+        String table = DatabaseNameNormalizer.normalizeTableName(tableModel.getName());
+        if (sql == null) {
+            logger.warn(
+                    "Column [{}] of table [{}] is [{}] in the database and is declared [{}] by [{}] - this database cannot widen"
+                            + " it in place, so it is kept as it is; widen it with a migration",
+                    column, table, change.live(), change.declared(), tableModel.getLocation());
+            return;
+        }
+        logger.info("Widening column [{}] of table [{}] from [{}] to [{}], declared by [{}]", column, table, change.live(),
+                change.declared(), tableModel.getLocation());
+        try {
+            executeStatement(connection, sql);
+        } catch (SQLException e) {
+            logger.warn("Column [{}] of table [{}] could not be widened from [{}] to [{}] - it is kept as it is and the table's other"
+                    + " changes stand. Statement: [{}]", column, table, change.live(), change.declared(), sql, e);
+        }
     }
 
     /**

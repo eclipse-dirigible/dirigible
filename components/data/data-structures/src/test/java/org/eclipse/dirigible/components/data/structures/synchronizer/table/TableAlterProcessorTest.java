@@ -294,6 +294,40 @@ class TableAlterProcessorTest {
     }
 
     /**
+     * #9910: a column the model declares CLOB that an entity mapping cut to {@code VARCHAR(255)} before
+     * #9886 is widened back in place by a schema's alter - it keeps its values, takes one longer than
+     * the cut, and a second run changes nothing; a table's alter keeps it as it is (#6346). Awkward
+     * data on purpose: an apostrophe, a comma, an empty and a null value.
+     */
+    @Test
+    void aVarcharDeclaredALargeTextIsWidenedBackWithItsValuesBySchemaAlterOnly() throws SQLException {
+        try (Connection connection = connect("alter_widen_large_text")) {
+            createTable(connection, "\"TRACE\" VARCHAR(255) NOT NULL, \"NOTE\" VARCHAR(255)");
+            String kept = "o'brien, " + "a".repeat(246);
+            insert(connection, "INSERT INTO \"T_NOTES\" VALUES (1, '" + kept.replace("'", "''") + "', '')");
+            insert(connection, "INSERT INTO \"T_NOTES\" VALUES (2, 'b', NULL)");
+            Table tableModel = new Table("T_NOTES");
+            new TableColumn("ID", "INTEGER", null, tableModel);
+            new TableColumn("TRACE", "CLOB", null, false, false, tableModel);
+            new TableColumn("NOTE", "TEXT", null, tableModel);
+
+            TableAlterProcessor.execute(connection, tableModel);
+            assertEquals(Types.VARCHAR, columnType(connection, "TRACE"), "a table's alter keeps the column as it is");
+
+            TableAlterProcessor.execute(connection, tableModel, true);
+            assertDoesNotThrow(() -> TableAlterProcessor.execute(connection, tableModel, true), "a second run has nothing to widen");
+
+            // H2 creates a TEXT as its largest VARCHAR, not as a CLOB
+            assertEquals(Types.CLOB, columnType(connection, "TRACE"));
+            assertEquals(kept, value(connection, "TRACE"));
+            assertEquals("", value(connection, "NOTE"));
+            assertFalse(isNullable(connection, "TRACE"), "the column keeps its NOT NULL");
+            String longer = "c".repeat(4000);
+            insert(connection, "INSERT INTO \"T_NOTES\" VALUES (3, '" + longer + "', '" + longer + "')");
+        }
+    }
+
+    /**
      * #9312: a widened identity takes the bounds of its new type, so its counter goes on past the
      * INTEGER range - H2 would keep the INTEGER bounds and refuse it.
      */

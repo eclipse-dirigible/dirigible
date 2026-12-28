@@ -88,7 +88,7 @@ public class SchemaCreateProcessor {
                         logger.warn(String.format("Table [%s] already exists during the create process, hence will be altered.",
                                 tableModel.getName()));
                     }
-                    TableAlterProcessor.execute(connection.get(), tableModel);
+                    TableAlterProcessor.execute(connection.get(), tableModel, true);
                 }
             } catch (SQLException | RuntimeException ex) {
                 logger.atLevel(refused.logLevel())

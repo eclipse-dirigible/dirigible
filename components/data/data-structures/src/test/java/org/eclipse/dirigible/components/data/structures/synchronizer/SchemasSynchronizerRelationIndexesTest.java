@@ -99,6 +99,35 @@ class SchemasSynchronizerRelationIndexesTest {
         assertSame(withoutKeys, synchronizer.checksumContent("/app/app.schema", withoutKeys));
     }
 
+    /**
+     * #9910: a schema that declares a large-text column is parsed again once after the upgrade, so its
+     * alter widens a column cut before #9886; a schema with foreign keys and no large text keeps the
+     * checksum of #9488 and is not parsed again.
+     */
+    @Test
+    void aSchemaWithALargeTextColumnIsChecksummedApartFromItsBytesAndFromRelease9488() {
+        byte[] withKeys = SCHEMA.getBytes(StandardCharsets.UTF_8);
+        byte[] withLargeText = "{\"schema\": {\"structures\": [{\"columns\": [{\"name\": \"TRACE\", \"type\": \"CLOB\"}]}]}}".getBytes(
+                StandardCharsets.UTF_8);
+        byte[] withKeysAsOf9488 = (SCHEMA + "\nrelation-indexes:1").getBytes(StandardCharsets.UTF_8);
+
+        byte[] marked = synchronizer.checksumContent("/app/app.schema", withLargeText);
+
+        assertFalse(Arrays.equals(withLargeText, marked), "parsed again by the first pass after an upgrade");
+        assertArrayEquals(marked, synchronizer.checksumContent("/app/app.schema", withLargeText), "and only once");
+        assertArrayEquals(withKeysAsOf9488, synchronizer.checksumContent("/app/app.schema", withKeys),
+                "a schema without a large text is not parsed again");
+
+        byte[] withKeysAndLargeText = SCHEMA.replace("{\"name\": \"LINE_PARENT\", \"type\": \"INTEGER\", \"nullable\": true}",
+                "{\"name\": \"LINE_PARENT\", \"type\": \"INTEGER\", \"nullable\": true}, {\"name\": \"LINE_NOTE\", \"type\": \"CLOB\"}")
+                                            .getBytes(StandardCharsets.UTF_8);
+        assertFalse(Arrays.equals(withKeysAndLargeText, withKeys), "the fixture declares a large text next to its foreign keys");
+        assertArrayEquals(
+                (new String(withKeysAndLargeText, StandardCharsets.UTF_8) + "\nrelation-indexes:1\nlarge-text-widening:1").getBytes(
+                        StandardCharsets.UTF_8),
+                synchronizer.checksumContent("/app/app.schema", withKeysAndLargeText), "a schema with both is parsed again once, too");
+    }
+
     private static Table table(Schema schema, String name) {
         return schema.getTables()
                      .stream()
