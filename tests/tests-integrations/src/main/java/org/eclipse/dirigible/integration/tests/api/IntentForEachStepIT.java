@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -897,8 +898,11 @@ class IntentForEachStepIT extends IntegrationTest {
             int order = order("ACME");
             int waiting = line(order, "missing bed", 1);
             int failing = line(order, "desk", -1);
+            int asked = line(order, "missing shelf", 1);
             submit(order);
-            Map<String, Object> ask = task(order, "Ask");
+            Map<String, Object> ask = askAbout(order, waiting);
+            String instance = String.valueOf(ask.get("processInstanceId"));
+            Map<String, Object> dropped = askAbout(order, asked);
             as(() -> given().when()
                             .get(INSTANCE + ask.get("processInstanceId") + "/jobs")
                             .then()
@@ -907,17 +911,26 @@ class IntentForEachStepIT extends IntegrationTest {
 
             changeStatus(TenantStatus.SUSPENDED);
             processes().suspend(tenant.getId());
+            changeStatus(TenantStatus.PROVISIONED);
+            // The tenant takes requests again, its instances are not resumed yet.
+            delete(LINES, failing);
+            delete(LINES, asked);
+            await().atMost(Duration.ofSeconds(TIMEOUT_SECONDS))
+                   .until(() -> processEngine.getManagementService()
+                                             .createSuspendedJobQuery()
+                                             .processInstanceId(instance)
+                                             .handlerType("dirigible-row-withdrawal")
+                                             .count() == 2);
             assertEquals(List.of(), processEngine.getRuntimeService()
                                                  .createProcessInstanceQuery()
                                                  .processInstanceTenantId(tenant.getId())
                                                  .active()
                                                  .list());
             processes().resume(tenant.getId());
-            changeStatus(TenantStatus.PROVISIONED);
 
-            complete(task(order, "Ask"), "{\"action\":\"skip\"}");
+            assertNoTask(dropped);
+            complete(ask, "{\"action\":\"skip\"}");
             assertLine(waiting, "Outcome", equalTo("skipped"));
-            delete(LINES, failing);
             assertOrder(order, "State", equalTo("done"));
         }
 
@@ -994,6 +1007,10 @@ class IntentForEachStepIT extends IntegrationTest {
 
         private Map<String, Object> task(int order, String name) {
             return taskWhere(order, name, "true");
+        }
+
+        private Map<String, Object> askAbout(int order, int line) {
+            return taskWhere(order, "Ask", "it.subject.id.toString() == '" + line + "'");
         }
 
         private Map<String, Object> taskOtherThan(int order, Map<String, Object> done) {

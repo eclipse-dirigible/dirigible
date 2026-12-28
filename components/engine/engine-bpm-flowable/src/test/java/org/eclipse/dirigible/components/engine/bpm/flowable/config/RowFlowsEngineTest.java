@@ -29,6 +29,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -37,7 +39,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntConsumer;
 import java.util.stream.IntStream;
 
 import org.eclipse.dirigible.components.api.security.UserFacade;
@@ -97,12 +104,16 @@ class RowFlowsEngineTest {
     private static final List<String> DECIDED = new CopyOnWriteArrayList<>();
 
     /** The runs of the synchronous step after a task, and the point all of them reach together. */
+    /** What the author's step does besides, by the row it works on. */
+    private static volatile IntConsumer besides = row -> {
+    };
     private static final AtomicInteger FOLLOWED = new AtomicInteger();
     private static volatile CountDownLatch meeting;
 
     private static ProcessEngine engine;
     private static BpmProviderFlowable provider;
     private static BpmService bpmService;
+    private static BpmTenantSuspension suspension;
 
     /** Stands for the generated delegate before the step. */
     public static class PublishRows implements JavaDelegate {
@@ -144,6 +155,7 @@ class RowFlowsEngineTest {
             if (FAILING.contains(row)) {
                 throw new IllegalStateException("row " + row + " is out of stock");
             }
+            besides.accept(row);
             execution.setVariable("note", "note of " + row);
             WORKED.add(row + "@" + CURRENT_TENANT.get());
         }
@@ -309,6 +321,7 @@ class RowFlowsEngineTest {
         configuration.setActivityBehaviorFactory(new ResilientActivityBehaviorFactory(classDelegateFactory));
         configuration.setListenerFactory(new DefaultListenerFactory(classDelegateFactory));
         TaskCompletionLock.register(configuration);
+        InstanceReleasingAsyncRunnable.register(configuration);
         TaskRowsAnswers.register(configuration);
         configuration.setAsyncExecutorActivate(true);
         configuration.getAsyncExecutorConfiguration()
@@ -328,6 +341,8 @@ class RowFlowsEngineTest {
                                 + "<sequenceFlow id=\"c3\" sourceRef=\"confirm\" targetRef=\"follow\"></sequenceFlow>"
                                 + "<sequenceFlow id=\"c5\" sourceRef=\"follow\" targetRef=\"linesDone\"></sequenceFlow>"));
         deploy("subprocess", PLAIN_SUBPROCESS);
+        deploy("patient", process("patient", "R3/PT1H", false, false, false));
+        deploy("timed", process("timed", "R1/PT1S", true, false, true).replace("PT0.1S", "PT1H"));
         deploy("again", process("again", "R1/PT1S", true, false, false).replace("sourceRef=\"activate\" targetRef=\"end\"",
                 "sourceRef=\"activate\" targetRef=\"linesRows\""));
 
@@ -336,6 +351,7 @@ class RowFlowsEngineTest {
         TenantContext tenantContext = mock(TenantContext.class);
         when(tenantContext.getCurrentTenant()).thenReturn(tenant);
         provider = new BpmProviderFlowable(mock(IRepository.class), tenantContext, mock(FlowableArtefactsValidator.class), engine);
+        suspension = new BpmTenantSuspension(engine, BpmTenantSuspensionTest.suspendedTenants(), List.of());
         bpmService = new BpmService(mock(ObjectProvider.class), provider, mock(ObjectProvider.class));
     }
 
@@ -355,6 +371,8 @@ class RowFlowsEngineTest {
         WORKED.clear();
         DECIDED.clear();
         FOLLOWED.set(0);
+        besides = row -> {
+        };
     }
 
     @Test
@@ -486,6 +504,296 @@ class RowFlowsEngineTest {
         awaitTask(instance, "activate");
         assertTrue(deadLetter(instance).isEmpty());
         assertEquals(List.of("exhausted/7/null"), DECIDED);
+    }
+
+    @Test
+    void aRowDeletedWhileTheInstanceIsSuspendedEndsAfterTheResume() {
+        ProcessInstance instance = start("perPerson", 1, 2);
+        awaitQuiet(instance, () -> tasks(instance).size() == 2);
+
+        withdrawSuspended(instance, 1);
+
+        await().atMost(PATIENCE)
+               .until(() -> assignees(instance), List.of("confirm-2")::equals);
+        complete(taskOf(instance, "confirm-2"), "bob", Map.of("action", "ok"));
+        awaitTask(instance, "activate");
+        assertEquals(List.of("complete/7/null"), DECIDED);
+    }
+
+    @Test
+    void everyRowDeletedWhileTheInstanceIsSuspendedEndsTheStepAfterTheResume() {
+        ProcessInstance instance = start("perPerson", 1, 2);
+        awaitQuiet(instance, () -> tasks(instance).size() == 2);
+
+        withdrawSuspended(instance, 1, 2);
+
+        awaitExhausted(instance);
+    }
+
+    @Test
+    void aSuspendedRowWithAFailedJobEndsAfterTheResume() {
+        FAILING.add(1);
+        ProcessInstance instance = start("plain", 1);
+        awaitQuiet(instance, () -> deadLetter(instance).size() == 1);
+
+        withdrawSuspended(instance, 1);
+
+        awaitExhausted(instance);
+        assertTrue(deadLetter(instance).isEmpty());
+    }
+
+    @Test
+    void aSuspendedRowWaitingForItsRetryEndsAfterTheResume() {
+        FAILING.add(1);
+        ProcessInstance instance = start("patient", 1);
+        awaitQuiet(instance, () -> timers(instance) == 1);
+
+        withdrawSuspended(instance, 1);
+
+        awaitExhausted(instance);
+        assertEquals(0, timers(instance));
+    }
+
+    @Test
+    void aSuspendedRowWithARunningTimeoutEndsAfterTheResume() {
+        ProcessInstance instance = start("timed", 1);
+        awaitQuiet(instance, () -> tasks(instance).size() == 1 && timers(instance) == 1);
+
+        withdrawSuspended(instance, 1);
+
+        awaitExhausted(instance);
+        assertEquals(0, timers(instance));
+    }
+
+    @Test
+    void aRowDeletedAfterItsFlowEndedChangesNothingInASuspendedInstanceEither() {
+        ProcessInstance instance = start("perPerson", 1, 2);
+        awaitQuiet(instance, () -> tasks(instance).size() == 2);
+        complete(taskOf(instance, "confirm-1"), "ann", Map.of("action", "ok"));
+        awaitQuiet(instance, () -> tasks(instance).size() == 1);
+
+        withdrawSuspended(instance, 1);
+
+        awaitQuiet(instance, () -> suspendedJobs(instance) == 0);
+        assertEquals(List.of("confirm-2"), assignees(instance));
+        assertTrue(DECIDED.isEmpty());
+        complete(taskOf(instance, "confirm-2"), "bob", Map.of("action", "ok"));
+        awaitTask(instance, "activate");
+        assertEquals(List.of("complete/7/null"), DECIDED);
+    }
+
+    /** The suspension has set the instance's jobs aside already, but nobody sees that yet. */
+    @Test
+    void aDeletionDuringTheSuspensionWaitsForIt() throws Exception {
+        ProcessInstance instance = start("perPerson", 1);
+        awaitQuiet(instance, () -> tasks(instance).size() == 1);
+        CompletableFuture<Boolean> withdrawn = new CompletableFuture<>();
+
+        engine.getManagementService()
+              .executeCommand(commandContext -> {
+                  ProcessInstanceRows.hold(commandContext, instance.getId());
+                  engine.getRuntimeService()
+                        .suspendProcessInstanceById(instance.getId());
+                  withdrawn.completeAsync(() -> provider.withdrawRowFlow(instance.getId(), "lines", 1));
+                  try {
+                      withdrawn.get(500, TimeUnit.MILLISECONDS);
+                  } catch (TimeoutException waits) {
+                      return null;
+                  } catch (InterruptedException | ExecutionException e) {
+                      throw new IllegalStateException(e);
+                  }
+                  return null;
+              });
+
+        assertTrue(withdrawn.get(PATIENCE.toSeconds(), TimeUnit.SECONDS));
+        assertEquals(1, suspendedJobs(instance));
+        assertEquals(List.of("confirm-1"), assignees(instance));
+        suspension.resume(TENANT_ID);
+        awaitExhausted(instance);
+    }
+
+    /** Whoever comes first: nothing moves while the instance is suspended, and the row ends. */
+    @Test
+    void aSuspensionAndADeletionAtTheSameMoment() throws Exception {
+        for (int round = 0; round < 30; round++) {
+            DECIDED.clear();
+            ProcessInstance instance = start("perPerson", 1);
+            awaitQuiet(instance, () -> tasks(instance).size() == 1);
+            ExecutorService thread = Executors.newSingleThreadExecutor();
+            try {
+                CountDownLatch together = new CountDownLatch(1);
+                Future<Boolean> withdrawn = thread.submit(() -> {
+                    together.await();
+                    return provider.withdrawRowFlow(instance.getId(), "lines", 1);
+                });
+                together.countDown();
+                TimeUnit.MILLISECONDS.sleep(round % 6);
+                suspension.suspend(TENANT_ID);
+                assertTrue(withdrawn.get(PATIENCE.toSeconds(), TimeUnit.SECONDS));
+            } finally {
+                thread.shutdownNow();
+            }
+            List<String> stands = assignees(instance);
+            assertEquals(0, engine.getManagementService()
+                                  .createJobQuery()
+                                  .processInstanceId(instance.getId())
+                                  .count(),
+                    "a job that would run in a suspended instance");
+            TimeUnit.MILLISECONDS.sleep(150);
+            assertEquals(stands, assignees(instance));
+
+            suspension.resume(TENANT_ID);
+            awaitExhausted(instance);
+        }
+    }
+
+    /**
+     * The deletion event comes once, so it outlasts a step that holds the instance for longer than the
+     * database lets it wait.
+     */
+    @Test
+    void aDeletionWaitsForTheStepThatRuns() throws Exception {
+        CompletableFuture<Boolean> withdrawn = new CompletableFuture<>();
+        AtomicReference<String> instanceId = new AtomicReference<>();
+        CountDownLatch started = new CountDownLatch(1);
+        AtomicBoolean waited = new AtomicBoolean();
+        besides = row -> {
+            if (row == 1) {
+                try {
+                    started.await();
+                    withdrawn.completeAsync(() -> provider.withdrawRowFlow(instanceId.get(), "lines", 2));
+                    withdrawn.get(11, TimeUnit.SECONDS);
+                } catch (TimeoutException stillWaiting) {
+                    waited.set(true);
+                } catch (InterruptedException | ExecutionException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        };
+        ProcessInstance instance = start("perPerson", 1, 2);
+        instanceId.set(instance.getId());
+        started.countDown();
+
+        assertTrue(withdrawn.get(30, TimeUnit.SECONDS));
+        await().atMost(PATIENCE)
+               .until(() -> assignees(instance), List.of("confirm-1")::equals);
+        assertTrue(waited.get(), "it was decided on what the step was changing");
+    }
+
+    /** The step has the instance already, so what it deletes does not wait for it. */
+    @Test
+    void aRowDeletedByAStepOfTheInstance() {
+        AtomicReference<String> instanceId = new AtomicReference<>();
+        CountDownLatch started = new CountDownLatch(1);
+        besides = row -> {
+            if (row == 1) {
+                try {
+                    started.await();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                provider.withdrawRowFlow(instanceId.get(), "lines", 1);
+                provider.withdrawRowFlow(instanceId.get(), "lines", 2);
+            }
+        };
+        ProcessInstance instance = start("perPerson", 1, 2);
+        instanceId.set(instance.getId());
+        started.countDown();
+
+        awaitExhausted(instance);
+    }
+
+    /** Deletions beside completions, the instance's end among them: nothing is lost, nobody fails. */
+    @Test
+    void deletionsBesideCompletionsAndTheEndOfTheInstance() throws Exception {
+        for (int round = 0; round < 20; round++) {
+            DECIDED.clear();
+            boolean ends = round % 2 == 0;
+            ProcessInstance instance = start("perPerson", 1, 2, 3, 4, 5, 6);
+            awaitQuiet(instance, () -> tasks(instance).size() == 6);
+            List<Callable<Object>> actions = new ArrayList<>();
+            for (int row = 1; row <= 6; row++) {
+                int moved = row;
+                String task = taskOf(instance, "confirm-" + row);
+                actions.add(row <= 3 ? () -> provider.withdrawRowFlow(instance.getId(), "lines", moved) : () -> {
+                    if (!ends) {
+                        complete(task, "user" + moved, Map.of("action", "ok"));
+                    }
+                    return null;
+                });
+            }
+            if (ends) {
+                actions.add(() -> {
+                    provider.deleteProcess(instance.getId(), "cancelled");
+                    return null;
+                });
+            }
+            ExecutorService threads = Executors.newFixedThreadPool(actions.size());
+            try {
+                for (Future<Object> action : threads.invokeAll(actions)) {
+                    action.get();
+                }
+            } finally {
+                threads.shutdownNow();
+            }
+            if (ends) {
+                assertEquals(0, engine.getRuntimeService()
+                                      .createProcessInstanceQuery()
+                                      .processInstanceId(instance.getId())
+                                      .count());
+            } else {
+                awaitTask(instance, "activate");
+                assertEquals(1, DECIDED.size());
+            }
+        }
+    }
+
+    /**
+     * Withdraws the rows while the instance is suspended, and resumes it: nothing moves before that.
+     */
+    private static void withdrawSuspended(ProcessInstance instance, int... withdrawn) {
+        suspension.suspend(TENANT_ID);
+        assertTrue(engine.getRuntimeService()
+                         .createProcessInstanceQuery()
+                         .processInstanceId(instance.getId())
+                         .singleResult()
+                         .isSuspended());
+        List<String> stands = assignees(instance);
+        for (int row : withdrawn) {
+            assertTrue(provider.withdrawRowFlow(instance.getId(), "lines", row));
+        }
+        await().during(Duration.ofMillis(500))
+               .atMost(PATIENCE)
+               .until(() -> stands.equals(assignees(instance)) && DECIDED.isEmpty());
+        suspension.resume(TENANT_ID);
+    }
+
+    private static void awaitExhausted(ProcessInstance instance) {
+        awaitTask(instance, "activate");
+        assertEquals(List.of("exhausted/7/null"), DECIDED);
+    }
+
+    /** Waits for the instance to stand so, with no job of it left to run. */
+    private static void awaitQuiet(ProcessInstance instance, BooleanSupplier stands) {
+        await().atMost(PATIENCE)
+               .until(() -> stands.getAsBoolean() && engine.getManagementService()
+                                                           .createJobQuery()
+                                                           .processInstanceId(instance.getId())
+                                                           .count() == 0);
+    }
+
+    private static long timers(ProcessInstance instance) {
+        return engine.getManagementService()
+                     .createTimerJobQuery()
+                     .processInstanceId(instance.getId())
+                     .count();
+    }
+
+    private static long suspendedJobs(ProcessInstance instance) {
+        return engine.getManagementService()
+                     .createSuspendedJobQuery()
+                     .processInstanceId(instance.getId())
+                     .count();
     }
 
     @Test

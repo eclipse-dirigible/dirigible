@@ -18,7 +18,7 @@ import org.flowable.engine.impl.persistence.entity.ExecutionEntityManager;
 import org.flowable.engine.impl.util.CommandContextUtil;
 import org.flowable.engine.impl.util.JobUtil;
 import org.flowable.job.service.JobHandler;
-import org.flowable.job.service.JobService;
+import org.flowable.job.service.JobServiceConfiguration;
 import org.flowable.job.service.impl.persistence.entity.JobEntity;
 import org.flowable.variable.api.delegate.VariableScope;
 import org.slf4j.Logger;
@@ -44,7 +44,13 @@ final class RowWithdrawalJobHandler implements JobHandler {
     private static final Logger LOGGER = LoggerFactory.getLogger(RowWithdrawalJobHandler.class);
 
     /**
-     * Schedules the end of a row's flow, to run once the current transaction has committed.
+     * Schedules the end of a row's flow, to run once the current transaction has committed. When the
+     * instance is suspended, the job joins those the engine set aside with it and comes back with them:
+     * run meanwhile, it would move the process on, and the engine cannot resume an instance that has.
+     *
+     * <p>
+     * The command has to hold the instance ({@link ProcessInstanceRows#hold}) before it reads anything
+     * of it, or a suspension that commits at the same moment is missed.
      *
      * @param row the row's execution, the one carrying the element of the multi-instance subprocess
      * @param commandContext the current command
@@ -54,10 +60,18 @@ final class RowWithdrawalJobHandler implements JobHandler {
         // On the instance, not on the row: the job outlives the executions it ends.
         JobEntity job = JobUtil.createJob(row.getProcessInstance(), row.getCurrentFlowElement(), TYPE, configuration);
         job.setJobHandlerConfiguration(row.getId());
-        JobService jobService = configuration.getJobServiceConfiguration()
-                                             .getJobService();
-        jobService.createAsyncJob(job, true);
-        jobService.scheduleAsyncJob(job);
+        JobServiceConfiguration jobs = configuration.getJobServiceConfiguration();
+        jobs.getJobService()
+            .createAsyncJob(job, true);
+        if (row.getProcessInstance()
+               .isSuspended()) {
+            jobs.getSuspendedJobEntityManager()
+                .insert(jobs.getJobManager()
+                            .createSuspendedJobFromOtherJob(job));
+        } else {
+            jobs.getJobService()
+                .scheduleAsyncJob(job);
+        }
     }
 
     @Override

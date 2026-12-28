@@ -52,6 +52,7 @@ import org.flowable.bpmn.model.UserTask;
 import org.flowable.common.engine.api.FlowableObjectNotFoundException;
 import org.flowable.common.engine.api.FlowableOptimisticLockingException;
 import org.flowable.common.engine.impl.history.HistoryLevel;
+import org.flowable.common.engine.impl.interceptor.Command;
 import org.flowable.common.engine.impl.interceptor.CommandContext;
 import org.flowable.engine.ManagementService;
 import org.flowable.engine.ProcessEngine;
@@ -1064,29 +1065,42 @@ public class BpmProviderFlowable implements BpmProvider {
      */
     public boolean withdrawTaskRow(String processInstanceId, String taskDefinitionKey, Object rowId) {
         flowableArtefactsValidator.validateProcessInstanceId(processInstanceId);
-        for (int attempt = 1;; attempt++) {
+        return moveRow(processInstanceId, commandContext -> withdraw(processInstanceId, taskDefinitionKey, String.valueOf(rowId)));
+    }
+
+    /**
+     * Runs a command that ends what a step asks for a row, repeated while it loses to concurrent
+     * transactions; false when the instance ended meanwhile. The event behind it comes once. So when
+     * the database gives up waiting for a step that holds the instance, that is no attempt: the command
+     * waits for as long as the step takes, as it does on a database without such a limit.
+     */
+    private boolean moveRow(String processInstanceId, Command<Boolean> command) {
+        for (int attempt = 1;;) {
             try {
                 return processEngine.getManagementService()
-                                    .executeCommand(
-                                            commandContext -> withdraw(processInstanceId, taskDefinitionKey, String.valueOf(rowId)));
+                                    .executeCommand(command);
             } catch (RuntimeException e) {
-                if (!isLostToConcurrentTransaction(e) || attempt == CONCURRENT_TRANSACTION_ATTEMPTS || !pauseBeforeRetry(attempt)) {
+                boolean held = e instanceof ProcessInstanceRows.HeldException;
+                if (!(held || isLostToConcurrentTransaction(e)) || attempt == CONCURRENT_TRANSACTION_ATTEMPTS
+                        || !pauseBeforeRetry(attempt)) {
                     throw e;
                 }
-                LOGGER.debug("Process instance [{}] was moved on by another transaction while a row was being withdrawn - retrying",
+                LOGGER.debug("Process instance [{}] was moved on by another transaction while a row of it was being moved - retrying",
                         processInstanceId, e);
                 if (getProcessInstance(processInstanceId) == null) {
                     return false;
                 }
+                attempt += held ? 0 : 1;
             }
         }
     }
 
     /**
      * Ends the flow a step runs for a deleted row (#9891), wherever it stands; the row counts as not
-     * answered and the other rows go on. It ends in a job of the instance, right after this call. A row
-     * the step runs no flow for - it was added later, the step was not reached or is over - leaves
-     * everything as it is.
+     * answered and the other rows go on. It ends in a job of the instance, right after this call, or
+     * once the instance is resumed when it is suspended. A step of the instance that runs is waited
+     * for, unless it is the one that calls this. A row the step runs no flow for - it was added later,
+     * the step was not reached or is over - leaves everything as it is.
      *
      * @param processInstanceId the process instance id
      * @param step the step, as its variables are named
@@ -1096,11 +1110,13 @@ public class BpmProviderFlowable implements BpmProvider {
      */
     public boolean withdrawRowFlow(String processInstanceId, String step, Object rowId) {
         flowableArtefactsValidator.validateProcessInstanceId(processInstanceId);
-        return processEngine.getManagementService()
-                            .executeCommand(commandContext -> endRowFlow(processInstanceId, step, String.valueOf(rowId), commandContext));
+        return moveRow(processInstanceId, commandContext -> endRowFlow(processInstanceId, step, String.valueOf(rowId), commandContext));
     }
 
     private boolean endRowFlow(String processInstanceId, String step, String rowId, CommandContext commandContext) {
+        // Before anything of the instance is read, so its suspension is seen or waits. It is the one row of
+        // it this transaction locks, so there is nothing it could wait for in a circle.
+        ProcessInstanceRows.hold(commandContext, processInstanceId);
         Optional<ExecutionEntity> row = processEngine.getRuntimeService()
                                                      .createVariableInstanceQuery()
                                                      .processInstanceId(processInstanceId)
