@@ -678,8 +678,9 @@ a `required` text field is refused when it is blank after that trim - spaces alo
   (applied left to right: `START_OF_MONTH+P1M-P1D` is the last day of this month) -
   `filter: "issuedOn >= START_OF_YEAR"` (year to date), `"issuedOn >= CURRENT_DATE-P30D"` (the last 30 days),
   `"issuedOn >= START_OF_YEAR-P1Y and issuedOn < START_OF_YEAR"` (last year). Years, months, weeks and days only
-  (`PT1H` is refused). Say the period in the report's label or description ("Sales by product, year to date") -
-  the rows do not show it.
+  (`PT1H` is refused). Say the period in the report's `name`, which is its title on the page
+  (`SalesByProductYearToDate`), or in its `description` - the rows do not show it. A report has no `label:` of its
+  own (refused as an unknown key); only a measure and a `widget:` take one.
 - `aging:` (on a report) - **aged receivables / payables**: one row per dimension (the counterparty), one
   COLUMN per bucket of days past due, summing each open document's open amount as of a report date:
   `aging: { due: due, amount: "total - paid", buckets: [30, 60, 90], date: issuedOn }` yields `Not Yet Due` /
@@ -1086,8 +1087,10 @@ a `required` text field is refused when it is blank after that trim - spaces alo
     (`match: { Opportunity: id }`) - and `where:` filters the target's rows: `<target property>
     <op> <value or path on this record>` (op `== != >= <= > <`), `== null`, or `<property> in [a, b]`;
     a status name there is one of the TARGET's statuses. `{count}` in the message is the number of
-    matching rows. `model:` may name the model that owns the target even when this model does not
-    `uses:` it (the quotation model uses the opportunity model, so the opportunity model cannot use
+    matching rows. `entity:` must be ANOTHER entity, as on `exists`: a check that reads its own entity is
+    refused, since an update always matches the row it writes. "No second open record of the same kind"
+    is a `duplicate` with a `status:` gate and `among:` (below), or a `unique:` key.
+    `model:` may name the model that owns the target even when this model does not `uses:` it (the quotation model uses the opportunity model, so the opportunity model cannot use
     it back): the rows are then counted by name at runtime - use numeric status ids there, since
     that model's nomenclature is not readable here.
     `having:` (#9106) refuses the move only while an AGGREGATE of the matching rows holds -
@@ -1145,6 +1148,33 @@ a `required` text field is refused when it is blank after that trim - spaces alo
     is mandatory and the entity needs a `function: EntityStatus` relation.
   - `{ kind: itemsMin, count: 1, status: 2, message: "..." }` (document-level): minimum item count,
     same gate.
+  - `{ kind: guard, aggregate: onHand, minimum: 0, message: "Insufficient stock" }` (row-level): a
+    write is refused (400) when the **keyed total** it belongs to would fall below `minimum:` (0 when
+    left out) - **this is how "stock never goes below zero", "no order past the credit limit" and "no
+    leave beyond the remaining days" are declared.** `aggregate:` names an entry of the top-level
+    `aggregates:` list, a running total of one entity's rows per combination of its to-one relations,
+    kept in an entity of its own:
+    ```yaml
+    aggregates:
+      - name: onHand
+        of: StockMovement          # the rows summed; the guard is declared on THIS entity
+        sum: quantity              # signed: a receipt is positive, an issue negative
+        by: [Product, Store]       # to-one relations of BOTH `of` and `into`
+        into: ProductAvailability  # the entity that holds one row per combination
+        field: onHand              # its number field with the total
+    ```
+    The guard sums the stored rows itself, with the row being written, so it never waits for the
+    maintained total. A row with any of the `by` relations empty belongs to no total and is not
+    guarded. The amount has to be signed the way the minimum reads it: for a limit, grant it as a
+    positive row and book each use as a negative one. Deleting a row, or moving it to another key, is
+    refused too when it takes away a positive amount the rest cannot spare. `enabledBy: <CONFIG_KEY>`
+    (optional) applies the guard only while that configuration key is `true`.
+    `outcome:` says what a violation does: `block` (the default) refuses the write; `task` stores the
+    record and sets `marker: <boolean field>` to `false` (`true` when the guard holds), for a process
+    `decision` to route it to a person; `reject` stores it with `setStatus: <status seed id>`, which
+    needs a `function: EntityStatus` relation. `marker` goes only with `task`, `setStatus` only with
+    `reject`. A total the parent of a composition holds is a `rollups:` entry with a `capacity:`, not a
+    guard.
   A failed document check aborts the transition (the workflow task completion fails with the
   authored message). **Which child is "the items":** the document's LINES, resolved as a child
   flagged `function: DocumentItem`, else the `*Item`-named child, else the sole composition child,
@@ -2637,6 +2667,35 @@ processes:
 A user-task form with **more than one** completing action must be followed by a decision like this
 (enforced at parse time); a **single**-action task (e.g. `issue`) flows on linearly - typically a
 `setField` status change, then the next user task - with no decision.
+
+**An approval that depends on the document's total.** "Over 5000 the director approves, otherwise the
+manager" cannot be decided on create: `onCreate` fires when the header is saved, before it has a
+line, so the decision would never see the real total. Start the flow when the person
+SUBMITS the finished document - a `transitions:` button and a process bound to that status:
+
+```yaml
+transitions:
+  - { name: SubmitPurchaseRequest, forEntity: PurchaseRequest, from: [DRAFT], setStatus: SUBMITTED, label: Submit }
+
+processes:
+  - name: PurchaseRequestApproval
+    trigger: { onTransition: PurchaseRequest, when: "Status == SUBMITTED" }
+    steps:
+      - { name: large,            kind: decision,    args: { if: "total > 5000", then: directorApproval, else: managerApproval } }
+      - { name: directorApproval, kind: userTask,    args: { assignee: director, form: ApprovePurchaseRequest, next: decide } }
+      - { name: managerApproval,  kind: userTask,    args: { assignee: manager,  form: ApprovePurchaseRequest, next: decide } }
+      - { name: decide,           kind: decision,    args: { if: "action == 'approve'", then: approve, else: reject } }
+      - { name: approve,          kind: serviceTask, args: { setRelationField: Status, value: APPROVED, next: end } }
+      - { name: reject,           kind: serviceTask, args: { setRelationField: Status, value: REJECTED, next: end } }
+```
+
+A `decision` reads the record at the moment it is reached, so `total` is the total of the lines as
+submitted. Keep it that way: `forbidWhen` on the lines once the document has left DRAFT, and `itemsMin`
+with `status: SUBMITTED` on the document so that an empty one is not submitted. The process starts once
+per record, so a rejection that returns the document to DRAFT is not picked up by a second Submit: send
+it back INSIDE the flow, to a `userTask` of its owner that routes to `large` again. When there is no
+Submit button, start on create and make the first step the owner's own task ("submit"), with the
+decision after it.
 
 **Clearing a field the flow wrote: `clearField`.** A `setField` needs a `value`, and a blank one is
 refused (it reads as "I forgot to fill this in"), so the erasure is its own key:
@@ -4793,6 +4852,13 @@ tools:
 **Rules:**
 - `name` is lower snake case (`find_customers`), at most 64 characters, unique in the intent.
   `description` is required.
+- **A report's `parameters:` are the arguments of its `report` tool**, under their declared names and all
+  optional, beside `limit` and `offset`: one the call leaves out takes its `initial`. The two dates a
+  `period:` declares are arguments the same way. So give a report meant for an assistant the
+  parameters a question would name (a customer, a from / to date) instead of offering a second report.
+  Any declared report can be offered (unless it reads something with `tools: false`), a `union:` one
+  included - the way to answer a question that spans several entities ("revenue net of credit notes")
+  with one tool.
 - A tool offers **exactly one** of `read` (one record of an entity by its id), `search` (a page of an
   entity's records), `aggregate` (counts, sums and averages of an entity's records, grouped),
   `report` (the rows of a declared report), `endpoint` (a hand-written class under `custom.`), or -
@@ -5902,8 +5968,8 @@ integrations:
       requestedAt: "{now}"
 ```
 
-A value is a **literal**, a **direct field**, or a **one-hop `relation.field`** of a to-one relation -
-the same three forms `notify` resolves, and multi-hop (`a.b.c`) is rejected the same way. `@config:KEY`
+A value is a **literal**, a **direct field**, or a **one-hop `relation.field`** of a to-one relation.
+Unlike a notify recipient, a payload value walks one relation only: `a.b.c` is refused. `@config:KEY`
 reads the configuration. The context tokens are a **closed set** - `{uuid}`, `{now}` (an ISO-8601
 instant), `{tenant}`, `{user}` - and an unknown one is a parse **error**, never an empty value in a
 shipped message. A payload value is one whole value: there is no interpolation (`"Order {id} placed"`
@@ -7097,7 +7163,7 @@ or a seeded name.
 | notification `channel` | `email` |
 | notify `attach` | `print` (the record the block is about - inside a fan-out, the ROW), `recordPrint` (a fan-out's anchor record, rendered once); whichever is rendered must be a document. Or the map form `{ report: <name>, bind: { <parameter>: <field> } }` - a rendered REPORT, scoped to the recipient by its own parameters |
 | notify `forEach` | a declared entity with exactly ONE to-one relation back to the record (one message per row; every bare path resolves against the row, `{record.<field>}` against the anchor record) - on `transitions[].notify` and `serviceTask` `args.notify` only |
-| notify `to` | a literal address, `@config:<KEY>` (read from configuration at send time - use it for an operations mailbox), a direct field, or a one-hop `relation.field` (cross-model allowed); never multi-hop, never `record.`-scoped |
+| notify `to` | a literal address, `@config:<KEY>` (read from configuration at send time - use it for an operations mailbox), a direct field, or a path of to-one relations ending at a field (`customer.email`, `subscription.customer.email`; a cross-model relation only as the last one); never `record.`-scoped |
 | notify `cc` / `bcc` | the `to` forms, on every notify block; a message is then sent when any of `to`/`cc`/`bcc` is non-blank |
 | notify `@var:<name>` | any recipient key of a `serviceTask` `args.notify`; `<name>` declared in the process `vars:` and listed in the step's `uses:` |
 | notify block sites | `notifications[]`, `schedules[].notify`, `transitions[].notify`, `serviceTask` `args.notify` |
@@ -7114,9 +7180,9 @@ or a seeded name.
 | relation `function` | `EntityStatus` |
 | entity `related` | `{ entity, model?, via?, label?, show? }` - a read-only register of the records REFERENCING this entity; `via:` is required only when the source points here more than once, and a composition child is refused (it is already an editable detail) |
 | entity `view` | `calendar`, `range`, `slots` |
-| report `kind` | `balance` |
+| report `kind` | `balance`, `statement`, `ledger` |
 | report `chart` | `bar`, `line`, `pie`, `doughnut`, `polarArea`, `radar` |
-| report `widget.kind` | `count`, `value`, `list` |
+| report `widget.kind` | `count`, `value`, `list`, `chart` |
 | custom `widgets` `kind` | `kpi`, `page` |
 | rollup `op` | `count` (default), `sum`, `latest` (needs `of` + `by`) |
 | expansion `unit` | `day`, `week`, `month` |
@@ -7130,6 +7196,7 @@ or a seeded name.
 
 - "store / manage X" -> **entities**
 - "approval / multi-step / workflow" -> **processes** (+ a **form** for each user task)
+- "over an amount the director approves, otherwise the manager" -> a **transitions** Submit button + a **processes** `trigger: { onTransition: ... }` with a `decision` on the total - never `onCreate`, which fires before the document has a line
 - "the flow waits for a reply / a payment / a goods receipt (a data event resumes it)" -> **processes** (a `wait` step)
 - "check every N seconds until the export / job / remote state is done" -> **processes** (a check `serviceTask` + a `decision` + a timed `wait` looping back - not `retry:`)
 - "remind / escalate if a task is not handled in N days (SLA)" -> **processes** (userTask `timeout:`)
@@ -7140,6 +7207,7 @@ or a seeded name.
 - "it must not be closed / marked lost / approved while a draft entry / an accepted quotation / an open task of another entity exists" -> **checks** `notExists` with the `status:` gate
 - "it must not be closed while its stock / its balance (a signed sum of another entity's rows) is not zero" -> **checks** `notExists` with `having: ["sum(quantity) != 0"]` and the `status:` gate
 - "nothing new may be added once the parent is PAID (but a wrong one must still be removable)" -> **checks** `forbidWhen` with `verbs: [create, update]`
+- "stock / the credit limit / the remaining days must never go below zero" (a running total per product and store, per customer, per employee) -> **checks** `kind: guard` over an **`aggregates:`** total
 - "warn me / ask before saving when ... (but let me save anyway)" -> **checks** with `severity: warn`; "a record with the same name already exists" -> `duplicate`; "a line has price 0 / a zero-value line" -> `itemsCompare` on the document
 - "auto-expire the offer/request when its validity date passes" -> **processes** (userTask `expire:`)
 - "cancel the in-flight approval when the document is voided/cancelled (no orphaned Inbox task)" -> **processes** (`abortOn:`)
@@ -7160,7 +7228,7 @@ or a seeded name.
 - "when X is approved/identified/closed, create the Y document from it automatically (no click)" -> **generates** with `event:`
 - "a list / dashboard / count of X by Y" -> **reports**
 - "who can do what" -> **permissions**
-- "an assistant / AI agent / chatbot should be able to look up X" (MCP) -> **tools** (a `read`, a `search`, a `report`); "the assistant must never see the tax number / salary" -> `tools: false` on the field; "the assistant should create / approve / change X" -> not modeled, report it as a boundary
+- "an assistant / AI agent / chatbot should be able to look up X" (MCP) -> **tools** (a `read`, a `search`, a `report`); "the assistant must never see the tax number / salary" -> `tools: false` on the field; "the assistant should create / change / approve X" -> **tools** that propose (`create`, `update`, an `action` over a `transitions:` entry), which the person confirms in the application; only a change without that confirmation, a delete, or several records at once is a boundary
 - "preload these values" -> **seeds**
 - "email someone when X is created/updated/deleted" -> **notifications**
 - "all our e-mails have the same header / footer / look" -> **`mailLayouts:`** with a `mailLayout:` default (a block may name another with `layout:`)
