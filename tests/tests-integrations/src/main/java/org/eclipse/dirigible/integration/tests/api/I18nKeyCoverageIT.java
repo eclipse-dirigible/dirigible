@@ -1135,23 +1135,63 @@ class I18nKeyCoverageIT {
     }
 
     /**
+     * An error helper handed a literal as its fallback: any call shaped
+     * {@code <name>Message(error, ...)} or {@code <name>MessageFor(error, ...)},
+     * {@code <name>Error(error, ...)} or {@code failure<name>(error, ...)} - so that a new helper is
+     * not missed by its name (#9925) - and a {@code fallbackMessage:} option.
+     */
+    static final Pattern ERROR_HELPER_LITERAL =
+            Pattern.compile("\\b(?:\\w*[Mm]essage(?:For)?|\\w*Error|failure\\w*)\\(\\s*[\\w.$]+\\s*,\\s*['\"]"
+                    + "|fallbackMessage:\\s*(?:this\\.\\w+\\s*\\?\\s*)?['\"]");
+
+    /** A comment's line, which may show a helper's shape without calling it. */
+    private static final Pattern COMMENT_LINE = Pattern.compile("(?m)^\\s*(?://|/?\\*).*$");
+
+    /**
      * No page hands the error helpers an English literal (#8781): a sentence naming what failed is a
-     * catalog key, or it never reaches a reader of another language.
+     * catalog key, or it never reaches a reader of another language. Read wherever the template
+     * literals guard reads: the Harmonia and form-builder templates and every shell's script (#9925).
      */
     @Test
     void noErrorHelperIsHandedAnEnglishLiteral() {
-        Pattern literal = Pattern.compile("(?:messageFor|refusalMessageFor|apply\\w*Error)\\(\\s*\\w+\\s*,\\s*['\"]"
-                + "|fallbackMessage:\\s*(?:this\\.\\w+\\s*\\?\\s*)?['\"]");
         List<String> offenders = new ArrayList<>();
-        for (String location : List.of(HARMONIA_TEMPLATES, "classpath*:" + DIRIGIBLE + "application-core/shell/**/*.js")) {
-            for (Resource resource : resources(location)) {
-                Matcher matcher = literal.matcher(read(resource));
+        List<String> locations = new ArrayList<>(HarmoniaTemplateLiteralsIT.TEMPLATES);
+        locations.addAll(HarmoniaTemplateLiteralsIT.SHELL_SCRIPTS);
+        for (String location : locations) {
+            List<Resource> sources = resources(location);
+            assertFalse(sources.isEmpty(), "nothing found on the classpath: " + location);
+            for (Resource resource : sources) {
+                Matcher matcher = ERROR_HELPER_LITERAL.matcher(COMMENT_LINE.matcher(read(resource))
+                                                                           .replaceAll(""));
                 while (matcher.find()) {
                     offenders.add(resource.getFilename() + ": " + matcher.group());
                 }
             }
         }
         assertTrue(offenders.isEmpty(), "English literals handed to the error helpers: " + offenders);
+    }
+
+    /**
+     * The helpers are caught by their shape, not their names; a translated or computed fallback is not.
+     */
+    @Test
+    void anEnglishLiteralHandedToAnErrorHelperIsCaught() {
+        List<String> caught = new ArrayList<>();
+        Matcher matcher = ERROR_HELPER_LITERAL.matcher(COMMENT_LINE.matcher("""
+                this.error = DatabaseOps.failureMessage(e, 'The table could not be loaded.');
+                setAccessError(e, 'No access');
+                this.error = App.services.apiErrors.refusalMessageFor(e, "Could not save");
+                this.error = App.services.apiErrors.messageFor(err, 'Could not load');
+                this.error = DatabaseOps.failureMessage(e, T('k', 'Text'));
+                this.error = DatabaseOps.failureMessage(e, fallback);
+                // a .form's own .catch hands it to refusalMessageFor(error, '<its own fallback>')
+                 * or setAccessError(e, 'Text') in a block comment
+                """)
+                                                                   .replaceAll(""));
+        while (matcher.find()) {
+            caught.add(matcher.group());
+        }
+        assertEquals(List.of("failureMessage(e, '", "setAccessError(e, '", "refusalMessageFor(e, \"", "messageFor(err, '"), caught);
     }
 
     private static String apiMessage(Context context, String error) {

@@ -196,6 +196,7 @@
       "chartCategory": "Category",
       "chartSegment": "Segment",
       "chartValue": "Value",
+      "recordWithId": "{{name}} #{{id}}",
       "create": "Create",
       "edit": "Edit",
       "editLine": "Edit line",

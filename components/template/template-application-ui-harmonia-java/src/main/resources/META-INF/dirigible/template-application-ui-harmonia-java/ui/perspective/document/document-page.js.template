@@ -1445,7 +1445,7 @@ document.addEventListener('alpine:init', () => {
       if (!cal) return [];
       return window.HarmoniaCalendar.events(this.items, cal, {
         primaryKey: this.itemsDef.primaryKey,
-        label: '${documentItemsLabel}',
+        untitled: (id) => T('$projectName:${tprefix}.defaults.recordWithId', '{{name}} #{{id}}', { name: T(this.itemsDef.tkey, '${documentItemsLabel}'), id }),
         title: cal.title ? (row => this.itemEventTitle(cal, row)) : null,
       });
     },
