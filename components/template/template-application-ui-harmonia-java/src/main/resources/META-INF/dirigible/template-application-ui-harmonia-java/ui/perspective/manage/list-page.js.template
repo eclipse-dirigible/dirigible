@@ -443,7 +443,7 @@ document.addEventListener('alpine:init', () => {
     // The heading the sheet carries over the record's properties: what KIND of thing it is. The
     // record's own key is in the header beside it, and its values are in the block below.
     sheetTitle() {
-      return T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}');
+      return T('$projectName:${tprefix}.t.${dataName}', '${entityLabelJs}');
     },
 
     // ----- What the sheet offers for the selected record -------------------------------------------
@@ -1266,7 +1266,7 @@ document.addEventListener('alpine:init', () => {
       if (!total) return '';
       const from = (this.currentPage - 1) * this.pageSize + 1;
       const to = from + this.paginatedItems.length - 1;
-      const name = T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}');
+      const name = T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabelJs}');
       return T('$projectName:${tprefix}.defaults.showing', '{{from}}-{{to}} of {{total}} {{name}}',
         { from: from, to: to, total: total, name: name });
     },
@@ -1328,7 +1328,7 @@ document.addEventListener('alpine:init', () => {
     },
     printList(scope) {
       this.printRows(this.exportScopeRows(scope), this.exportColumns, (r, c) => this.exportCell(r, c),
-        T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}'));
+        T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabelJs}'));
     },
 #else
     // Export / Print take a scope (#8434): 'page' is the page on screen, 'all' (the default) every row
@@ -1350,7 +1350,7 @@ document.addEventListener('alpine:init', () => {
     async printList(scope) {
       try {
         this.printRows(await this.exportScopeRows(scope), this.exportColumns, (r, c) => this.exportCell(r, c),
-          T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}'));
+          T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabelJs}'));
       } catch (e) {
         this.error = App.services.apiErrors.messageFor(e, T('$projectName:${tprefix}.messages.error.loadList', 'Could not load the list.'));
         this.state = 'error';
@@ -1417,7 +1417,7 @@ document.addEventListener('alpine:init', () => {
     },
     // The singular entity label, for the dialog that holds one record's form.
     entityTitle() {
-      return T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}');
+      return T('$projectName:${tprefix}.t.${dataName}', '${entityLabelJs}');
     },
 #if($immutableStatusProperty || $immutableAlways)
 

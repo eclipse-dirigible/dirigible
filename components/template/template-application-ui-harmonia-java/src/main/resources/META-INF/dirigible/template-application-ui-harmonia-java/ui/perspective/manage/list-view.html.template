@@ -114,7 +114,7 @@
        The page carries no title of its own either; the shell's breadcrumb names it. -->
   <div class="hbox flex-wrap items-center gap-2">
     <div x-h-input-group class="max-w-sm">
-      <input autocomplete="off" role="presentation" x-h-input.group type="text" :placeholder="T('$projectName:${tprefix}.messages.inputSearch', 'Search ${menuLabel}...', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"
+      <input autocomplete="off" role="presentation" x-h-input.group type="text" :placeholder="T('$projectName:${tprefix}.messages.inputSearch', 'Search {{name}}...', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabelJs}') })"
              x-model="searchTerm" @input.debounce.300ms="onSearchChange()" />
       <div x-h-input-group-addon data-align="inline-start">
         <svg x-h-icon data-icon="search" class="size-4" role="presentation" aria-hidden="true"></svg>
@@ -337,11 +337,11 @@
   <div x-show="displayState === 'empty'" x-h-info-page>
     <div x-h-info-page-header>
       <div x-h-info-page-media.icon><svg role="presentation" x-h-lucide data-lucide="inbox"></svg></div>
-      <div x-h-info-page-title x-text="T('$projectName:${tprefix}.messages.noDataYet', 'No ${menuLabel} yet', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"></div>
+      <div x-h-info-page-title x-text="T('$projectName:${tprefix}.messages.noDataYet', 'No {{name}} yet', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabelJs}') })"></div>
       <div x-h-info-page-description x-show="canWrite()" x-text="T('$projectName:${tprefix}.messages.getStarted', 'Get started by creating the first record.')"></div>
     </div>
     <div x-h-info-page-content>
-      <button x-h-button data-variant="primary" x-show="canWrite()" @click="newEntity()" x-text="T('$projectName:${tprefix}.defaults.newEntity', 'New {{name}}', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}') })"></button>
+      <button x-h-button data-variant="primary" x-show="canWrite()" @click="newEntity()" x-text="T('$projectName:${tprefix}.defaults.newEntity', 'New {{name}}', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabelJs}') })"></button>
     </div>
   </div>
 
@@ -353,7 +353,7 @@
         <div x-show="displayState === 'no-results'" x-h-info-page>
           <div x-h-info-page-header>
             <div x-h-info-page-media.icon><svg role="presentation" x-h-lucide data-lucide="search-x"></svg></div>
-            <div x-h-info-page-title x-text="T('$projectName:${tprefix}.messages.noMatch', 'No matching ${menuLabel}', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"></div>
+            <div x-h-info-page-title x-text="T('$projectName:${tprefix}.messages.noMatch', 'No matching {{name}}', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabelJs}') })"></div>
             <div x-h-info-page-description x-text="T('$projectName:${tprefix}.messages.noMatchHint', 'Try adjusting your search or filter.')"></div>
           </div>
           <div x-h-info-page-content>
@@ -644,7 +644,7 @@
 #foreach($scopedCalendar in $scopedCalendars)
             <li x-h-menu-item @click="openScopedCalendar('${scopedCalendar.entity}', '${scopedCalendar.scopeProperty}', selectedId)">
               <svg role="presentation" x-h-lucide data-lucide="calendar-days"></svg>
-              <span x-text="T('$projectName:${tprefix}.t.${scopedCalendar.dataName}_plural', '${scopedCalendar.label}')"></span>
+              <span x-text="T('$projectName:${tprefix}.t.${scopedCalendar.dataName}_plural', '${scopedCalendar.labelJs}')"></span>
             </li>
 #end
 #end
@@ -806,11 +806,11 @@
   <div x-h-dialog-overlay :data-open="deleteOpen">
     <div x-h-dialog>
       <div x-h-dialog-header>
-        <h2 x-h-dialog-title x-text="T('$projectName:${tprefix}.defaults.deleteTitle', 'Delete {{name}}?', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}') })"></h2>
+        <h2 x-h-dialog-title x-text="T('$projectName:${tprefix}.defaults.deleteTitle', 'Delete {{name}}?', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabelJs}') })"></h2>
         <p x-h-dialog-description></p>
       </div>
       <div x-h-dialog-content>
-        <p x-text="T('$projectName:${tprefix}.messages.deleteConfirm', 'Are you sure you want to delete {{name}}? This action cannot be undone.', { name: T('$projectName:${tprefix}.defaults.entityRecord', '{{entity}} {{record}}', { entity: T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}'), record: recordLabel(deleteTarget) }).trim() })"></p>
+        <p x-text="T('$projectName:${tprefix}.messages.deleteConfirm', 'Are you sure you want to delete {{name}}? This action cannot be undone.', { name: T('$projectName:${tprefix}.defaults.entityRecord', '{{entity}} {{record}}', { entity: T('$projectName:${tprefix}.t.${dataName}', '${entityLabelJs}'), record: recordLabel(deleteTarget) }).trim() })"></p>
         <div x-show="deleteError" x-h-alert data-variant="negative" role="alert" class="mt-2">
           <div x-h-alert-description class="whitespace-pre-line" x-text="deleteError"></div>
         </div>

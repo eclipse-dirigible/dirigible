@@ -103,6 +103,8 @@ class TargetDeleteRuleRepositoryTemplateIT {
         Map<String, Object> parameters = new LinkedHashMap<>();
         parameters.put("name", "ExpenseClaim");
         parameters.put("entityLabel", "Expense Claim");
+        // what the parameter pass derives from it for the repository's Java string (#10007)
+        parameters.put("entityLabelJavaLiteral", "Expense Claim");
         parameters.put("projectName", "expenses");
         parameters.put("perspectiveName", "Expenses");
         parameters.put("javaGenFolderName", "expenses");

@@ -89,7 +89,7 @@
       <!-- At most one filled button, chosen by the component (primaryAction), never by competing
            x-shows here. Order: dirty marker, dismiss, overflow, secondary, primary. On a phone the same
            cluster pins to the bottom of the screen, where a thumb reaches. -->
-      <div role="toolbar" :aria-label="T('$projectName:${tprefix}.t.${dataName}', '${documentLabel}')"
+      <div role="toolbar" :aria-label="T('$projectName:${tprefix}.t.${dataName}', '${documentLabelJs}')"
            class="hbox items-center gap-2"
            :class="isNarrow ? 'fixed bottom-0 left-0 right-0 z-20 w-full justify-end border-t bg-background px-4 py-3' : 'shrink-0'">
 
@@ -346,7 +346,7 @@
     <div class="vbox gap-3" x-show="itemsEnabled">
       <div x-h-separator data-orientation="horizontal"></div>
       <div class="hbox items-center gap-2">
-        <h3 x-h-text.h4 x-text="itemsDef ? T(itemsDef.tkey, '${documentItemsLabel}') : '${documentItemsLabel}'"></h3>
+        <h3 x-h-text.h4 x-text="itemsDef ? T(itemsDef.tkey, '${documentItemsLabelJs}') : '${documentItemsLabelJs}'"></h3>
       </div>
       <div x-show="itemsError" x-h-alert data-variant="negative" role="alert"><div x-h-alert-description x-text="itemsError"></div></div>
       <!-- The thread is a live region so a new message is announced; it caps its height and scrolls on
@@ -399,7 +399,7 @@
     <div class="vbox gap-3" x-show="itemsEnabled">
       <div x-h-separator data-orientation="horizontal"></div>
       <div class="hbox items-center gap-2">
-        <h3 x-h-text.h4 x-text="itemsDef ? T(itemsDef.tkey, '${documentItemsLabel}') : '${documentItemsLabel}'"></h3>
+        <h3 x-h-text.h4 x-text="itemsDef ? T(itemsDef.tkey, '${documentItemsLabelJs}') : '${documentItemsLabelJs}'"></h3>
         <div class="flex-1"></div>
 #if(!$documentItemsReadOnly)
         <button x-h-button data-variant="outline" data-size="sm" x-show="!isPreview" @click="openItem(null)">
@@ -439,7 +439,7 @@
     <div class="vbox gap-3" x-show="itemsEnabled">
       <div x-h-separator data-orientation="horizontal"></div>
       <div class="hbox items-center gap-2">
-        <h3 x-h-text.h4 x-text="itemsDef ? T(itemsDef.tkey, '${documentItemsLabel}') : '${documentItemsLabel}'"></h3>
+        <h3 x-h-text.h4 x-text="itemsDef ? T(itemsDef.tkey, '${documentItemsLabelJs}') : '${documentItemsLabelJs}'"></h3>
         <div class="flex-1"></div>
 #if(!$documentItemsReadOnly)
         <button x-h-button data-variant="outline" data-size="sm" x-show="!isPreview" @click="openItem(null)">
@@ -601,7 +601,7 @@
   <div x-h-dialog-overlay :data-open="itemDialog">
     <div x-h-dialog style="width: 92vw; max-width: 640px;">
       <div x-h-dialog-header>
-        <h2 x-h-dialog-title x-text="itemMode === 'fill' ? T('$projectName:${tprefix}.defaults.fillMonthOf', 'Fill Month - {{items}}', { items: (itemsDef ? T(itemsDef.tkey, '${documentItemsLabel}') : '${documentItemsLabel}') }) : (itemsDef ? T(itemsDef.tkey, '${documentItemsLabel}') : '${documentItemsLabel}')"></h2>
+        <h2 x-h-dialog-title x-text="itemMode === 'fill' ? T('$projectName:${tprefix}.defaults.fillMonthOf', 'Fill Month - {{items}}', { items: (itemsDef ? T(itemsDef.tkey, '${documentItemsLabelJs}') : '${documentItemsLabelJs}') }) : (itemsDef ? T(itemsDef.tkey, '${documentItemsLabelJs}') : '${documentItemsLabelJs}')"></h2>
       </div>
       <div x-h-dialog-content>
         <div x-show="itemError" x-h-alert data-variant="negative" role="alert"><div x-h-alert-description x-text="itemError"></div></div>
@@ -688,9 +688,9 @@
   <div x-h-dialog-overlay :data-open="deleteOpen">
     <div x-h-dialog>
       <div x-h-dialog-header>
-        <span x-h-dialog-title x-text="T('$projectName:${tprefix}.defaults.deleteTitle', 'Delete {{name}}?', { name: T('$projectName:${tprefix}.t.${dataName}', '${documentLabel}') })"></span>
+        <span x-h-dialog-title x-text="T('$projectName:${tprefix}.defaults.deleteTitle', 'Delete {{name}}?', { name: T('$projectName:${tprefix}.t.${dataName}', '${documentLabelJs}') })"></span>
       </div>
-      <div x-h-dialog-content><p x-h-text.muted x-text="T('$projectName:${tprefix}.messages.deleteConfirm', 'Are you sure you want to delete {{name}}? This action cannot be undone.', { name: T('$projectName:${tprefix}.t.${dataName}', '${documentLabel}') })"></p></div>
+      <div x-h-dialog-content><p x-h-text.muted x-text="T('$projectName:${tprefix}.messages.deleteConfirm', 'Are you sure you want to delete {{name}}? This action cannot be undone.', { name: T('$projectName:${tprefix}.t.${dataName}', '${documentLabelJs}') })"></p></div>
       <div x-h-dialog-footer>
         <button x-h-button data-variant="transparent" @click="deleteOpen = false" :disabled="deleteBusy" x-text="T('$projectName:${tprefix}.defaults.cancel', 'Cancel')"></button>
         <button x-h-button data-variant="negative" @click="confirmDelete()" :disabled="deleteBusy">

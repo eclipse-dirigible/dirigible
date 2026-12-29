@@ -1680,7 +1680,7 @@ document.addEventListener('alpine:init', () => {
     },
 
     headerKind() {
-      const name = T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}');
+      const name = T('$projectName:${tprefix}.t.${dataName}', '${entityLabelJs}');
       if (this.isPreview || this.state === 'cannot-create') return name;
       return this.isEdit
         ? T('$projectName:${tprefix}.defaults.formHeadUpdate', 'Update {{name}}', { name: name })

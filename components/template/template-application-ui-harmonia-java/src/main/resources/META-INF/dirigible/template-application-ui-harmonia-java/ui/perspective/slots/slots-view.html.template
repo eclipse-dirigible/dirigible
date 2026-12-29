@@ -76,7 +76,7 @@
   -->
   <div x-show="state !== 'error'" class="flex-1 min-h-0">
     <div x-h-slot-picker.responsive="slotCfg" class="h-full" @slot-click="onSlotClick" @range-change="onRange"
-         :aria-label="T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}')"
+         :aria-label="T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabelJs}')"
          :data-unavailable-label="T('$projectName:${tprefix}.defaults.notAvailable', 'Not available')"
          :data-time-range-label="T('$projectName:${tprefix}.defaults.timeRange', '{start} to {end}')"
          :data-tile-label="T('$projectName:${tprefix}.defaults.slotOption', 'Option {index}')"

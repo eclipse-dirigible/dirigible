@@ -2754,6 +2754,54 @@ class ModelParameterProcessorTest {
         assertEquals("Tax Country", foreign.get("relationshipEntityLabelJs"));
     }
 
+    /**
+     * An entity's own label reaches the pages inside single-quoted JavaScript strings - in a script and
+     * in a double-quoted HTML attribute alike - and the repository inside a Java string, so it is
+     * escaped for both (#10007): a quote in it no longer ends the literal it sits in.
+     */
+    @Test
+    void anEntityLabelIsEscapedForTheScriptsAndTheJavaItLandsIn() {
+        Map<String, Object> currency = entity("Currency", "Settings", property("Id", "INTEGER"));
+        currency.put("entityLabel", "Currency's \"main\" code, A&B");
+        Map<String, Object> parameters = parameters();
+
+        ModelParameterProcessor.process(model(currency), parameters);
+
+        assertEquals("Currency\\u0027s \\u0022main\\u0022 code, A\\u0026B", currency.get("entityLabelJs"),
+                "safe in a single-quoted JS string inside a double-quoted attribute");
+        assertEquals("Currency's \\\"main\\\" code, A&B", currency.get("entityLabelJavaLiteral"), "safe in a Java string");
+        assertEquals("Currency's \"main\" code, A&B", currency.get("entityLabel"), "the label itself is kept as authored");
+    }
+
+    /**
+     * The other authored labels a page writes into JavaScript strings - a register's heading (the
+     * intent's {@code related: { label }}) and its columns, a document's and its items' labels, a
+     * scoped calendar's - are escaped alike (#10007).
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void everyAuthoredLabelAPageWritesIntoAScriptIsEscaped() {
+        Map<String, Object> cost = property("Amount", "DECIMAL");
+        cost.put("widgetLabel", "Owner's \"net\" amount");
+        Map<String, Object> campaign = entity("Campaign", "Campaigns", property("Id", "INTEGER"));
+        Map<String, Object> register = register("CampaignCost", "Costs", cost);
+        register.put("label", "Owner's costs");
+        campaign.put("relatedEntities", List.of(register));
+        campaign.put("documentLabel", "Owner's campaign");
+        campaign.put("documentItemsLabel", "Owner's lines");
+        campaign.put("scopedCalendars", List.of(new LinkedHashMap<>(Map.of("entity", "Shift", "label", "Owner's shifts"))));
+
+        ModelParameterProcessor.process(model(campaign), javaParameters());
+
+        assertEquals("Owner\\u0027s costs", register.get("labelJs"));
+        assertEquals("Owner\\u0027s \\u0022net\\u0022 amount", ((List<Map<String, Object>>) register.get("columns")).get(0)
+                                                                                                                    .get("labelJs"));
+        assertEquals("Owner\\u0027s campaign", campaign.get("documentLabelJs"));
+        assertEquals("Owner\\u0027s lines", campaign.get("documentItemsLabelJs"));
+        assertEquals("Owner\\u0027s shifts", ((List<Map<String, Object>>) campaign.get("scopedCalendars")).get(0)
+                                                                                                          .get("labelJs"));
+    }
+
     private static Map<String, Object> model(Map<String, Object>... entities) {
         Map<String, Object> model = new LinkedHashMap<>();
         model.put("entities", List.of(entities));
@@ -3421,8 +3469,9 @@ class ModelParameterProcessorTest {
 
     /**
      * #8784: a page names an entity by its menu label inside a single-quoted JavaScript string, so the
-     * label arrives escaped for one. #9494: an entity without a menu label is named by the plural its
-     * catalog writes, in the pages and in its perspective descriptor alike.
+     * label arrives escaped for one - and for the double-quoted attribute the string may sit in
+     * (#10007). #9494: an entity without a menu label is named by the plural its catalog writes, in the
+     * pages and in its perspective descriptor alike.
      */
     @Test
     void theMenuLabelIsEscapedForAJavaScriptString() {
@@ -3432,7 +3481,7 @@ class ModelParameterProcessorTest {
 
         ModelParameterProcessor.process(model(report, plain), parameters());
 
-        assertEquals("Owner\\'s sales", report.get("menuLabelJs"));
+        assertEquals("Owner\\u0027s sales", report.get("menuLabelJs"));
         assertEquals("Purchase Orders", plain.get("menuLabel"));
         assertEquals("Purchase Orders", plain.get("menuLabelJs"));
         assertEquals("Purchase Orders", plain.get("menuLabelJson"));

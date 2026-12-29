@@ -138,7 +138,11 @@ document.addEventListener('alpine:init', () => {
           if (name !== 'custom' && this.applyPreset(name)) this.applyFilters();
         });
       }
-      try { document.title = this.displayName; } catch (e) { /* no document */ }
+      // The browser tab names the report as its heading does, in the user's language - again when the
+      // translations arrive after the page (#9925).
+      const tabTitle = () => T('$projectName:${tprefix}.t.${tId}', this.displayName);
+      document.title = tabTitle();
+      this.$watch(tabTitle, (title) => { document.title = title; });
       // Closing the Filter menu - however it closes - resets it to its column list.
       this.$watch('filterOpen', () => { this.filterMenuEditing = false; });
       this.load();

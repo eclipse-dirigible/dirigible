@@ -108,7 +108,7 @@ document.addEventListener('alpine:init', () => {
       if (!this.listTotal) return '';
       const from = (this.currentPage - 1) * this.pageSize + 1;
       return T('$projectName:${tprefix}.defaults.showing', '{{from}}-{{to}} of {{total}} {{name}}',
-        { from: from, to: from + this.items.length - 1, total: this.listTotal, name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') });
+        { from: from, to: from + this.items.length - 1, total: this.listTotal, name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabelJs}') });
     },
 
     display(row, col) {
@@ -183,7 +183,7 @@ document.addEventListener('alpine:init', () => {
     async printList() {
       try {
         this.printRows(await App.services.api.getAll(this.apiPath), this.columns, (r, c) => this.exportCell(r, c),
-          T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}'));
+          T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabelJs}'));
       } catch (e) {
         this.error = App.services.apiErrors.refusalMessageFor(e, T('$projectName:${tprefix}.messages.error.loadList', 'Could not load the list.'));
         this.state = 'error';
