@@ -85,6 +85,16 @@ record ColumnTypeChange(Kind kind, String live, String declared, String argument
     private static final ColumnTypeChange UNCHANGED = new ColumnTypeChange(Kind.NONE, "", "", "");
 
     /**
+     * Whether a declared type is one the database keeps as a large text.
+     *
+     * @param type the declared type
+     * @return whether it is {@code CLOB}, {@code TEXT} or one of their synonyms
+     */
+    static boolean isLargeText(DataType type) {
+        return LARGE_TEXTS.contains(type);
+    }
+
+    /**
      * Compares a live column with its declaration.
      *
      * @param liveType the live type, as {@link DataTypeUtils#getDatabaseTypeName} names the JDBC type

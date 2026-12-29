@@ -10,9 +10,12 @@
 package org.eclipse.dirigible.components.data.structures.synchronizer.schema;
 
 import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.eclipse.dirigible.components.data.structures.domain.Schema;
 import org.eclipse.dirigible.components.data.structures.domain.Table;
+import org.eclipse.dirigible.components.data.structures.domain.View;
 import org.eclipse.dirigible.components.data.structures.synchronizer.table.TableAlterProcessor;
 import org.eclipse.dirigible.components.data.structures.synchronizer.table.TableCreateProcessor;
 import org.eclipse.dirigible.components.data.structures.synchronizer.table.TableForeignKeysCreateProcessor;
@@ -40,6 +43,8 @@ public class SchemaUpdateProcessor {
      */
     public static void execute(SchemaPassConnection connection, Schema schemaModel) throws SQLException {
         RefusedStructures refused = new RefusedStructures();
+        // the views below create them again
+        SchemaViews.dropReadersOfLargeTextsToWiden(connection, schemaModel, schemaModel.getTables());
 
         for (Table tableModel : schemaModel.getTables()) {
             try {
@@ -71,6 +76,35 @@ public class SchemaUpdateProcessor {
         SchemaViews.recreate(connection, schemaModel, schemaModel.getViews(), refused);
 
         refused.throwIfAny(schemaModel);
+    }
+
+    /**
+     * Attempts again, on the tables of a created schema, the declared keys, checks and indexes the
+     * alter could not add (#8317, #8794, #9488) and the large-text widenings it could not apply
+     * (#9981). A view of the schema that reads a column to widen is dropped around the widening and
+     * created again, as on the schema's alter.
+     *
+     * @param connection the connection of the schema pass
+     * @param schemaModel the schema model
+     * @throws SQLException naming the views refused when they are created again, or when no connection
+     *         can be acquired
+     */
+    public static void retryConstraints(SchemaPassConnection connection, Schema schemaModel) throws SQLException {
+        List<Table> pending = new ArrayList<>();
+        for (Table table : schemaModel.getTables()) {
+            if (!TableAlterProcessor.isReconciled(connection.get(), table)) {
+                pending.add(table);
+            }
+        }
+        List<View> dropped = SchemaViews.dropReadersOfLargeTextsToWiden(connection, schemaModel, pending);
+        for (Table table : pending) {
+            TableAlterProcessor.retryConstraints(connection.get(), table, true);
+        }
+        if (!dropped.isEmpty()) {
+            RefusedStructures refused = new RefusedStructures();
+            SchemaViews.recreate(connection, schemaModel, dropped, refused);
+            refused.throwIfAny(schemaModel);
+        }
     }
 
 }

@@ -14,17 +14,22 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import org.eclipse.dirigible.components.data.structures.domain.Schema;
+import org.eclipse.dirigible.components.data.structures.domain.Table;
 import org.eclipse.dirigible.components.data.structures.domain.View;
+import org.eclipse.dirigible.components.data.structures.synchronizer.table.TableAlterProcessor;
 import org.eclipse.dirigible.components.data.structures.synchronizer.view.ViewCreateProcessor;
 import org.eclipse.dirigible.components.data.structures.synchronizer.view.ViewDropProcessor;
 import org.eclipse.dirigible.components.database.DatabaseSystem;
@@ -176,6 +181,52 @@ public final class SchemaViews {
                   .log("Failed to create view [{}] of schema [{}]", view.getName(), schemaModel.getName());
             refused.add(view.getName(), refusal);
         });
+    }
+
+    /**
+     * Drops the views of the schema that read a column its tables widen to a large text (#9910), and
+     * the views reading them, before the tables are altered (#9981): PostgreSQL changes no type under a
+     * view. The pass creates them again after the tables. The readers are the database's own
+     * dependencies, so this is PostgreSQL only - another database widens under a view, or refuses it
+     * without breaking the connection. A table whose column a view the schema does not declare reads
+     * gets none of its readers dropped: its widening waits until that view is gone.
+     *
+     * @param connection the connection
+     * @param schemaModel the schema model
+     * @param tables the tables the pass alters
+     * @return the views dropped, empty when no column has to be freed
+     * @throws SQLException if no usable connection can be acquired
+     */
+    public static List<View> dropReadersOfLargeTextsToWiden(SchemaPassConnection connection, Schema schemaModel, List<Table> tables)
+            throws SQLException {
+        Map<String, View> declared = new HashMap<>();
+        schemaModel.getViews()
+                   .forEach(view -> declared.put(view.getName()
+                                                     .toUpperCase(Locale.ROOT),
+                           view));
+        Set<View> readers = new LinkedHashSet<>();
+        for (Table table : tables) {
+            try {
+                Set<String> tableReaders = TableAlterProcessor.viewsReadingLargeTextsToWiden(connection.get(), table);
+                if (tableReaders.stream()
+                                .allMatch(reader -> declared.containsKey(reader.toUpperCase(Locale.ROOT)))) {
+                    tableReaders.forEach(reader -> readers.add(declared.get(reader.toUpperCase(Locale.ROOT))));
+                } else {
+                    logger.debug("A large text of table [{}] of schema [{}] is read by a view the schema does not declare: {}",
+                            table.getName(), schemaModel.getName(), tableReaders);
+                }
+            } catch (SQLException | RuntimeException e) {
+                logger.debug("Table [{}] of schema [{}] is not checked for a large text to widen", table.getName(), schemaModel.getName(),
+                        e);
+                connection.recoverAfterRefusal();
+            }
+        }
+        if (readers.isEmpty()) {
+            return List.of();
+        }
+        List<View> dropped = withReaders(schemaModel.getViews(), readers);
+        dropRetired(connection, dropped);
+        return dropped;
     }
 
     /**

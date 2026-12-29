@@ -328,6 +328,37 @@ class TableAlterProcessorTest {
     }
 
     /**
+     * #9981: a large-text widening the database refuses - H2 holds no CLOB in an index - leaves the
+     * table's other changes standing and is attempted again by the retry of a schema's table, which
+     * widens the column once nothing refuses it any more.
+     */
+    @Test
+    void aRefusedLargeTextWideningIsAttemptedAgainByTheRetry() throws SQLException {
+        try (Connection connection = connect("alter_widen_large_text_refused")) {
+            createTable(connection, "\"TRACE\" VARCHAR(255)");
+            insert(connection, "CREATE INDEX \"T_NOTES_BY_TRACE\" ON \"T_NOTES\" (\"TRACE\")");
+            insert(connection, "INSERT INTO \"T_NOTES\" VALUES (1, 'o''brien, kept')");
+            Table tableModel = new Table("T_NOTES");
+            new TableColumn("ID", "INTEGER", null, tableModel);
+            new TableColumn("TRACE", "CLOB", null, tableModel);
+            new TableColumn("ADDED", "VARCHAR", "20", tableModel);
+
+            assertDoesNotThrow(() -> TableAlterProcessor.execute(connection, tableModel, true), "a refused widening fails nothing");
+            assertEquals(Types.VARCHAR, columnType(connection, "TRACE"), "the index keeps the column bounded");
+            assertTrue(hasColumn(connection, "ADDED"), "the table's other changes stand");
+
+            TableAlterProcessor.retryConstraints(connection, tableModel, true);
+            assertEquals(Types.VARCHAR, columnType(connection, "TRACE"), "refused again while the index stands");
+
+            insert(connection, "DROP INDEX \"T_NOTES_BY_TRACE\"");
+            TableAlterProcessor.retryConstraints(connection, tableModel, true);
+
+            assertEquals(Types.CLOB, columnType(connection, "TRACE"), "widened by the retry, with no change to the model");
+            assertEquals("o'brien, kept", value(connection, "TRACE"));
+        }
+    }
+
+    /**
      * #9312: a widened identity takes the bounds of its new type, so its counter goes on past the
      * INTEGER range - H2 would keep the INTEGER bounds and refuse it.
      */

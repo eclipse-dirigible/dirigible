@@ -34,6 +34,8 @@ import org.eclipse.dirigible.components.base.readiness.PlatformReadiness;
 import org.eclipse.dirigible.components.data.structures.domain.Table;
 import org.eclipse.dirigible.components.data.structures.domain.TableColumn;
 import org.eclipse.dirigible.components.database.DatabaseNameNormalizer;
+import org.eclipse.dirigible.components.database.DatabaseSystem;
+import org.eclipse.dirigible.components.database.DirigibleConnection;
 import org.eclipse.dirigible.database.sql.DataType;
 import org.eclipse.dirigible.database.sql.DataTypeUtils;
 import org.eclipse.dirigible.database.sql.ISqlDialect;
@@ -43,6 +45,7 @@ import org.eclipse.dirigible.database.sql.SqlFactory;
 import org.eclipse.dirigible.database.sql.builders.table.AlterTableBuilder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
 
 /**
  * The Table Alter Processor.
@@ -75,6 +78,23 @@ public class TableAlterProcessor {
      * #9488).
      */
     private static final Set<String> DECLARED_CONSTRAINTS_HOLD = ConcurrentHashMap.newKeySet();
+
+    /**
+     * The columns, by {@link #tableIdentity} and live column name, whose refused large-text widening
+     * this process logged as a warning (#9981): the retry attempts it on each pass that runs it, and
+     * says so again only at debug.
+     */
+    private static final Set<String> REPORTED_WIDENING_REFUSALS = ConcurrentHashMap.newKeySet();
+
+    /** The views and rules of PostgreSQL reading a column: the schema, the table and the column. */
+    private static final String COLUMN_READERS = "SELECT DISTINCT reader.relname FROM pg_catalog.pg_depend d" //
+            + " JOIN pg_catalog.pg_rewrite rule ON rule.oid = d.objid" //
+            + " JOIN pg_catalog.pg_class reader ON reader.oid = rule.ev_class" //
+            + " JOIN pg_catalog.pg_class target ON target.oid = d.refobjid" //
+            + " JOIN pg_catalog.pg_namespace n ON n.oid = target.relnamespace" //
+            + " JOIN pg_catalog.pg_attribute a ON a.attrelid = target.oid AND a.attnum = d.refobjsubid" //
+            + " WHERE d.classid = 'pg_catalog.pg_rewrite'::regclass AND d.refclassid = 'pg_catalog.pg_class'::regclass"
+            + " AND reader.oid <> target.oid AND n.nspname = ? AND target.relname = ? AND a.attname = ?";
 
     /**
      * PostgreSQL's {@code duplicate_table}: a relation - table or index - of that name already exists.
@@ -121,32 +141,20 @@ public class TableAlterProcessor {
         Set<String> notNullColumns = new HashSet<>();
         // the live columns' length, or precision, and scale - what a widening is measured against
         Map<String, ColumnSize> liveSizes = new HashMap<>();
-        DatabaseMetaData dmd = connection.getMetaData();
-        String schema = connection.getSchema();
-        ResultSet rsColumns = dmd.getColumns(null, schema, DatabaseNameNormalizer.normalizeTableName(tableName), null);
-        while (rsColumns.next()) {
-            int columnType = rsColumns.getInt(5);
-            String liveName = rsColumns.getString(4);
-            String columnName = liveName.toUpperCase();
-            try {
-                String typeName = DataTypeUtils.getDatabaseTypeName(columnType);
-                String canonicalName = DatabaseNameNormalizer.normalizeColumnName(columnName);
-                columnDefinitions.put(canonicalName, typeName);
-                liveNames.put(canonicalName, liveName);
-                liveSizes.put(canonicalName, new ColumnSize(rsColumns.getInt(7), rsColumns.getInt(9)));
-                if (rsColumns.getInt(11) == DatabaseMetaData.columnNoNulls) {
-                    notNullColumns.add(canonicalName);
-                }
-            } catch (SqlException ex) {
-                String errorMessage = "Missing type for column [" + columnName + "] and type [" + columnType + "]";
-                throw new SqlException(errorMessage, ex);
+        liveColumns(connection, tableName).forEach((canonicalName, live) -> {
+            columnDefinitions.put(canonicalName, live.type());
+            liveNames.put(canonicalName, live.name());
+            liveSizes.put(canonicalName, live.size());
+            if (live.notNull()) {
+                notNullColumns.add(canonicalName);
             }
-        }
+        });
 
         renameColumns(connection, tableModel, columnDefinitions, liveNames, notNullColumns, liveSizes);
 
         List<String> modelColumnNames = new ArrayList<>();
         List<String> refusedTypeChanges = new ArrayList<>();
+        boolean largeTextsWidened = true;
 
         // ADD iteration
         for (TableColumn columnModel : tableModel.getColumns()) {
@@ -223,8 +231,11 @@ public class TableAlterProcessor {
                 ColumnSize liveSize = liveSizes.get(nameOriginalCanonical);
                 ColumnTypeChange typeChange = ColumnTypeChange.of(typeFromMetadata, liveSize.size(), liveSize.scale(), type, length,
                         columnModel.getPrecision(), scale);
-                if (typeChange.kind() != ColumnTypeChange.Kind.NONE
-                        && (widenLargeTexts || typeChange.kind() != ColumnTypeChange.Kind.LARGE_TEXT_WIDENING)) {
+                if (typeChange.kind() == ColumnTypeChange.Kind.LARGE_TEXT_WIDENING && widenLargeTexts) {
+                    largeTextsWidened &= widenToLargeText(connection, tableModel, liveNames.get(nameOriginalCanonical), type, typeChange);
+                    continue;
+                }
+                if (typeChange.kind() != ColumnTypeChange.Kind.NONE && typeChange.kind() != ColumnTypeChange.Kind.LARGE_TEXT_WIDENING) {
                     String refusal = changeColumnType(connection, tableModel, liveNames.get(nameOriginalCanonical), type, typeChange);
                     if (refusal != null) {
                         refusedTypeChanges.add(refusal);
@@ -258,7 +269,8 @@ public class TableAlterProcessor {
         declaredConstraintsHold &= reconcileCheckConstraints(connection, tableName, tableModel);
         // after the keys: a declared index a key's own index already leads is not created beside it
         declaredConstraintsHold &= TableIndexes.createMissing(connection, tableModel);
-        rememberWhetherDeclaredConstraintsHold(connection, tableName, declaredConstraintsHold);
+        // a refused large-text widening keeps the table off the list, so the retry attempts it (#9981)
+        rememberWhetherDeclaredConstraintsHold(connection, tableName, declaredConstraintsHold && largeTextsWidened);
         if (!refusedTypeChanges.isEmpty()) {
             throw new SQLException(String.join("; ", refusedTypeChanges));
         }
@@ -271,17 +283,14 @@ public class TableAlterProcessor {
      * type (#9312) - before the seed import and the migrations of the same publish run (their
      * synchronizers come after the tables'). A foreign key column in another table, or another project,
      * is widened by that table's own declaration, which names the wider type too. A narrower type is
-     * never applied: it could cut or refuse values the column holds. A bounded {@code VARCHAR} declared
-     * a large text - cut by an entity mapping before #9886 - is widened back where the database can,
-     * and kept as it is with a warning where it cannot (#9910).
+     * never applied: it could cut or refuse values the column holds.
      *
      * @param connection the connection
      * @param tableModel the model
      * @param column the live column name
      * @param type the declared type
      * @param change how the declared type relates to the live one
-     * @return the refusal, naming the table and the column, or {@code null} when the column was
-     *         widened, or kept as a large text
+     * @return the refusal, naming the table and the column, or {@code null} when the column was widened
      * @throws SQLException when the database refuses the widening
      */
     private static String changeColumnType(Connection connection, Table tableModel, String column, DataType type, ColumnTypeChange change)
@@ -293,10 +302,6 @@ public class TableAlterProcessor {
         }
         ISqlDialect dialect = SqlFactory.deriveDialect(connection);
         String sql = dialect.alterColumnType(table, column, dialect.getDataTypeName(type) + change.arguments());
-        if (change.kind() == ColumnTypeChange.Kind.LARGE_TEXT_WIDENING) {
-            widenToLargeText(connection, tableModel, column, change, sql);
-            return null;
-        }
         if (sql == null) {
             return String.format(WIDENING_UNSUPPORTED, column, table, change.live(), change.declared(), tableModel.getLocation());
         }
@@ -309,31 +314,60 @@ public class TableAlterProcessor {
     /**
      * Widens a bounded {@code VARCHAR} the model declares a large text (#9910) - a column an entity
      * mapping cut before #9886. Before, every character column was kept whatever its declared type, so
-     * a database that cannot widen it, or refuses the statement, keeps it as it is with a warning and
-     * the table's other changes stand.
+     * a database that cannot widen it, or refuses the statement, keeps it as it is and the table's
+     * other changes stand. A column a view reads on PostgreSQL is not attempted at all: the database
+     * refuses the type change with {@code 0A000}, after which the pool drops the connection the rest of
+     * the pass runs on. A refused or skipped widening - a column in an index H2 cannot hold a large
+     * text in, a view reading the column - is attempted again by
+     * {@link #retryConstraints(Connection, Table, boolean)} (#9981); it is a warning the first time
+     * this process meets it, and a debug line on every retry after.
      *
      * @param connection the connection
      * @param tableModel the model
      * @param column the live column name
+     * @param type the declared type
      * @param change the widening
-     * @param sql the dialect's statement, {@code null} when it has none
+     * @return whether nothing is left that a later pass could widen: the column was widened, or this
+     *         database cannot widen it in place
+     * @throws SQLException when the connection cannot name its catalog
      */
-    private static void widenToLargeText(Connection connection, Table tableModel, String column, ColumnTypeChange change, String sql) {
+    private static boolean widenToLargeText(Connection connection, Table tableModel, String column, DataType type, ColumnTypeChange change)
+            throws SQLException {
         String table = DatabaseNameNormalizer.normalizeTableName(tableModel.getName());
+        ISqlDialect dialect = SqlFactory.deriveDialect(connection);
+        String sql = dialect.alterColumnType(table, column, dialect.getDataTypeName(type) + change.arguments());
         if (sql == null) {
             logger.warn(
                     "Column [{}] of table [{}] is [{}] in the database and is declared [{}] by [{}] - this database cannot widen"
                             + " it in place, so it is kept as it is; widen it with a migration",
                     column, table, change.live(), change.declared(), tableModel.getLocation());
-            return;
+            return true;
         }
-        logger.info("Widening column [{}] of table [{}] from [{}] to [{}], declared by [{}]", column, table, change.live(),
-                change.declared(), tableModel.getLocation());
+        String refusal = tableIdentity(connection, "\"" + tableModel.getName() + "\"") + "." + column;
+        boolean refusedBefore = REPORTED_WIDENING_REFUSALS.contains(refusal);
+        Set<String> readers = viewsReading(connection, table, column);
+        if (!readers.isEmpty()) {
+            logger.atLevel(REPORTED_WIDENING_REFUSALS.add(refusal) ? Level.WARN : Level.DEBUG)
+                  .log("Column [{}] of table [{}] is [{}] in the database and is declared [{}] by [{}] - it is read by the view(s)"
+                          + " {}, under which this database changes no type, so it is kept as it is and widened on a later pass"
+                          + " once no view the schema does not declare reads it", column, table, change.live(), change.declared(),
+                          tableModel.getLocation(), readers);
+            return false;
+        }
+        logger.atLevel(refusedBefore ? Level.DEBUG : Level.INFO)
+              .log("Widening column [{}] of table [{}] from [{}] to [{}], declared by [{}]", column, table, change.live(),
+                      change.declared(), tableModel.getLocation());
         try {
             executeStatement(connection, sql);
+            REPORTED_WIDENING_REFUSALS.remove(refusal);
+            return true;
         } catch (SQLException e) {
-            logger.warn("Column [{}] of table [{}] could not be widened from [{}] to [{}] - it is kept as it is and the table's other"
-                    + " changes stand. Statement: [{}]", column, table, change.live(), change.declared(), sql, e);
+            logger.atLevel(REPORTED_WIDENING_REFUSALS.add(refusal) ? Level.WARN : Level.DEBUG)
+                  .setCause(e)
+                  .log("Column [{}] of table [{}] could not be widened from [{}] to [{}] - it is kept as it is, the table's other"
+                          + " changes stand, and the widening is attempted again on a later pass. Statement: [{}]", column, table,
+                          change.live(), change.declared(), sql);
+            return false;
         }
     }
 
@@ -627,6 +661,21 @@ public class TableAlterProcessor {
      * @param tableModel the model
      */
     public static void retryConstraints(Connection connection, Table tableModel) {
+        retryConstraints(connection, tableModel, false);
+    }
+
+    /**
+     * Attempts again what {@link #retryConstraints(Connection, Table)} attempts and, for the table of a
+     * {@code .schema}, a large-text widening the database refused (#9981): the schema's checksum has
+     * moved on and its table did not fail, so no other pass would widen the column before its file is
+     * edited.
+     *
+     * @param connection the connection
+     * @param tableModel the model
+     * @param widenLargeTexts whether a bounded {@code VARCHAR} the model declares a large text is
+     *        widened, as in {@link #execute(Connection, Table, boolean)}
+     */
+    public static void retryConstraints(Connection connection, Table tableModel, boolean widenLargeTexts) {
         String quotedTableName = "\"" + tableModel.getName() + "\"";
         try {
             if (DECLARED_CONSTRAINTS_HOLD.contains(tableIdentity(connection, quotedTableName)) || !SqlFactory.getNative(connection)
@@ -639,10 +688,148 @@ public class TableAlterProcessor {
                     tableModel.getName(), e);
             return;
         }
-        boolean declaredConstraintsHold = reconcileUniqueConstraints(connection, quotedTableName, tableModel, false);
+        boolean declaredConstraintsHold = !widenLargeTexts || retryLargeTextWidenings(connection, quotedTableName, tableModel);
+        declaredConstraintsHold &= reconcileUniqueConstraints(connection, quotedTableName, tableModel, false);
         declaredConstraintsHold &= reconcileCheckConstraints(connection, quotedTableName, tableModel);
         declaredConstraintsHold &= TableIndexes.createMissing(connection, tableModel);
         rememberWhetherDeclaredConstraintsHold(connection, quotedTableName, declaredConstraintsHold);
+    }
+
+    /**
+     * Whether this process saw everything {@link #retryConstraints(Connection, Table, boolean)}
+     * attempts holding on the table, so the retry has nothing to do there.
+     *
+     * @param connection the connection
+     * @param tableModel the model
+     * @return whether the table is reconciled
+     */
+    public static boolean isReconciled(Connection connection, Table tableModel) {
+        try {
+            return DECLARED_CONSTRAINTS_HOLD.contains(tableIdentity(connection, "\"" + tableModel.getName() + "\""));
+        } catch (SQLException e) {
+            logger.debug("Table [{}] is not known as reconciled - the connection cannot name its catalog", tableModel.getName(), e);
+            return false;
+        }
+    }
+
+    private static boolean retryLargeTextWidenings(Connection connection, String quotedTableName, Table tableModel) {
+        try {
+            boolean widened = true;
+            for (CutLargeText cut : cutLargeTexts(connection, quotedTableName, tableModel)) {
+                widened &= widenToLargeText(connection, tableModel, cut.column(), cut.type(), cut.change());
+            }
+            return widened;
+        } catch (SQLException | RuntimeException e) {
+            logger.warn("Large-text columns of table [{}] are not attempted again on this pass - the database could not be read",
+                    tableModel.getName(), e);
+            return false;
+        }
+    }
+
+    /**
+     * The views that read a bounded {@code VARCHAR} of the table its model declares a large text - a
+     * column the alter of a {@code .schema} widens (#9910) - on PostgreSQL, which changes no type under
+     * a view (#9981). Empty on any other database, and for a table that is not there yet.
+     *
+     * @param connection the connection
+     * @param tableModel the model
+     * @return the names of the views, as the database spells them
+     * @throws SQLException when the database cannot be read
+     */
+    public static Set<String> viewsReadingLargeTextsToWiden(Connection connection, Table tableModel) throws SQLException {
+        boolean declaresLargeText = tableModel.getColumns()
+                                              .stream()
+                                              .anyMatch(column -> ColumnTypeChange.isLargeText(DataType.valueOfByName(column.getType())));
+        if (!declaresLargeText || !isPostgreSql(connection) || !SqlFactory.getNative(connection)
+                                                                          .existsTable(connection, tableModel.getName())) {
+            return Set.of();
+        }
+        String table = DatabaseNameNormalizer.normalizeTableName(tableModel.getName());
+        Set<String> readers = new TreeSet<>();
+        for (CutLargeText cut : cutLargeTexts(connection, "\"" + tableModel.getName() + "\"", tableModel)) {
+            readers.addAll(viewsReading(connection, table, cut.column()));
+        }
+        return readers;
+    }
+
+    /** The views and rules reading a column, on PostgreSQL; empty on any other database. */
+    private static Set<String> viewsReading(Connection connection, String table, String column) throws SQLException {
+        if (!isPostgreSql(connection)) {
+            return Set.of();
+        }
+        Set<String> readers = new TreeSet<>();
+        try (PreparedStatement statement = connection.prepareStatement(COLUMN_READERS)) {
+            statement.setString(1, connection.getSchema());
+            statement.setString(2, table);
+            statement.setString(3, column);
+            try (ResultSet rs = statement.executeQuery()) {
+                while (rs.next()) {
+                    readers.add(rs.getString(1));
+                }
+            }
+        }
+        return readers;
+    }
+
+    private static boolean isPostgreSql(Connection connection) {
+        return connection instanceof DirigibleConnection current && current.getDatabaseSystem() == DatabaseSystem.POSTGRESQL;
+    }
+
+    /** A bounded live column its model declares a large text, with the widening that applies. */
+    private record CutLargeText(String column, DataType type, ColumnTypeChange change) {
+    }
+
+    private static List<CutLargeText> cutLargeTexts(Connection connection, String quotedTableName, Table tableModel) throws SQLException {
+        Map<String, LiveColumn> live = liveColumns(connection, quotedTableName);
+        List<CutLargeText> cut = new ArrayList<>();
+        for (TableColumn columnModel : tableModel.getColumns()) {
+            LiveColumn column = live.get(DatabaseNameNormalizer.normalizeColumnName(columnModel.getName())
+                                                               .toUpperCase());
+            if (column == null) {
+                continue;
+            }
+            DataType type = DataType.valueOfByName(columnModel.getType());
+            ColumnTypeChange change = ColumnTypeChange.of(column.type(), column.size()
+                                                                               .size(),
+                    column.size()
+                          .scale(),
+                    type, columnModel.getLength(), columnModel.getPrecision(), columnModel.getScale());
+            if (change.kind() == ColumnTypeChange.Kind.LARGE_TEXT_WIDENING) {
+                cut.add(new CutLargeText(column.name(), type, change));
+            }
+        }
+        return cut;
+    }
+
+    /** A live column: its name as the database spells it, its type, size and nullability. */
+    private record LiveColumn(String name, String type, ColumnSize size, boolean notNull) {
+    }
+
+    /**
+     * The live columns of the table, by the canonical (upper-case) name every comparison of the alter
+     * uses.
+     */
+    private static Map<String, LiveColumn> liveColumns(Connection connection, String quotedTableName) throws SQLException {
+        Map<String, LiveColumn> columns = new HashMap<>();
+        try (ResultSet rsColumns = connection.getMetaData()
+                                             .getColumns(null, connection.getSchema(),
+                                                     DatabaseNameNormalizer.normalizeTableName(quotedTableName), null)) {
+            while (rsColumns.next()) {
+                int columnType = rsColumns.getInt(5);
+                String liveName = rsColumns.getString(4);
+                String columnName = liveName.toUpperCase();
+                try {
+                    String typeName = DataTypeUtils.getDatabaseTypeName(columnType);
+                    columns.put(DatabaseNameNormalizer.normalizeColumnName(columnName),
+                            new LiveColumn(liveName, typeName, new ColumnSize(rsColumns.getInt(7), rsColumns.getInt(9)),
+                                    rsColumns.getInt(11) == DatabaseMetaData.columnNoNulls));
+                } catch (SqlException ex) {
+                    String errorMessage = "Missing type for column [" + columnName + "] and type [" + columnType + "]";
+                    throw new SqlException(errorMessage, ex);
+                }
+            }
+        }
+        return columns;
     }
 
     /**

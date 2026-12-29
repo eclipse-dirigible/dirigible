@@ -32,7 +32,6 @@ import org.eclipse.dirigible.components.data.structures.synchronizer.schema.Refu
 import org.eclipse.dirigible.components.data.structures.synchronizer.schema.SchemaCreateProcessor;
 import org.eclipse.dirigible.components.data.structures.synchronizer.schema.SchemaPassConnection;
 import org.eclipse.dirigible.components.data.structures.synchronizer.schema.SchemaViews;
-import org.eclipse.dirigible.components.data.structures.synchronizer.table.TableAlterProcessor;
 import org.eclipse.dirigible.components.data.structures.synchronizer.table.TableIndexes;
 import org.eclipse.dirigible.components.data.structures.synchronizer.schema.SchemaUpdateProcessor;
 import org.eclipse.dirigible.database.sql.SqlFactory;
@@ -910,12 +909,11 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
                         }
                         break;
                     }
-                    // a declared unique key or check the alter could not add is attempted again (#8317, #8794)
+                    // a declared unique key or check the alter could not add is attempted again (#8317, #8794),
+                    // and a large-text widening the database refused (#9981)
                     if (ArtefactLifecycle.CREATED.equals(schema.getLifecycle())
                             || ArtefactLifecycle.UPDATED.equals(schema.getLifecycle())) {
-                        for (Table table : schema.getTables()) {
-                            TableAlterProcessor.retryConstraints(connection.get(), table);
-                        }
+                        run(connection, schema, () -> SchemaUpdateProcessor.retryConstraints(connection, schema));
                     }
                     break;
                 case STOP:
