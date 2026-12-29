@@ -17,6 +17,8 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HexFormat;
@@ -33,7 +35,6 @@ import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import org.eclipse.dirigible.sdk.db.DeleteRefusals;
 import org.graalvm.polyglot.Context;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -79,6 +80,17 @@ class I18nKeyCoverageIT {
      * server, not a page's chrome.
      */
     private static final String SHARED_REFUSALS = "generated.checks.";
+
+    /** The client SDK's package, whose classes define the refusal sentences (#10004). */
+    private static final String SDK_PACKAGE = "org/eclipse/dirigible/sdk/";
+
+    private static final String SDK_CLASSES = "classpath*:" + SDK_PACKAGE + "**/*.class";
+
+    /**
+     * The SDK classes that define refusal sentences today - field, delete, generate, record, event,
+     * concurrent-write, import, export and field-value ones; fewer means the scan stopped finding them.
+     */
+    private static final int MIN_SENTENCE_CLASSES = 9;
 
     /**
      * A check message's placeholder: {@code {name}}, with the optional format the server's resolver
@@ -163,6 +175,11 @@ class I18nKeyCoverageIT {
 
     /** The namespace the shells share, which {@link #everyShellKeyShipsInEveryLanguage()} guards. */
     private static final String CORE_NAMESPACE = "application-core";
+
+    /**
+     * How an SDK constant names a platform catalog key in full, rather than under the shared checks.
+     */
+    private static final String CORE_KEY_PREFIX = CORE_NAMESPACE + ":";
 
     /** The application-core section the shells' own catalog, {@code shell.json}, holds. */
     private static final String SHELL_SECTION = "shell.";
@@ -332,50 +349,195 @@ class I18nKeyCoverageIT {
      * placeholders, and the default language's text is the SDK's, word for word. The sentences that
      * carry a {@code {count}} ship in their plural forms too (dirigible #8777), so no language reads
      * "record(s)".
+     * <p>
+     * The SDK classes are found, not listed (#10004): a hand-written list left {@code FieldValues}
+     * unchecked.
      */
     @Test
-    void everySharedRefusalSentenceShipsInEveryLanguage() throws ReflectiveOperationException {
-        Map<String, String> sdk = new TreeMap<>();
-        for (Class<?> refusals : List.of(org.eclipse.dirigible.sdk.db.FieldRefusals.class,
-                org.eclipse.dirigible.sdk.db.DeleteRefusals.class, org.eclipse.dirigible.sdk.db.GenerateRefusals.class,
-                org.eclipse.dirigible.sdk.db.RecordRefusals.class, org.eclipse.dirigible.sdk.db.EventMessages.class,
-                org.eclipse.dirigible.sdk.db.ConcurrentWriteException.class, org.eclipse.dirigible.sdk.imports.ImportMessages.class,
-                org.eclipse.dirigible.sdk.export.ExportMessages.class)) {
-            for (java.lang.reflect.Field key : refusals.getFields()) {
-                String name = key.getName();
-                if (name.endsWith("_KEY")) {
-                    String text = name.substring(0, name.length() - "_KEY".length()) + "_TEXT";
-                    sdk.put(SHARED_REFUSALS + key.get(null), (String) refusals.getField(text)
-                                                                              .get(null));
-                }
-            }
-        }
-        sdk.put(SHARED_REFUSALS + DeleteRefusals.REFERENCE_KEY + "_one", DeleteRefusals.REFERENCE_ONE_TEXT);
-        sdk.put(SHARED_REFUSALS + DeleteRefusals.REFERENCE_KEY + "_other", DeleteRefusals.REFERENCE_TEXT);
-        sdk.put(SHARED_REFUSALS + DeleteRefusals.HAS_CHILDREN_KEY + "_one", DeleteRefusals.HAS_CHILDREN_COUNT_ONE_TEXT);
-        sdk.put(SHARED_REFUSALS + DeleteRefusals.HAS_CHILDREN_KEY + "_other", DeleteRefusals.HAS_CHILDREN_COUNT_TEXT);
+    void everySharedRefusalSentenceShipsInEveryLanguage() {
+        List<Class<?>> classes = sentenceClasses();
+        assertTrue(classes.size() >= MIN_SENTENCE_CLASSES,
+                "only " + classes.size() + " SDK classes with refusal sentences found - the class scan stopped matching: " + classes);
         List<String> problems = new ArrayList<>();
+        Map<String, String> sdk = sdkSentences(classes, problems);
+        Map<String, Map<String, String>> catalogs = new LinkedHashMap<>();
         for (String locale : languages()) {
-            Map<String, String> catalog = coreCatalog(locale);
-            for (Map.Entry<String, String> sentence : sdk.entrySet()) {
-                String translated = catalog.get(sentence.getKey());
-                if (translated == null || translated.isBlank()) {
-                    problems.add(locale + ": " + sentence.getKey() + " missing");
-                } else if (!singleBracePlaceholders(translated).equals(singleBracePlaceholders(sentence.getValue()))) {
-                    problems.add(locale + ": " + sentence.getKey() + " placeholders " + singleBracePlaceholders(translated) + " != "
-                            + singleBracePlaceholders(sentence.getValue()));
-                } else if ("en-US".equals(locale) && !translated.equals(sentence.getValue())) {
-                    problems.add(
-                            locale + ": " + sentence.getKey() + " reads [" + translated + "], the SDK's [" + sentence.getValue() + "]");
-                }
+            catalogs.put(locale, coreCatalog(locale));
+        }
+        problems.addAll(sentenceProblems(sdk, catalogs));
+        catalogs.forEach((locale, catalog) -> catalog.keySet()
+                                                     .stream()
+                                                     .filter(key -> key.startsWith(SHARED_REFUSALS) && !sdk.containsKey(key))
+                                                     .forEach(key -> problems.add(locale + ": " + key + " is no refusal the SDK raises")));
+        assertNoneMissing("shared refusal sentences out of step with the SDK", problems);
+    }
+
+    /**
+     * The check itself (#10004): a text that differs from the catalog's, a key a language lacks, a
+     * {@code _one} form that differs from its constant and a text no key claims are each caught.
+     */
+    @Test
+    void theSdkSentenceCheckCatchesADifferentTextAMissingLanguageAndADifferentPluralForm() {
+        List<String> scan = new ArrayList<>();
+        Map<String, String> sdk = sdkSentences(List.of(PlantedSentences.class), scan);
+        assertEquals(List.of(PlantedSentences.class.getName() + ".STRAY_ONE_TEXT is the text of no _KEY"), scan);
+
+        Map<String, Map<String, String>> catalogs = new LinkedHashMap<>();
+        catalogs.put("en-US", Map.of(SHARED_REFUSALS + "planted", "The value of {name} isn't valid, sorry", "refusals.planted.counted",
+                "{count} records", "refusals.planted.counted_one", "{count} records", "refusals.planted.counted_other", "{count} records"));
+        catalogs.put("bg-BG", Map.of(SHARED_REFUSALS + "planted", "Стойността на {name} не е валидна", "refusals.planted.counted_one",
+                "{count} запис", "refusals.planted.counted_other", "{count} записа"));
+        assertEquals(List.of(
+                "en-US: " + SHARED_REFUSALS
+                        + "planted reads [The value of {name} isn't valid, sorry], the SDK's [The value of {name} isn't valid, please]",
+                "en-US: refusals.planted.counted_one reads [{count} records], the SDK's [{count} record]",
+                "bg-BG: refusals.planted.counted missing"), sentenceProblems(sdk, catalogs));
+    }
+
+    /** A planted SDK class for the check of the check, in both key shapes and with a plural form. */
+    public static final class PlantedSentences {
+
+        public static final String PLANTED_KEY = "planted";
+
+        public static final String PLANTED_TEXT = "The value of {name} isn't valid, please";
+
+        public static final String COUNTED_KEY = CORE_NAMESPACE + ":refusals.planted.counted";
+
+        public static final String COUNTED_TEXT = "{count} records";
+
+        public static final String COUNTED_ONE_TEXT = "{count} record";
+
+        public static final String STRAY_ONE_TEXT = "{count} stray";
+
+        private PlantedSentences() {}
+    }
+
+    /**
+     * The SDK classes that declare a refusal sentence: a public {@code X_KEY} with its {@code X_TEXT}.
+     * A class that fails to load is reported, not skipped, so it cannot drop out of the check unseen.
+     */
+    private static List<Class<?>> sentenceClasses() {
+        List<Class<?>> classes = new ArrayList<>();
+        List<String> unloadable = new ArrayList<>();
+        for (Resource resource : resources(SDK_CLASSES)) {
+            String path = url(resource);
+            // The constant pool names every field, so a class without "_KEY" declares no sentence.
+            if (path.contains("$") || !read(resource).contains("_KEY")) {
+                continue;
             }
-            for (String key : catalog.keySet()) {
-                if (key.startsWith(SHARED_REFUSALS) && !sdk.containsKey(key)) {
-                    problems.add(locale + ": " + key + " is no refusal the SDK raises");
+            String name = path.substring(path.indexOf(SDK_PACKAGE), path.length() - ".class".length())
+                              .replace('/', '.');
+            try {
+                Class<?> type = Class.forName(name, false, I18nKeyCoverageIT.class.getClassLoader());
+                if (!sentenceConstants(type).isEmpty()) {
+                    classes.add(type);
+                }
+            } catch (ClassNotFoundException | LinkageError ex) {
+                unloadable.add(name + ": " + ex);
+            }
+        }
+        assertNoneMissing("SDK classes the sentence scan cannot load", unloadable);
+        return classes;
+    }
+
+    /**
+     * The sentences the given classes define, by catalog key: {@code X_KEY} with {@code X_TEXT}, where
+     * a short key lies under the shared checks and a full {@code application-core:} key in the platform
+     * catalog. A sentence with a count names its plural forms by convention: {@code X_ONE_TEXT} is the
+     * {@code _one} form of {@code X_KEY} and {@code X_TEXT} its {@code _other}, or - when
+     * {@code X_TEXT} reads without a count - {@code X_COUNT_ONE_TEXT} and {@code X_COUNT_TEXT} are. A
+     * {@code _TEXT} no key claims is a problem, so a plural form outside the convention is not dropped
+     * unseen. A {@code _KEY} without a {@code _TEXT} is no sentence and is left alone, unless it is a
+     * catalog key.
+     */
+    static Map<String, String> sdkSentences(List<Class<?>> classes, List<String> problems) {
+        Map<String, String> sentences = new TreeMap<>();
+        for (Class<?> type : classes) {
+            Map<String, String> constants = sentenceConstants(type);
+            Set<String> texts = new TreeSet<>(constants.keySet());
+            texts.removeIf(name -> !name.endsWith("_TEXT"));
+            constants.forEach((name, key) -> {
+                if (!name.endsWith("_KEY")) {
+                    return;
+                }
+                String base = name.substring(0, name.length() - "_KEY".length());
+                String text = constants.get(base + "_TEXT");
+                if (text == null) {
+                    if (key.startsWith(CORE_KEY_PREFIX)) {
+                        problems.add(type.getName() + "." + name + " has no " + base + "_TEXT");
+                    }
+                    return;
+                }
+                String catalogKey = key.startsWith(CORE_KEY_PREFIX) ? key.substring(CORE_KEY_PREFIX.length()) : SHARED_REFUSALS + key;
+                putSentence(sentences, catalogKey, text, type, problems);
+                texts.remove(base + "_TEXT");
+                for (String counted : List.of(base, base + "_COUNT")) {
+                    String one = constants.get(counted + "_ONE_TEXT");
+                    String other = constants.get(counted + "_TEXT");
+                    if (one != null && other != null) {
+                        putSentence(sentences, catalogKey + "_one", one, type, problems);
+                        putSentence(sentences, catalogKey + "_other", other, type, problems);
+                        texts.remove(counted + "_ONE_TEXT");
+                        texts.remove(counted + "_TEXT");
+                    }
+                }
+            });
+            texts.forEach(name -> problems.add(type.getName() + "." + name + " is the text of no _KEY"));
+        }
+        return sentences;
+    }
+
+    private static void putSentence(Map<String, String> sentences, String key, String text, Class<?> type, List<String> problems) {
+        String earlier = sentences.putIfAbsent(key, text);
+        if (earlier != null && !earlier.equals(text)) {
+            problems.add(key + " is [" + earlier + "] and, in " + type.getName() + ", [" + text + "]");
+        }
+    }
+
+    /** A class's public static final String constants ending in {@code _KEY} or {@code _TEXT}. */
+    private static Map<String, String> sentenceConstants(Class<?> type) {
+        Map<String, String> constants = new TreeMap<>();
+        for (Field field : type.getFields()) {
+            int modifiers = field.getModifiers();
+            String name = field.getName();
+            if (Modifier.isStatic(modifiers) && Modifier.isFinal(modifiers) && field.getType() == String.class
+                    && (name.endsWith("_KEY") || name.endsWith("_TEXT"))) {
+                try {
+                    constants.put(name, (String) field.get(null));
+                } catch (IllegalAccessException ex) {
+                    throw new IllegalStateException("Cannot read " + type.getName() + "." + name, ex);
                 }
             }
         }
-        assertNoneMissing("shared refusal sentences out of step with the SDK", problems);
+        boolean declaresSentence = constants.keySet()
+                                            .stream()
+                                            .anyMatch(name -> name.endsWith("_KEY")
+                                                    && constants.containsKey(name.substring(0, name.length() - "_KEY".length()) + "_TEXT"));
+        return declaresSentence ? constants : Map.of();
+    }
+
+    /**
+     * The problems of the SDK's sentences against the catalogs: each ships in every language with the
+     * SDK's placeholders, and the default language's text is the SDK's, word for word.
+     *
+     * @param sdk the sentences by catalog key
+     * @param catalogs the application-core catalog per language, the default one ({@code en-US}) first
+     * @return one line per problem
+     */
+    static List<String> sentenceProblems(Map<String, String> sdk, Map<String, Map<String, String>> catalogs) {
+        List<String> problems = new ArrayList<>();
+        catalogs.forEach((locale, catalog) -> sdk.forEach((key, text) -> {
+            String translated = catalog.get(key);
+            if (translated == null || translated.isBlank()) {
+                problems.add(locale + ": " + key + " missing");
+            } else if (!singleBracePlaceholders(translated).equals(singleBracePlaceholders(text))) {
+                problems.add(locale + ": " + key + " placeholders " + singleBracePlaceholders(translated) + " != "
+                        + singleBracePlaceholders(text));
+            } else if ("en-US".equals(locale) && !translated.equals(text)) {
+                problems.add(locale + ": " + key + " reads [" + translated + "], the SDK's [" + text + "]");
+            }
+        }));
+        return problems;
     }
 
     /**
