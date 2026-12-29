@@ -9,7 +9,13 @@
  */
 package org.eclipse.dirigible.components.engine.bpm.flowable.config;
 
+import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+
+import org.flowable.engine.ProcessEngine;
+import org.flowable.engine.RuntimeService;
+import org.flowable.engine.runtime.ProcessInstance;
 
 /**
  * Names the process instances of a tenant that go on while the tenant is suspended.
@@ -34,4 +40,40 @@ public interface RunsWhileTenantSuspended {
      * @return the ids of the instances that go on, called instances included; never {@code null}
      */
     Set<String> processInstanceIds(String tenantId);
+
+    /**
+     * The instance a module started, with the instances it called. Until the module has saved the
+     * instance's id, the instances it started with a business key it knew beforehand: a suspension may
+     * ask between the start and the save (#9877).
+     *
+     * @param processEngine the process engine
+     * @param tenantId the tenant
+     * @param processInstanceId the instance's id as the module saved it, or {@code null} while it has
+     *        not
+     * @param processKey the key of the process definition
+     * @param businessKey the business key the process was started with
+     * @return the ids of the instances and of those they called; empty when none has started
+     */
+    static Set<String> started(ProcessEngine processEngine, String tenantId, String processInstanceId, String processKey,
+            String businessKey) {
+        RuntimeService runtime = processEngine.getRuntimeService();
+        List<String> startedIds = processInstanceId != null ? List.of(processInstanceId)
+                : runtime.createProcessInstanceQuery()
+                         .processInstanceTenantId(tenantId)
+                         .processDefinitionKey(processKey)
+                         .processInstanceBusinessKey(businessKey)
+                         .list()
+                         .stream()
+                         .map(ProcessInstance::getId)
+                         .toList();
+        Set<String> instanceIds = new HashSet<>(startedIds);
+        for (String startedId : startedIds) {
+            for (ProcessInstance called : runtime.createProcessInstanceQuery()
+                                                 .superProcessInstanceId(startedId)
+                                                 .list()) {
+                instanceIds.add(called.getId());
+            }
+        }
+        return instanceIds;
+    }
 }

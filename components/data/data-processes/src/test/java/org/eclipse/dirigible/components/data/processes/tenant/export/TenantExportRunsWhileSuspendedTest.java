@@ -13,6 +13,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Instant;
@@ -60,6 +62,26 @@ class TenantExportRunsWhileSuspendedTest {
         when(exports.findByTenantIdOrderByRequestedAtDescIdDesc(ACME)).thenReturn(List.of(copy));
 
         assertEquals(Set.of("copy", "copy-schema"), exemption.processInstanceIds(ACME));
+        verify(calledBy, never()).processInstanceBusinessKey(anyString());
+    }
+
+    /**
+     * Before the export saved its instance's id, the instance is found by the business key it was
+     * started with, the export's id (#9877).
+     */
+    @Test
+    void aCompleteExportThatIsStartingGoesOnByItsBusinessKey() {
+        TenantExport starting = export(TenantExportProfile.COMPLETE, TenantExportStatus.REQUESTED, null);
+        starting.setId(7L);
+        when(exports.findByTenantIdOrderByRequestedAtDescIdDesc(ACME)).thenReturn(List.of(starting));
+        ProcessInstance started = mock(ProcessInstance.class);
+        when(started.getId()).thenReturn("starting");
+        when(calledBy.list()).thenReturn(List.of(started), List.of());
+
+        assertEquals(Set.of("starting"), exemption.processInstanceIds(ACME));
+        verify(calledBy).processInstanceTenantId(ACME);
+        verify(calledBy).processDefinitionKey(TenantExportProcess.KEY);
+        verify(calledBy).processInstanceBusinessKey("7");
     }
 
     @Test

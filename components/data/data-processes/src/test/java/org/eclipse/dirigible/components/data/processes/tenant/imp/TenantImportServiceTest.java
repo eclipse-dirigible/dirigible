@@ -12,11 +12,13 @@ package org.eclipse.dirigible.components.data.processes.tenant.imp;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -28,13 +30,18 @@ import static org.mockito.Mockito.when;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import org.eclipse.dirigible.components.base.callable.CallableResultAndException;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
+import org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService;
+import org.flowable.engine.ProcessEngine;
+import org.flowable.engine.impl.cfg.StandaloneInMemProcessEngineConfiguration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -57,6 +64,7 @@ class TenantImportServiceTest {
     private TenantImportRepository imports;
     private TenantImportProcess process;
     private TenantImportFiles files;
+    private TenantContext tenantContext;
     private TenantImportService service;
 
     @BeforeEach
@@ -98,7 +106,7 @@ class TenantImportServiceTest {
         when(process.start(anyLong())).thenAnswer(invocation -> "process-" + invocation.getArgument(0));
         when(process.failure(anyString())).thenReturn(Optional.empty());
         files = mock(TenantImportFiles.class);
-        TenantContext tenantContext = mock(TenantContext.class);
+        tenantContext = mock(TenantContext.class);
         when(tenantContext.execute(anyString(), any(CallableResultAndException.class))).thenAnswer(
                 invocation -> invocation.<CallableResultAndException<Object, Throwable>>getArgument(1)
                                         .call());
@@ -121,6 +129,53 @@ class TenantImportServiceTest {
         assertEquals("process-1", asked.getProcessInstanceId());
         assertEquals(LINK, asked.getLink(), "kept until it is fetched");
         assertFalse(asked.isTouched());
+    }
+
+    /**
+     * An import is named to the suspension from the moment its process has started: a suspend that asks
+     * between the start and the save of the instance's id leaves it running (#9877). A real in-memory
+     * Flowable runs the real {@code import-tenant} process, and another tenant has an import with the
+     * same id.
+     */
+    @Test
+    void anImportIsNamedToTheSuspensionBeforeItsInstanceIdIsSaved() {
+        StandaloneInMemProcessEngineConfiguration configuration = new StandaloneInMemProcessEngineConfiguration();
+        configuration.setJdbcUrl("jdbc:h2:mem:tenant-import-start-test;DB_CLOSE_DELAY=-1");
+        ProcessEngine engine = configuration.buildProcessEngine();
+        try {
+            for (String tenantId : List.of(ACME, "globex")) {
+                engine.getRepositoryService()
+                      .createDeployment()
+                      .addClasspathResource("system-processes/import-tenant.bpmn")
+                      .tenantId(tenantId)
+                      .deploy();
+            }
+            engine.getRuntimeService()
+                  .startProcessInstanceByKeyAndTenantId(TenantImportProcess.KEY, "1", "globex");
+            TenantImportRunsWhileSuspended exemption = new TenantImportRunsWhileSuspended(imports, engine);
+            Set<String> namedMeanwhile = new HashSet<>();
+            BpmService bpmService = mock(BpmService.class);
+            when(bpmService.startProcess(anyString(), anyString(), anyMap())).thenAnswer(invocation -> {
+                String started = engine.getRuntimeService()
+                                       .startProcessInstanceByKeyAndTenantId(invocation.getArgument(0), invocation.getArgument(1),
+                                               invocation.getArgument(2), ACME)
+                                       .getId();
+                // the suspension asks now: the process has started, and the import has not saved its id
+                assertNull(rows.get(1L)
+                               .getProcessInstanceId());
+                namedMeanwhile.addAll(exemption.processInstanceIds(ACME));
+                return started;
+            });
+            service = new TenantImportService(imports, new TenantImportProcess(bpmService, engine), files, tenantContext,
+                    mock(PlatformTransactionManager.class), () -> NOW);
+
+            TenantImport started = service.request(ACME, "provisioner", from("source", LINK));
+
+            assertNotNull(started.getProcessInstanceId());
+            assertEquals(Set.of(started.getProcessInstanceId()), namedMeanwhile);
+        } finally {
+            engine.close();
+        }
     }
 
     @Test
