@@ -4547,7 +4547,9 @@ A transfer between two cash accounts is no cash flow, and an entry that
 touches no cash account is not read at all. **Rules:** only the four `period*` measures apply (a cash
 flow is a movement within the window); `date` must be a `<relation>.<field>` path over the source's
 relation to its journal entry, because the cash an entry moved is a fact about the entry; and the
-entries must balance (debits = credits), which is what makes the sections reconcile.
+entries must balance (debits = credits), which is what makes the sections reconcile. Declare the
+line's account `required: true`: the cash facing a line left without an account is attributed to no
+line, and generation warns about a cash-flow statement over an optional account.
 
 #### reports[].kind: ledger - the account analysis (account card)
 

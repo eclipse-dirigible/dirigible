@@ -279,6 +279,34 @@ class CashFlowStatementSqlTest {
         assertTrue(query.contains("AND NOT Account_.\"ACCOUNT_CODE\" LIKE '50%'"), query);
     }
 
+    /**
+     * A line without an account has no code to tell cash from a counter-account by, so the cash it
+     * faces is attributed to no line (dirigible #9870): a cash basis over an account that may be empty
+     * - a relation or a field of the line - is warned about at generation. An accrual statement is not
+     * concerned.
+     */
+    @Test
+    void aCashBasisOverAnOptionalAccountIsWarnedAbout() {
+        assertEquals(List.of(), issues(INTENT, "CashFlow"));
+        String optional = INTENT.replace("to: Account, required: true", "to: Account");
+        assertEquals(List.of(), issues(optional, "CashMovement"));
+        String ownField = INTENT.replace("      - { name: credit, type: decimal }\n",
+                "      - { name: credit, type: decimal }\n      - { name: accountCode, type: string, required: true }\n")
+                                .replace("account: account.code\n    cashAccounts", "account: accountCode\n    cashAccounts");
+        assertEquals(List.of(), issues(ownField, "CashFlow"));
+        for (String intent : List.of(optional,
+                ownField.replace("accountCode, type: string, required: true", "accountCode, type: string"))) {
+            List<String> issues = issues(intent, "CashFlow");
+            assertEquals(1, issues.size(), issues.toString());
+            assertTrue(issues.get(0)
+                             .startsWith("report [CashFlow] reads the account of a line by ["),
+                    issues.toString());
+            assertTrue(issues.get(0)
+                             .contains("which may be empty - cash facing a line without an account is attributed to no line"),
+                    issues.toString());
+        }
+    }
+
     @Test
     void aCashBasisIsRefusedWhereItCannotBeComputed() {
         IntentValidationException error = assertThrows(IntentValidationException.class, () -> IntentParser.parse("""
@@ -478,6 +506,14 @@ class CashFlowStatementSqlTest {
         IntentModel model = IntentParser.parse(INTENT);
         return (String) ReportIntentGenerator.buildForTest(TestContexts.context(model), reportIntent(model, report))
                                              .get("query");
+    }
+
+    /** The generation warnings of one report of the intent. */
+    private static List<String> issues(String intent, String report) {
+        IntentModel model = IntentParser.parse(intent);
+        var context = TestContexts.context(model);
+        ReportIntentGenerator.buildForTest(context, reportIntent(model, report));
+        return context.getIssues();
     }
 
     private static Map<String, String> views(String report) {

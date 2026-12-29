@@ -235,6 +235,29 @@ class GlueExportsTest {
         assertEquals(List.of("withheldPurchaseInvoiceTaxBase"), reportField.get("withheldBy"), "a report column summing it is withheld");
     }
 
+    /**
+     * A report column of a bare to-one shows its target's label (dirigible #9870), so an export field
+     * taken from it is written behind the label's guard.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aReportColumnShowingARestrictedLabelIsWrittenBehindItsGuard() {
+        List<Map<String, Object>> exports = GlueIntentGenerator.buildExportsForTest(IntentParser.parse(
+                INTENT.replace("- { name: vatNumber, type: string }", "- { name: vatNumber, type: string, visibleTo: [Accountant] }")
+                      .replace("dimensions: [supplier.vatNumber]", "dimensions: [supplier]")
+                      .replace("fields: [{ from: sum(taxBase), name: TaxBase, scale: 2 }]",
+                              "fields: [{ from: supplier, name: Supplier }, { from: sum(taxBase), name: TaxBase, scale: 2 }]")));
+
+        List<Map<String, Object>> fields = (List<Map<String, Object>>) ((List<Map<String, Object>>) exports.get(1)
+                                                                                                           .get("lineRecords")).get(0)
+                                                                                                                               .get("fields");
+        assertEquals(List.of("withheldSupplierVatNumber"), fields.get(0)
+                                                                 .get("withheldBy"));
+        assertFalse(fields.get(1)
+                          .containsKey("withheldBy"),
+                "the tax base is not restricted");
+    }
+
     /** An export reading no restricted property declares no guard. */
     @Test
     @SuppressWarnings("unchecked")

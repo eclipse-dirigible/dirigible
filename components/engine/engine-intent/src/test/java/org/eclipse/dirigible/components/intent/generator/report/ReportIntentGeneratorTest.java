@@ -1179,15 +1179,18 @@ class ReportIntentGeneratorTest {
                             .isEmpty(),
                     kind + ": " + quiet.getIssues());
 
-            IntentModel facing = IntentParser.parse(yaml + "    correspondence: account.code\n");
-            var context = TestContexts.context(facing);
-            ReportIntentGenerator.buildForTest(context, facing.getReports()
-                                                              .get(0));
-            assertTrue(context.getIssues()
-                              .stream()
-                              .anyMatch(
-                                      issue -> issue.contains("[Ledger]") && issue.contains("Account.code") && issue.contains("[Auditor]")),
-                    kind + ": " + context.getIssues());
+            // a bare account is shown by its label, which is the code (dirigible #9870)
+            for (String correspondence : List.of("account.code", "account")) {
+                IntentModel facing = IntentParser.parse(yaml + "    correspondence: " + correspondence + "\n");
+                var context = TestContexts.context(facing);
+                ReportIntentGenerator.buildForTest(context, facing.getReports()
+                                                                  .get(0));
+                assertTrue(context.getIssues()
+                                  .stream()
+                                  .anyMatch(issue -> issue.contains("[Ledger]") && issue.contains("Account.code")
+                                          && issue.contains("[Auditor]")),
+                        kind + ", " + correspondence + ": " + context.getIssues());
+            }
         }
     }
 
@@ -1240,6 +1243,82 @@ class ReportIntentGeneratorTest {
                 restrictedReads("match: { account: number }, between: { start: validFrom, end: validTo, value: opened }"));
         assertEquals(List.of("[Holder.name]"), restrictedReads("match: { account: holder.name }"));
         assertEquals(List.of(), restrictedReads("match: { account: number, holder: holder }"));
+    }
+
+    /**
+     * A bare to-one a report shows is shown by its target's label field (dirigible #9870), so a
+     * restricted label is read - and only the label: the target's other restricted fields are not. A
+     * filter compares the relation's key and reads no label.
+     */
+    @Test
+    void aRestrictedLabelBehindABareToOneIsReported() {
+        IntentModel model = IntentParser.parse("""
+                name: sales
+                permissions:
+                  - { role: Auditor }
+                entities:
+                  - name: Region
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string, visibleTo: [Auditor] }
+                  - name: Customer
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: name, type: string, visibleTo: [Auditor] }
+                    relations:
+                      - { name: region, kind: manyToOne, to: Region }
+                  - name: Supplier
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: code, type: string }
+                      - { name: iban, type: string, visibleTo: [Auditor] }
+                  - name: SalesOrder
+                    fields:
+                      - { name: id, type: integer, primaryKey: true, generated: true }
+                      - { name: total, type: decimal }
+                    relations:
+                      - { name: customer, kind: manyToOne, to: Customer }
+                      - { name: supplier, kind: manyToOne, to: Supplier }
+                reports:
+                  - name: ByCustomer
+                    source: SalesOrder
+                    dimensions: [customer]
+                    measures: ["sum(total)"]
+                  - name: BySupplier
+                    source: SalesOrder
+                    dimensions: [supplier]
+                    measures: ["sum(total)"]
+                  - name: OfOneCustomer
+                    source: SalesOrder
+                    dimensions: [id]
+                    filter: "customer == 1"
+                  - name: ByRegion
+                    source: SalesOrder
+                    dimensions: [customer.region]
+                    measures: ["sum(total)"]
+                """);
+        Map<String, List<String>> issues = new LinkedHashMap<>();
+        for (ReportIntent report : model.getReports()) {
+            var context = TestContexts.context(model);
+            ReportIntentGenerator.buildForTest(context, report);
+            issues.put(report.getName(), context.getIssues());
+        }
+        assertEquals(1, issues.get("ByCustomer")
+                              .size(),
+                issues.toString());
+        assertTrue(issues.get("ByCustomer")
+                         .get(0)
+                         .contains("reads [Customer.name], which [Customer] restricts to [Auditor]"),
+                issues.toString());
+        assertEquals(List.of(), issues.get("BySupplier"), "the supplier is shown by its code");
+        assertEquals(List.of(), issues.get("OfOneCustomer"), "a filter compares the customer's key");
+        assertEquals(1, issues.get("ByRegion")
+                              .size(),
+                issues.toString());
+        assertTrue(issues.get("ByRegion")
+                         .get(0)
+                         .contains("reads [Region.name]"),
+                "a relation.relation dimension shows the region's label: " + issues);
     }
 
     /** The restricted fields a report over accounts without a matching statement is warned about. */
