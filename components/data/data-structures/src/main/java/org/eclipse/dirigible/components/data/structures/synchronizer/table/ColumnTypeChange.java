@@ -22,10 +22,11 @@ import org.eclipse.dirigible.database.sql.ISqlKeywords;
  * (#9274), within the three families whose members differ only in capacity: the integers
  * ({@code SMALLINT} &lt; {@code INTEGER} &lt; {@code BIGINT}), {@code VARCHAR} by length and
  * {@code DECIMAL} by precision and scale. A declared type that holds every value the live one can
- * hold, and more, is a {@link Kind#WIDENING}; one that cannot hold every live value is a
- * {@link Kind#NARROWING} (or a {@link Kind#FRACTION_NARROWING} when it drops only fraction digits).
- * Anything else - the same capacity, a capacity the model does not declare, types of different
- * families - is {@link Kind#NONE}, left to the rest of the alter path.
+ * hold, and more, is a {@link Kind#WIDENING}; a large-text type declared for a bounded
+ * {@code VARCHAR} is a {@link Kind#LARGE_TEXT_WIDENING} (#9910); one that cannot hold every live
+ * value is a {@link Kind#NARROWING} (or a {@link Kind#FRACTION_NARROWING} when it drops only
+ * fraction digits). Anything else - the same capacity, a capacity the model does not declare, types
+ * of different families - is {@link Kind#NONE}, left to the rest of the alter path.
  *
  * @param kind the relation
  * @param live the live type, as a person reads it ({@code VARCHAR(20)})
@@ -46,7 +47,13 @@ record ColumnTypeChange(Kind kind, String live, String declared, String argument
          * The declared decimal keeps every digit left of the decimal point and drops only fraction digits:
          * it holds every live value that has no fraction beyond the declared scale.
          */
-        FRACTION_NARROWING
+        FRACTION_NARROWING,
+        /**
+         * The declared type is a large-text one ({@code CLOB}, {@code TEXT}) and the live column a bounded
+         * {@code VARCHAR} (#9910): applied where the database can widen in place, and otherwise kept as it
+         * is, as every character column was before.
+         */
+        LARGE_TEXT_WIDENING
     }
 
     /** The integer types by capacity, as {@link DataTypeUtils#getUnifiedDatabaseType} names them. */
@@ -59,10 +66,33 @@ record ColumnTypeChange(Kind kind, String live, String declared, String argument
     /** The model types created with a precision and scale the database keeps as a {@code DECIMAL}. */
     private static final Set<DataType> DECIMALS = Set.of(DataType.DECIMAL, DataType.NUMERIC);
 
+    /**
+     * The model types the database keeps as a large text: {@code CLOB}, or {@code TEXT} on PostgreSQL.
+     */
+    private static final Set<DataType> LARGE_TEXTS = Set.of(DataType.CLOB, DataType.NCLOB, DataType.CHARACTER_LARGE_OBJECT, DataType.TEXT);
+
+    /**
+     * The smallest size a database reports for a character column without a bound, which its driver
+     * reports as a {@code VARCHAR}: Snowflake reports its {@code CLOB} as {@code VARCHAR(16777216)}, H2
+     * creates a {@code TEXT} as a {@code VARCHAR} of 1 000 000 000, and PostgreSQL reports its
+     * {@code TEXT} as {@link Integer#MAX_VALUE}. Below it, a column is one a widening would grow.
+     */
+    private static final int UNBOUNDED = 16_777_216;
+
     /** A length, precision or scale the create path renders into the DDL as it is. */
     private static final Pattern DIGITS = Pattern.compile("\\d{1,9}");
 
     private static final ColumnTypeChange UNCHANGED = new ColumnTypeChange(Kind.NONE, "", "", "");
+
+    /**
+     * Whether a declared type is one the database keeps as a large text.
+     *
+     * @param type the declared type
+     * @return whether it is {@code CLOB}, {@code TEXT} or one of their synonyms
+     */
+    static boolean isLargeText(DataType type) {
+        return LARGE_TEXTS.contains(type);
+    }
 
     /**
      * Compares a live column with its declaration.
@@ -110,6 +140,12 @@ record ColumnTypeChange(Kind kind, String live, String declared, String argument
             String arguments = ISqlKeywords.OPEN + declaredPrecision + "," + declaredScale + ISqlKeywords.CLOSE;
             return new ColumnTypeChange(kind, DataType.DECIMAL + ISqlKeywords.OPEN + liveSize + "," + liveScale + ISqlKeywords.CLOSE,
                     DataType.DECIMAL + arguments, arguments);
+        }
+        if (DataType.VARCHAR.toString()
+                            .equals(unifiedLive)
+                && LARGE_TEXTS.contains(type) && liveSize > 0 && liveSize < UNBOUNDED) {
+            return new ColumnTypeChange(Kind.LARGE_TEXT_WIDENING, unifiedLive + ISqlKeywords.OPEN + liveSize + ISqlKeywords.CLOSE,
+                    type.toString(), "");
         }
         return UNCHANGED;
     }

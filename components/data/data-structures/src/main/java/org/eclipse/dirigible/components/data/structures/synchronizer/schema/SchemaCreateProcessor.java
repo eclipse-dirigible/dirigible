@@ -43,6 +43,8 @@ public class SchemaCreateProcessor {
      */
     public static void execute(SchemaPassConnection connection, Schema schemaModel) throws SQLException {
         RefusedStructures refused = new RefusedStructures();
+        // the views below create them again
+        SchemaViews.dropReadersOfLargeTextsToWiden(connection, schemaModel, schemaModel.getTables());
         createTables(connection, schemaModel, schemaModel.getTables(), refused);
         SchemaViews.recreate(connection, schemaModel, schemaModel.getViews(), refused);
         refused.throwIfAny(schemaModel);
@@ -64,13 +66,14 @@ public class SchemaCreateProcessor {
                                         .stream()
                                         .filter(table -> refusedBefore.contains(table.getName()))
                                         .toList();
+        List<View> dropped = SchemaViews.dropReadersOfLargeTextsToWiden(connection, schemaModel, tables);
         createTables(connection, schemaModel, tables, refused);
         boolean tableAccepted = tables.stream()
                                       .anyMatch(table -> !refused.contains(table.getName()));
         List<View> views = tableAccepted ? schemaModel.getViews()
                 : schemaModel.getViews()
                              .stream()
-                             .filter(view -> refusedBefore.contains(view.getName()))
+                             .filter(view -> refusedBefore.contains(view.getName()) || dropped.contains(view))
                              .toList();
         SchemaViews.retry(connection, schemaModel, views, refused);
         refused.throwIfAny(schemaModel);
@@ -88,7 +91,7 @@ public class SchemaCreateProcessor {
                         logger.warn(String.format("Table [%s] already exists during the create process, hence will be altered.",
                                 tableModel.getName()));
                     }
-                    TableAlterProcessor.execute(connection.get(), tableModel);
+                    TableAlterProcessor.execute(connection.get(), tableModel, true);
                 }
             } catch (SQLException | RuntimeException ex) {
                 logger.atLevel(refused.logLevel())

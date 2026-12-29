@@ -27,6 +27,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
+import org.eclipse.dirigible.components.initializers.definition.Definition;
+import org.eclipse.dirigible.components.initializers.definition.DefinitionService;
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
@@ -42,7 +44,8 @@ import io.restassured.response.Response;
 
 /**
  * The normalisation trace of an export ledger is a large-text column and keeps a trace of any
- * length (dirigible #9886).
+ * length (dirigible #9886), and a ledger whose column was already cut is widened back on the first
+ * pass after the upgrade (#9910).
  *
  * <p>
  * The intent declares the ledger's {@code Normalised} property a {@code CLOB}, but the generated
@@ -53,7 +56,9 @@ import io.restassured.response.Response;
  * <p>
  * The cut column of an installation from before the fix is simulated with an ALTER: the schema
  * update leaves a column alone once the mapping declares no length, so it does not widen it again
- * either - that repair is not part of this test.
+ * either. The schema's alter does (#9910): the first pass after the upgrade - simulated by giving
+ * the schema's definition the checksum a release before #9910 stored - widens it with its values,
+ * and the next run records its trace again.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class IntentExportLedgerTraceIT extends IntegrationTest {
@@ -104,6 +109,9 @@ class IntentExportLedgerTraceIT extends IntegrationTest {
     @Autowired
     private DataSourcesManager dataSourcesManager;
 
+    @Autowired
+    private DefinitionService definitionService;
+
     @Test
     void a_trace_longer_than_255_characters_is_recorded_and_a_run_that_cannot_be_recorded_still_records_why() throws Exception {
         writeProjectFile("app.intent", INTENT_YAML);
@@ -143,6 +151,42 @@ class IntentExportLedgerTraceIT extends IntegrationTest {
                          .length() > 0,
                 "the failed run says why: " + failed);
         assertNull(failed.get("Normalised"), "a failed run carries no trace of a file it did not deliver");
+
+        // The upgrade: the first pass parses the schema again, and its alter widens the cut column.
+        int kept = ((Number) failed.get("Id")).intValue();
+        storeChecksumOfAnEarlierRelease();
+        synchronizationProcessor.forceProcessSynchronizers();
+        assertLargeText("after the first pass after the upgrade");
+        assertEquals(String.valueOf(failed.get("ErrorMessage")), String.valueOf(ledgerRun(kept).get("ErrorMessage")),
+                "the widened column's table keeps its rows");
+
+        Map<String, Object> again = ledgerRun(Integer.parseInt(download(200).getHeader("X-Export-Run")));
+        assertEquals("SUCCEEDED", again.get("Outcome"));
+        assertTrue(String.valueOf(again.get("Normalised"))
+                         .length() > MAPPING_DEFAULT_LENGTH,
+                "the widened column records a trace longer than the cut: " + again);
+    }
+
+    /**
+     * Gives the project's schema definition the checksum a release before #9910 stored: the file's
+     * bytes, followed by the relation-index marker of #9488 when the schema declares a foreign key.
+     */
+    private void storeChecksumOfAnEarlierRelease() {
+        List<Definition> schemas = definitionService.getAll()
+                                                    .stream()
+                                                    .filter(definition -> definition.getLocation()
+                                                                                    .startsWith("/" + PROJECT + "/")
+                                                            && definition.getLocation()
+                                                                         .endsWith(".schema"))
+                                                    .toList();
+        assertEquals(1, schemas.size(), "the project publishes one schema: " + schemas);
+        Definition definition = schemas.get(0);
+        String content = new String(repository.getResource(IRepositoryStructure.PATH_REGISTRY_PUBLIC + definition.getLocation())
+                                              .getContent(),
+                StandardCharsets.UTF_8);
+        String asOf9488 = content.contains("\"foreignKey\"") ? content + "\nrelation-indexes:1" : content;
+        definition.updateChecksum(asOf9488.getBytes(StandardCharsets.UTF_8));
+        definitionService.save(definition);
     }
 
     private void assertLargeText(String when) throws Exception {
