@@ -310,11 +310,20 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       classes: ${{ steps.select.outputs.classes }}
+      postgresql: ${{ steps.select.outputs.postgresql }}
     steps:
       # The pull_request checkout is the merge commit: its first parent is the base branch.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 2
+
+      - name: Install NodeJS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+
+      - name: Test the selection script
+        run: node --test .github/scripts/changed-its.test.mjs
 
       - name: Select the integration tests this PR adds or changes
         id: select
@@ -329,15 +338,23 @@ jobs:
               | while read -r name; do find "$root/java" -name "$name.java"; done
           } | sort -u > changed-its.txt
           classes=""
+          files=()
           while read -r file; do
             [ -f "$file" ] || continue
             # upgrade and perf have their own jobs (they pull a release image, need a sized database)
             if grep -qE '@Tag\("(upgrade|perf)"\)' "$file"; then continue; fi
             if grep -qE '^(public )?abstract class ' "$file"; then continue; fi
             classes="${classes:+$classes,}$(basename "$file" .java)"
+            files+=("$file")
           done < changed-its.txt
+          # Only a class that boots the application writes to PostgreSQL, and the PostgreSQL leg
+          # asserts that something was written (#7249); the others run on H2 only (#10012).
+          postgresql=""
+          if [ "${#files[@]}" -gt 0 ]; then postgresql=$(node .github/scripts/changed-its.mjs "${files[@]}"); fi
           echo "classes=$classes" >> "$GITHUB_OUTPUT"
+          echo "postgresql=$postgresql" >> "$GITHUB_OUTPUT"
           echo "Selected: ${classes:-none}"
+          echo "On PostgreSQL too: ${postgresql:-none}"
 
   changed-its:
     # No name: the default is already "changed-its (h2)" / "changed-its (postgresql)", and a name
@@ -355,7 +372,9 @@ jobs:
       POSTGRES_SYSTEM_DB: systemdb
       POSTGRES_USER: testuser
       POSTGRES_PASS: testpass
-      IT_CLASSES: ${{ needs.changed-its-select.outputs.classes }}
+      # The PostgreSQL leg runs only the classes that boot the application (#10012); on H2 the
+      # list is never empty, since the job runs only when it is not.
+      IT_CLASSES: ${{ matrix.database == 'h2' && needs.changed-its-select.outputs.classes || needs.changed-its-select.outputs.postgresql }}
     # A matrix leg cannot leave a service out, so the H2 leg starts a PostgreSQL it never uses.
     services:
       postgres:
@@ -372,11 +391,19 @@ jobs:
           --health-timeout 5s
           --health-retries 5
     steps:
+      # A class that never boots the application writes nothing to PostgreSQL and has nothing to
+      # prove there (#10012), so a PostgreSQL leg left with no class says so and runs no step.
+      - name: Nothing to run on PostgreSQL
+        if: env.IT_CLASSES == ''
+        run: echo "::notice::None of the changed ITs (${{ needs.changed-its-select.outputs.classes }}) boots the application - they ran on H2 only (#10012)"
+
       - uses: actions/checkout@v4
+        if: env.IT_CLASSES != ''
         with:
           fetch-depth: 0
 
       - name: Cache local Maven repository
+        if: env.IT_CLASSES != ''
         uses: actions/cache@v4
         with:
           path: ~/.m2/repository
@@ -384,6 +411,7 @@ jobs:
           restore-keys: ${{ runner.os }}-maven-
 
       - name: Set up JDK Corretto 25
+        if: env.IT_CLASSES != ''
         uses: actions/setup-java@v4
         with:
           distribution: 'corretto'
@@ -391,14 +419,17 @@ jobs:
           architecture: x64
 
       - name: Install NodeJS
+        if: env.IT_CLASSES != ''
         uses: actions/setup-node@v4
         with:
           node-version: 22.x
 
       - name: Install TypeScript and esbuild
+        if: env.IT_CLASSES != ''
         run: npm install -g typescript@5.9.3 esbuild
 
       - name: Install ttyd
+        if: env.IT_CLASSES != ''
         uses: ./.github/actions/install-ttyd
 
       - name: Changed integration tests (H2)
@@ -406,13 +437,13 @@ jobs:
         run: mvn clean install -P integration-tests -Dit.test="$IT_CLASSES" -Dit.failIfNoSpecifiedTests=false
 
       - name: Create the SystemDB database
-        if: matrix.database == 'postgresql'
+        if: matrix.database == 'postgresql' && env.IT_CLASSES != ''
         run: PGPASSWORD=${{ env.POSTGRES_PASS }} psql -h localhost -U ${{ env.POSTGRES_USER }} -d ${{ env.POSTGRES_DB }} -c 'CREATE DATABASE ${{ env.POSTGRES_SYSTEM_DB }}'
 
       # env: before run:, and the run: refuses to start without it - see the PostgreSQL legs of
       # build.yml (#7249).
       - name: Changed integration tests (PostgreSQL)
-        if: matrix.database == 'postgresql'
+        if: matrix.database == 'postgresql' && env.IT_CLASSES != ''
         env:
           DIRIGIBLE_DATASOURCE_DEFAULT_DRIVER: org.postgresql.Driver
           DIRIGIBLE_DATASOURCE_DEFAULT_URL: jdbc:postgresql://localhost:5432/${{ env.POSTGRES_DB }}
@@ -431,7 +462,7 @@ jobs:
 
       - name: Upload integration test reports
         uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && env.IT_CLASSES != ''
         with:
           retention-days: 3
           name: failsafe-reports-changed-its-${{ matrix.database }}-${{ github.run_attempt }}
@@ -443,6 +474,7 @@ jobs:
       # Every selected class must have left a report: a name that matched nothing passes Maven
       # (failIfNoSpecifiedTests is off for the modules without ITs) and would be a silent skip.
       - name: Assert the changed integration tests ran
+        if: env.IT_CLASSES != ''
         run: |
           missing=0
           for class in $(echo "$IT_CLASSES" | tr ',' ' '); do
@@ -464,7 +496,7 @@ jobs:
 
       - name: Upload selenide screenshots
         uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && env.IT_CLASSES != ''
         with:
           retention-days: 3
           name: selenide-screenshots-changed-its-${{ matrix.database }}-${{ github.run_attempt }}
