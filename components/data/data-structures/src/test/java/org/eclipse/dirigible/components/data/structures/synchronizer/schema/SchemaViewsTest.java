@@ -159,7 +159,7 @@ class SchemaViewsTest {
 
     private void retry(Schema schema) throws SQLException {
         try (SchemaPassConnection connection = new SchemaPassConnection(dataSource)) {
-            SchemaCreateProcessor.retry(connection, schema, Set.of("CITIES"));
+            SchemaCreateProcessor.retry(connection, schema, Set.of("CITIES"), name -> false);
         }
     }
 
@@ -174,13 +174,13 @@ class SchemaViewsTest {
 
     private void update(Schema schema) throws SQLException {
         try (SchemaPassConnection connection = new SchemaPassConnection(dataSource)) {
-            SchemaUpdateProcessor.execute(connection, schema);
+            SchemaUpdateProcessor.execute(connection, schema, name -> false);
         }
     }
 
     private void create(Schema schema) throws SQLException {
         try (SchemaPassConnection connection = new SchemaPassConnection(dataSource)) {
-            SchemaCreateProcessor.execute(connection, schema);
+            SchemaCreateProcessor.execute(connection, schema, name -> false);
         }
     }
 

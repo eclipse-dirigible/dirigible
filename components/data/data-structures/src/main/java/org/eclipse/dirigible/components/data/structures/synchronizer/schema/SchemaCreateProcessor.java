@@ -12,6 +12,7 @@ package org.eclipse.dirigible.components.data.structures.synchronizer.schema;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
 
 import org.eclipse.dirigible.components.data.structures.domain.Schema;
 import org.eclipse.dirigible.components.data.structures.domain.Table;
@@ -39,11 +40,13 @@ public class SchemaCreateProcessor {
      *
      * @param connection the connection of the schema pass
      * @param schemaModel the schema model
+     * @param declaredViews whether a file declares a view of that name in the schema's data source
+     *        (#9875)
      * @throws SQLException naming the refused tables, or when no connection can be acquired
      */
-    public static void execute(SchemaPassConnection connection, Schema schemaModel) throws SQLException {
+    public static void execute(SchemaPassConnection connection, Schema schemaModel, Predicate<String> declaredViews) throws SQLException {
         RefusedStructures refused = new RefusedStructures();
-        createTables(connection, schemaModel, schemaModel.getTables(), refused);
+        createTables(connection, schemaModel, schemaModel.getTables(), refused, declaredViews);
         SchemaViews.recreate(connection, schemaModel, schemaModel.getViews(), refused);
         refused.throwIfAny(schemaModel);
     }
@@ -56,15 +59,18 @@ public class SchemaCreateProcessor {
      * @param connection the connection of the schema pass
      * @param schemaModel the schema model
      * @param refusedBefore the names of the refused tables and views
+     * @param declaredViews whether a file declares a view of that name in the schema's data source
+     *        (#9875)
      * @throws SQLException naming what is refused again, or when no connection can be acquired
      */
-    public static void retry(SchemaPassConnection connection, Schema schemaModel, Set<String> refusedBefore) throws SQLException {
+    public static void retry(SchemaPassConnection connection, Schema schemaModel, Set<String> refusedBefore,
+            Predicate<String> declaredViews) throws SQLException {
         RefusedStructures refused = new RefusedStructures(Level.DEBUG);
         List<Table> tables = schemaModel.getTables()
                                         .stream()
                                         .filter(table -> refusedBefore.contains(table.getName()))
                                         .toList();
-        createTables(connection, schemaModel, tables, refused);
+        createTables(connection, schemaModel, tables, refused, declaredViews);
         boolean tableAccepted = tables.stream()
                                       .anyMatch(table -> !refused.contains(table.getName()));
         List<View> views = tableAccepted ? schemaModel.getViews()
@@ -76,8 +82,8 @@ public class SchemaCreateProcessor {
         refused.throwIfAny(schemaModel);
     }
 
-    private static void createTables(SchemaPassConnection connection, Schema schemaModel, List<Table> tables, RefusedStructures refused)
-            throws SQLException {
+    private static void createTables(SchemaPassConnection connection, Schema schemaModel, List<Table> tables, RefusedStructures refused,
+            Predicate<String> declaredViews) throws SQLException {
         for (Table tableModel : tables) {
             try {
                 if (!SqlFactory.getNative(connection.get())
@@ -88,7 +94,7 @@ public class SchemaCreateProcessor {
                         logger.warn(String.format("Table [%s] already exists during the create process, hence will be altered.",
                                 tableModel.getName()));
                     }
-                    TableAlterProcessor.execute(connection.get(), tableModel);
+                    TableAlterProcessor.execute(connection.get(), tableModel, declaredViews);
                 }
             } catch (SQLException | RuntimeException ex) {
                 logger.atLevel(refused.logLevel())

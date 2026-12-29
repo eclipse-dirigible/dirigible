@@ -27,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.base.readiness.PlatformReadiness;
@@ -70,6 +71,14 @@ public class TableAlterProcessor {
             + " this database cannot widen a column in place; widen it with a migration";
 
     /**
+     * A type change views read through, some of which no file declares (#9875): the column, the table,
+     * both types, the artefact, those views.
+     */
+    private static final String READ_BY_UNDECLARED_VIEWS = "Column [%s] of table [%s] is %s in the database and is declared %s by [%s] -"
+            + " views %s read it and no file declares them, so they cannot be created again after the change. Drop them, or"
+            + " declare them in a .view or .schema file";
+
+    /**
      * The tables, by {@link #tableIdentity}, whose declared unique keys, checks and plain indexes this
      * process saw holding - the ones {@link #retryConstraints} has nothing to attempt on (#8317, #8794,
      * #9488).
@@ -83,7 +92,7 @@ public class TableAlterProcessor {
     // $NON-NLS-1$
 
     /**
-     * Execute the corresponding statement.
+     * Execute the corresponding statement, as if no file declared a view.
      *
      * @param connection the connection
      * @param tableModel the table model
@@ -92,6 +101,22 @@ public class TableAlterProcessor {
      *         were applied (#9274)
      */
     public static void execute(Connection connection, Table tableModel) throws SQLException {
+        execute(connection, tableModel, name -> false);
+    }
+
+    /**
+     * Execute the corresponding statement.
+     *
+     * @param connection the connection
+     * @param tableModel the table model
+     * @param declaredViews whether a file declares a view of that name in the connection's data source:
+     *        such a view that reads a column whose type changes is dropped and created again around the
+     *        change (#9875)
+     * @throws SQLException when the database refuses a change, or naming every column whose declared
+     *         type is narrower than the live one, or that views no file declares read - those are
+     *         refused after the table's other changes were applied (#9274)
+     */
+    public static void execute(Connection connection, Table tableModel, Predicate<String> declaredViews) throws SQLException {
         String tableName = "\"" + tableModel.getName() + "\"";
 
         logger.info("Processing Alter Table: " + tableName);
@@ -206,7 +231,8 @@ public class TableAlterProcessor {
                 ColumnTypeChange typeChange = ColumnTypeChange.of(typeFromMetadata, liveSize.size(), liveSize.scale(), type, length,
                         columnModel.getPrecision(), scale);
                 if (typeChange.kind() != ColumnTypeChange.Kind.NONE) {
-                    String refusal = changeColumnType(connection, tableModel, liveNames.get(nameOriginalCanonical), type, typeChange);
+                    String refusal =
+                            changeColumnType(connection, tableModel, liveNames.get(nameOriginalCanonical), type, typeChange, declaredViews);
                     if (refusal != null) {
                         refusedTypeChanges.add(refusal);
                     }
@@ -259,11 +285,12 @@ public class TableAlterProcessor {
      * @param column the live column name
      * @param type the declared type
      * @param change how the declared type relates to the live one
+     * @param declaredViews whether a file declares a view of that name
      * @return the refusal, naming the table and the column, or {@code null} when the column was widened
      * @throws SQLException when the database refuses the widening
      */
-    private static String changeColumnType(Connection connection, Table tableModel, String column, DataType type, ColumnTypeChange change)
-            throws SQLException {
+    private static String changeColumnType(Connection connection, Table tableModel, String column, DataType type, ColumnTypeChange change,
+            Predicate<String> declaredViews) throws SQLException {
         String table = DatabaseNameNormalizer.normalizeTableName(tableModel.getName());
         if (change.kind() == ColumnTypeChange.Kind.NARROWING
                 || (change.kind() == ColumnTypeChange.Kind.FRACTION_NARROWING && holdsFractions(connection, table, column, change))) {
@@ -274,9 +301,15 @@ public class TableAlterProcessor {
         if (sql == null) {
             return String.format(WIDENING_UNSUPPORTED, column, table, change.live(), change.declared(), tableModel.getLocation());
         }
+        ColumnViews views = ColumnViews.reading(connection, table, column, declaredViews);
+        if (!views.undeclared()
+                  .isEmpty()) {
+            return String.format(READ_BY_UNDECLARED_VIEWS, column, table, change.live(), change.declared(), tableModel.getLocation(),
+                    views.undeclared());
+        }
         logger.info("Widening column [{}] of table [{}] from [{}] to [{}], declared by [{}]", column, table, change.live(),
                 change.declared(), tableModel.getLocation());
-        executeStatement(connection, sql);
+        views.change(connection, sql);
         return null;
     }
 
@@ -520,7 +553,7 @@ public class TableAlterProcessor {
      * @param sql the statement
      * @throws SQLException when the database refuses it
      */
-    private static void executeStatement(Connection connection, String sql) throws SQLException {
+    static void executeStatement(Connection connection, String sql) throws SQLException {
         logger.info(sql);
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             statement.executeUpdate();

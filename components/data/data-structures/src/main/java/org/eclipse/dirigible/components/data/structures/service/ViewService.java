@@ -9,6 +9,7 @@
  */
 package org.eclipse.dirigible.components.data.structures.service;
 
+import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.base.artefact.BaseArtefactService;
 import org.eclipse.dirigible.components.data.structures.domain.View;
 import org.eclipse.dirigible.components.data.structures.repository.ViewRepository;
@@ -23,6 +24,9 @@ import java.util.List;
 @Service
 @Transactional
 public class ViewService extends BaseArtefactService<View, Long> {
+
+    /** The name of the default data source unless one is configured, which a schema may still name. */
+    private static final String DEFAULT_DATA_SOURCE = "DefaultDB";
 
     private final ViewRepository repository;
 
@@ -56,6 +60,32 @@ public class ViewService extends BaseArtefactService<View, Long> {
      */
     public List<View> findRetired(String location, String dataSource) {
         return repository.findByLocationAndRetiredFromAndSchemaReferenceIsNull(location, dataSource);
+    }
+
+    /**
+     * Whether a file declares a view of exactly that name in a data source: a {@code .view} file's
+     * views are in the default one, a {@code .schema} file's in the one the schema names.
+     *
+     * @param name the name of the view in the database
+     * @param dataSource the name of the data source, empty or null for the default one
+     * @return true, if a file declares it there
+     */
+    public boolean isDeclared(String name, String dataSource) {
+        return repository.findByNameAndRetiredFromIsNull(name)
+                         .stream()
+                         .map(view -> view.getSchemaReference() == null ? null
+                                 : view.getSchemaReference()
+                                       .getDatasource())
+                         .anyMatch(declared -> isDefault(dataSource) ? isDefault(declared) : dataSource.equals(declared));
+    }
+
+    /**
+     * The default data source has its configured name, or none, or its name before it was configured.
+     */
+    private static boolean isDefault(String dataSource) {
+        return dataSource == null || dataSource.isBlank() || DEFAULT_DATA_SOURCE.equals(dataSource)
+                || DirigibleConfig.DEFAULT_DATA_SOURCE_NAME.getStringValue()
+                                                           .equals(dataSource);
     }
 
 }

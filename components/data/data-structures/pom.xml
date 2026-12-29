@@ -41,7 +41,20 @@
 	    	<groupId>org.eclipse.dirigible</groupId>
 			<artifactId>dirigible-database-sql-h2</artifactId>
     	</dependency>
-    	
+
+    	<!-- ColumnViewsPostgreSqlContainerTest, tagged "testcontainers": it runs under that profile, not on every build -->
+    	<dependency>
+	    	<groupId>org.eclipse.dirigible</groupId>
+			<artifactId>dirigible-database-sql-postgres</artifactId>
+			<scope>test</scope>
+    	</dependency>
+    	<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers</artifactId>
+			<version>${testcontainers.version}</version>
+			<scope>test</scope>
+		</dependency>
+
     </dependencies>
 
 	<properties>

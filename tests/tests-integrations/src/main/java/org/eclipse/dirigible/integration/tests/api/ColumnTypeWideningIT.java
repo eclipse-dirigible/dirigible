@@ -23,6 +23,7 @@ import org.eclipse.dirigible.components.base.artefact.ArtefactLifecycle;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.data.structures.domain.Schema;
 import org.eclipse.dirigible.components.data.structures.service.SchemaService;
+import org.eclipse.dirigible.components.data.structures.service.TableService;
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
@@ -49,11 +50,21 @@ class ColumnTypeWideningIT extends IntegrationTest {
 
     private static final String CODES_LOCATION = "/column-widening-it-codes/codes.schema";
 
+    private static final String STOCK_LOCATION = "/column-widening-it-stock/stock.schema";
+
+    private static final String LOTS_LOCATION = "/column-widening-it-lots/lots.table";
+
+    private static final String LOTS_VIEW_LOCATION = "/column-widening-it-lots/lots.view";
+
     private static final String CITY_TABLE = "WIDENING_CITY";
 
     private static final String CUSTOMER_TABLE = "WIDENING_CUSTOMER";
 
     private static final String CODE_TABLE = "WIDENING_CODE";
+
+    private static final String STOCK_TABLE = "WIDENING_STOCK";
+
+    private static final String LOT_TABLE = "WIDENING_LOT";
 
     private static final long BERLIN = 276011000000L;
 
@@ -77,6 +88,9 @@ class ColumnTypeWideningIT extends IntegrationTest {
 
     @Autowired
     private SchemaService schemaService;
+
+    @Autowired
+    private TableService tableService;
 
     @BeforeAll
     static void shortenTheInPassRetry() {
@@ -146,6 +160,80 @@ class ColumnTypeWideningIT extends IntegrationTest {
                                                         .isEqualTo(Types.BIGINT);
         assertThat(longValue("SELECT \"CODE_VALUE\" FROM \"" + CODE_TABLE + "\" WHERE \"CODE_ID\" = 1")).as("and its value")
                                                                                                         .isEqualTo(BERLIN);
+    }
+
+    /**
+     * PostgreSQL refuses to change the type of a column a view reads (#9875): the view a schema
+     * declares, and the view of a {@code .view} file reading a {@code .table}, are dropped and created
+     * again around the widening, and read a value past the INTEGER range afterwards. H2 widens the
+     * column under them by itself.
+     */
+    @Test
+    void theDeclaredViewsReadingAWidenedColumnAreCreatedAgain() throws Exception {
+        write(STOCK_LOCATION, stockSchema("INTEGER"));
+        write(LOTS_LOCATION, lotsTable("INTEGER"));
+        write(LOTS_VIEW_LOCATION,
+                """
+                        { "name": "WIDENING_LOT_TOTAL", "type": "VIEW", "query": "SELECT SUM(\\"LOT_QTY\\") AS \\"TOTAL\\" FROM \\"WIDENING_LOT\\"" }
+                        """);
+        synchronizationProcessor.forceProcessSynchronizers();
+        execute("INSERT INTO \"" + STOCK_TABLE + "\" VALUES (1, 5)");
+        execute("INSERT INTO \"" + LOT_TABLE + "\" VALUES (1, 5)");
+
+        write(STOCK_LOCATION, stockSchema("BIGINT"));
+        write(LOTS_LOCATION, lotsTable("BIGINT"));
+        synchronizationProcessor.forceProcessSynchronizers();
+
+        assertSettled(STOCK_LOCATION);
+        assertThat(tableService.findByLocation(LOTS_LOCATION)).singleElement()
+                                                              .satisfies(table -> assertThat(
+                                                                      table.getLifecycle()).as("%s settles: %s", LOTS_LOCATION,
+                                                                              table.getError())
+                                                                                           .isIn(ArtefactLifecycle.CREATED,
+                                                                                                   ArtefactLifecycle.UPDATED));
+        assertThat(columnType(STOCK_TABLE, "STOCK_QTY")).isEqualTo(Types.BIGINT);
+        assertThat(columnType(LOT_TABLE, "LOT_QTY")).isEqualTo(Types.BIGINT);
+        execute("INSERT INTO \"" + STOCK_TABLE + "\" VALUES (2, " + BERLIN + ")");
+        execute("INSERT INTO \"" + LOT_TABLE + "\" VALUES (2, " + BERLIN + ")");
+        assertThat(longValue("SELECT \"STOCK_QTY\" FROM \"WIDENING_STOCK_VIEW\" WHERE \"STOCK_ID\" = 2")).isEqualTo(BERLIN);
+        assertThat(longValue("SELECT \"TOTAL\" FROM \"WIDENING_LOT_TOTAL\"")).isEqualTo(BERLIN + 5);
+    }
+
+    private static String stockSchema(String quantityType) {
+        return """
+                {
+                    "schema": {
+                        "structures": [
+                            {
+                                "name": "WIDENING_STOCK",
+                                "type": "TABLE",
+                                "columns": [
+                                    { "type": "INTEGER", "primaryKey": true, "name": "STOCK_ID" },
+                                    { "type": "%s", "nullable": true, "name": "STOCK_QTY" }
+                                ]
+                            },
+                            {
+                                "name": "WIDENING_STOCK_VIEW",
+                                "type": "VIEW",
+                                "columns": [ { "query": "SELECT \\"STOCK_ID\\", \\"STOCK_QTY\\" FROM \\"WIDENING_STOCK\\"" } ]
+                            }
+                        ]
+                    }
+                }
+                """.formatted(quantityType);
+    }
+
+    private static String lotsTable(String quantityType) {
+        return """
+                {
+                    "name": "WIDENING_LOT",
+                    "type": "TABLE",
+                    "columns": [
+                        { "type": "INTEGER", "primaryKey": true, "nullable": false, "name": "LOT_ID" },
+                        { "type": "%s", "nullable": true, "name": "LOT_QTY" }
+                    ]
+                }
+                """.formatted(quantityType);
     }
 
     private static String citiesSchema(String keyType) {
@@ -265,7 +353,8 @@ class ColumnTypeWideningIT extends IntegrationTest {
 
     @AfterEach
     void cleanup() throws Exception {
-        for (String location : List.of(CUSTOMERS_LOCATION, CITIES_LOCATION, CODES_LOCATION)) {
+        for (String location : List.of(CUSTOMERS_LOCATION, CITIES_LOCATION, CODES_LOCATION, STOCK_LOCATION, LOTS_VIEW_LOCATION,
+                LOTS_LOCATION)) {
             String path = IRepositoryStructure.PATH_REGISTRY_PUBLIC + location;
             if (repository.hasResource(path)) {
                 repository.removeResource(path);
@@ -276,5 +365,9 @@ class ColumnTypeWideningIT extends IntegrationTest {
         execute("DROP TABLE IF EXISTS \"" + CUSTOMER_TABLE + "\"");
         execute("DROP TABLE IF EXISTS \"" + CITY_TABLE + "\"");
         execute("DROP TABLE IF EXISTS \"" + CODE_TABLE + "\"");
+        execute("DROP VIEW IF EXISTS \"WIDENING_STOCK_VIEW\"");
+        execute("DROP VIEW IF EXISTS \"WIDENING_LOT_TOTAL\"");
+        execute("DROP TABLE IF EXISTS \"" + STOCK_TABLE + "\"");
+        execute("DROP TABLE IF EXISTS \"" + LOT_TABLE + "\"");
     }
 }

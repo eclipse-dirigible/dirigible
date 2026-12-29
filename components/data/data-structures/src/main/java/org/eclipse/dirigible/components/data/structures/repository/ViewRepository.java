@@ -53,4 +53,12 @@ public interface ViewRepository extends ArtefactRepository<View, Long> {
      * @return the views
      */
     List<View> findByLocationAndRetiredFromAndSchemaReferenceIsNull(String location, String dataSource);
+
+    /**
+     * The views of exactly that name their files declare.
+     *
+     * @param name the name
+     * @return the views
+     */
+    List<View> findByNameAndRetiredFromIsNull(String name);
 }

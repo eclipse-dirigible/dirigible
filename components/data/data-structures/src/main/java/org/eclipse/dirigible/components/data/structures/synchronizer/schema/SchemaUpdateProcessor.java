@@ -10,6 +10,7 @@
 package org.eclipse.dirigible.components.data.structures.synchronizer.schema;
 
 import java.sql.SQLException;
+import java.util.function.Predicate;
 
 import org.eclipse.dirigible.components.data.structures.domain.Schema;
 import org.eclipse.dirigible.components.data.structures.domain.Table;
@@ -36,9 +37,11 @@ public class SchemaUpdateProcessor {
      *
      * @param connection the connection of the schema pass
      * @param schemaModel the schema model
+     * @param declaredViews whether a file declares a view of that name in the schema's data source
+     *        (#9875)
      * @throws SQLException naming the refused tables, or when no connection can be acquired
      */
-    public static void execute(SchemaPassConnection connection, Schema schemaModel) throws SQLException {
+    public static void execute(SchemaPassConnection connection, Schema schemaModel, Predicate<String> declaredViews) throws SQLException {
         RefusedStructures refused = new RefusedStructures();
 
         for (Table tableModel : schemaModel.getTables()) {
@@ -47,7 +50,7 @@ public class SchemaUpdateProcessor {
                                .existsTable(connection.get(), tableModel.getName())) {
                     TableCreateProcessor.execute(connection.get(), tableModel, true);
                 } else {
-                    TableAlterProcessor.execute(connection.get(), tableModel);
+                    TableAlterProcessor.execute(connection.get(), tableModel, declaredViews);
                 }
             } catch (SQLException | RuntimeException e) {
                 logger.error("Failed to create or alter table [{}] of schema [{}]", tableModel.getName(), schemaModel.getName(), e);
