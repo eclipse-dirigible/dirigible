@@ -14,7 +14,6 @@ import java.util.Set;
 
 import org.eclipse.dirigible.components.engine.bpm.flowable.config.RunsWhileTenantSuspended;
 import org.flowable.engine.ProcessEngine;
-import org.flowable.engine.runtime.ProcessInstance;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Component;
 
@@ -40,16 +39,10 @@ class TenantExportRunsWhileSuspended implements RunsWhileTenantSuspended {
     public Set<String> processInstanceIds(String tenantId) {
         Set<String> instanceIds = new HashSet<>();
         for (TenantExport export : exports.findByTenantIdOrderByRequestedAtDescIdDesc(tenantId)) {
-            String processInstanceId = export.getProcessInstanceId();
-            if (!export.isActive() || export.getProfile() != TenantExportProfile.COMPLETE || processInstanceId == null) {
-                continue;
-            }
-            instanceIds.add(processInstanceId);
-            for (ProcessInstance called : processEngine.getRuntimeService()
-                                                       .createProcessInstanceQuery()
-                                                       .superProcessInstanceId(processInstanceId)
-                                                       .list()) {
-                instanceIds.add(called.getId());
+            if (export.isActive() && export.getProfile() == TenantExportProfile.COMPLETE) {
+                // the instance id is saved after the start; a suspension may ask in between (#9877)
+                instanceIds.addAll(RunsWhileTenantSuspended.started(processEngine, tenantId, export.getProcessInstanceId(),
+                        TenantExportProcess.KEY, String.valueOf(export.getId())));
             }
         }
         return instanceIds;

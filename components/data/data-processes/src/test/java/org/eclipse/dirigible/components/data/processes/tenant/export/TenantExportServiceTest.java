@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -34,15 +35,20 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import org.eclipse.dirigible.components.base.callable.CallableResultAndException;
 import org.eclipse.dirigible.components.base.refusal.Refusal;
 import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.base.tenant.TenantNotFoundException;
+import org.eclipse.dirigible.components.engine.bpm.flowable.service.BpmService;
+import org.flowable.engine.ProcessEngine;
+import org.flowable.engine.impl.cfg.StandaloneInMemProcessEngineConfiguration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -562,6 +568,53 @@ class TenantExportServiceTest {
         when(archives.manifest(export.getId())).thenReturn(Optional.of("{}"));
 
         assertEquals(Optional.of("{}"), service.manifest(rows.get(export.getId())));
+    }
+
+    /**
+     * A complete export is named to the suspension from the moment its process has started: a suspend
+     * that asks between the start and the save of the instance's id leaves it running (#9877). A real
+     * in-memory Flowable runs the real {@code export-tenant} process, and another tenant has an export
+     * with the same id.
+     */
+    @Test
+    void aCompleteExportIsNamedToTheSuspensionBeforeItsInstanceIdIsSaved() {
+        StandaloneInMemProcessEngineConfiguration configuration = new StandaloneInMemProcessEngineConfiguration();
+        configuration.setJdbcUrl("jdbc:h2:mem:tenant-export-start-test;DB_CLOSE_DELAY=-1");
+        ProcessEngine engine = configuration.buildProcessEngine();
+        try {
+            for (String tenantId : List.of(ACME, GLOBEX)) {
+                engine.getRepositoryService()
+                      .createDeployment()
+                      .addClasspathResource("system-processes/export-tenant.bpmn")
+                      .tenantId(tenantId)
+                      .deploy();
+            }
+            engine.getRuntimeService()
+                  .startProcessInstanceByKeyAndTenantId(TenantExportProcess.KEY, "1", GLOBEX);
+            TenantExportRunsWhileSuspended exemption = new TenantExportRunsWhileSuspended(exports, engine);
+            Set<String> namedMeanwhile = new HashSet<>();
+            BpmService bpmService = mock(BpmService.class);
+            when(bpmService.startProcess(anyString(), anyString(), anyMap())).thenAnswer(invocation -> {
+                String started = engine.getRuntimeService()
+                                       .startProcessInstanceByKeyAndTenantId(invocation.getArgument(0), invocation.getArgument(1),
+                                               invocation.getArgument(2), ACME)
+                                       .getId();
+                // the suspension asks now: the process has started, and the export has not saved its id
+                assertNull(rows.get(1L)
+                               .getProcessInstanceId());
+                namedMeanwhile.addAll(exemption.processInstanceIds(ACME));
+                return started;
+            });
+            service = new TenantExportService(exports, new TenantExportProcess(bpmService, engine), archives, tenantContext,
+                    mock(PlatformTransactionManager.class), () -> now);
+
+            TenantExport export = service.requestComplete(ACME, "provisioner");
+
+            assertNotNull(export.getProcessInstanceId());
+            assertEquals(Set.of(export.getProcessInstanceId()), namedMeanwhile);
+        } finally {
+            engine.close();
+        }
     }
 
     private static HttpStatus refusal(Executable call) {
