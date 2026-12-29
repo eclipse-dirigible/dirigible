@@ -994,6 +994,16 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                 relations:
                   - { name: Rfq, kind: manyToOne, to: Rfq, composition: true, required: true }
 
+              # #9984: the expire runtime scenario on a task with no other boundary timer. On the Rfq a
+              # past validUntil and the PT2S timeout are both due at once, and the job executor may run
+              # either first.
+              - name: Bid
+                fields:
+                  - { name: id,         type: integer, primaryKey: true, generated: true }
+                  - { name: title,      type: string, length: 200 }
+                  - { name: state,      type: string, length: 20 }
+                  - { name: validUntil, type: date }
+
               # #8106: an event that arrives after the user task completed but before the wait
               # subscribed is kept and resumes the wait once armed; one that arrived while the task was
               # still open is not an answer to the wait after it.
@@ -1587,6 +1597,20 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                           - { name: markExpired, kind: serviceTask, args: { setField: state, value: EXPIRED, next: end } }
                           - { name: awaitReply,  kind: wait, args: { onCreate: RfqReply, via: Rfq, when: "internal == false", next: markReplied } }
                           - { name: markReplied, kind: serviceTask, args: { setField: state, value: REPLIED, next: end } }
+                          - { name: end, kind: end }
+
+                      # #9984: expire as the only boundary timer of its task, so a past validUntil has one
+                      # outcome.
+                      - name: BidFlow
+                        trigger: { onCreate: Bid }
+                        steps:
+                          - name: vet
+                            kind: userTask
+                            args:
+                              assignee: reviewer
+                              expire: { until: validUntil, then: markExpired }
+                              next: end
+                          - { name: markExpired, kind: serviceTask, args: { setField: state, value: EXPIRED, next: end } }
                           - { name: end, kind: end }
 
                       # #8106: the PT3S pause is the window between the user task and the wait - an
@@ -10101,7 +10125,7 @@ class IntentEmissionCoverageIT extends IntegrationTest {
     /**
      * BPM events wave 1, at the outermost layer: the PT2S timeout fires while the review task stays
      * claimable (non-cancelling); the parked wait ignores a guarded-out (internal) reply and resumes on
-     * a matching one; and a past validity date withdraws the review task (cancelling expire). Every
+     * a matching one; and a past validity date withdraws a bid's vet task (cancelling expire). Every
      * assertion reads the state the boundary/wait BRANCH wrote - reachable only through the real
      * Flowable timer jobs and message correlation.
      */
@@ -10188,24 +10212,27 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                  .body("State", equalTo("REPLIED")),
                 180);
 
-        // Scenario B: the validity date already passed - the cancelling expire withdraws the review
-        // task (the date the loader re-read at task entry) and the flow continues at markExpired.
-        AtomicInteger rfqB = new AtomicInteger();
-        restAssuredExecutor.execute(() -> rfqB.set(given().contentType("application/json")
-                                                          .body("{\"Title\":\"quote B\",\"ValidUntil\":\"2020-01-01\"}")
-                                                          .when()
-                                                          .post(rfqApi)
-                                                          .then()
-                                                          .statusCode(200)
-                                                          .extract()
-                                                          .path("Id")));
+        // Scenario B: the validity date already passed - the cancelling expire withdraws the vet task
+        // (the date the loader re-read at task entry) and the flow continues at markExpired. It runs on
+        // a Bid, whose task has no other boundary timer (#9984): on an Rfq the PT2S timeout is due as
+        // well, and which of the two the job executor runs first is not promised.
+        String bidApi = API + "/bid/BidController";
+        AtomicInteger bid = new AtomicInteger();
+        restAssuredExecutor.execute(() -> bid.set(given().contentType("application/json")
+                                                         .body("{\"Title\":\"quote B\",\"ValidUntil\":\"2020-01-01\"}")
+                                                         .when()
+                                                         .post(bidApi)
+                                                         .then()
+                                                         .statusCode(200)
+                                                         .extract()
+                                                         .path("Id")));
         restAssuredExecutor.execute(() -> given().when()
-                                                 .get(rfqApi + "/" + rfqB.get())
+                                                 .get(bidApi + "/" + bid.get())
                                                  .then()
                                                  .statusCode(200)
                                                  .body("State", equalTo("EXPIRED")),
                 180);
-        // The cancelled review task is gone - no Review task remains in the inbox.
+        // The cancelled vet task is gone - no Vet task remains in the inbox.
         restAssuredExecutor.execute(() -> {
             List<Map<String, Object>> tasks = given().when()
                                                      .get("/services/inbox/tasks?type=groups")
@@ -10214,9 +10241,9 @@ class IntentEmissionCoverageIT extends IntegrationTest {
                                                      .extract()
                                                      .jsonPath()
                                                      .getList("$");
-            boolean reviewLeft = tasks.stream()
-                                      .anyMatch(task -> "Review".equals(task.get("name")));
-            assertTrue(!reviewLeft, "the cancelling expire must withdraw the review task, got: " + tasks);
+            boolean vetLeft = tasks.stream()
+                                   .anyMatch(task -> "Vet".equals(task.get("name")));
+            assertTrue(!vetLeft, "the cancelling expire must withdraw the vet task, got: " + tasks);
         }, 30);
 
         assertStepResilienceRuntime();
