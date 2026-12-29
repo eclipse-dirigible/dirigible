@@ -43,3 +43,8 @@ test('the superclass is read from the class declaration, generic arguments and a
     assert.equal(superclassOf('class A extends x.y.Base {', 'A'), 'Base');
     assert.equal(superclassOf('class A implements Runnable {', 'A'), null);
 });
+
+test('a name with pattern characters is taken literally, never as a pattern', () => {
+    assert.equal(superclassOf('class AxIT extends IntegrationTest {', 'A.IT'), null);
+    assert.equal(superclassOf('class A extends Base {', '(a+)+$'), null);
+});

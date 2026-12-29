@@ -26,9 +26,14 @@ const APPLICATION_BASE = 'IntegrationTest';
 /** The roots the test classes and their bases live under. */
 const SOURCE_ROOTS = ['tests/tests-framework/src/main/java', 'tests/tests-integrations/src/main/java'];
 
+/** A name taken literally inside a pattern: a file name may carry any character. */
+function literal(name) {
+    return name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 /** The simple name of the class a source declares `name` to extend, or null when it extends nothing. */
 export function superclassOf(source, name) {
-    const declaration = new RegExp(`\\bclass\\s+${name}\\b\\s*(?:<[^{]*?>)?\\s*extends\\s+([\\w.]+)`);
+    const declaration = new RegExp(`\\bclass\\s+${literal(name)}\\b\\s*(?:<[^{]*?>)?\\s*extends\\s+([\\w.]+)`);
     const match = declaration.exec(source);
     return match ? match[1].substring(match[1].lastIndexOf('.') + 1) : null;
 }
