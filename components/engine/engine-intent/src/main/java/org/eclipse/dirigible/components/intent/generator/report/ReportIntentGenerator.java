@@ -3130,6 +3130,7 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
         String creditAmount = "COALESCE(" + credit.qualified() + ", 0)";
         CashBasis cashBasis = null;
         if (report.isCashBasis()) {
+            warnOnOptionalAccount(context, report, account);
             cashBasis = cashBasis(context, source, baseAlias, baseTable, report, account, debitAmount, creditAmount);
             joins.putIfAbsent(CASH_TOTALS_ALIAS, cashBasis.join());
             debitAmount = cashBasis.cashPaid();
@@ -3236,6 +3237,22 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                 cashShare(creditAmount, debitAmount, CASH_TOTALS_CASH_DEBIT, CASH_TOTALS_TOTAL_CREDIT, CASH_TOTALS_TOTAL_DEBIT, exact);
         return new CashBasis(new ViewArtifact(report.getName() + "CashTotals.view", viewName, view.toString()), join, cashPaid,
                 cashReceived);
+    }
+
+    /**
+     * A line left without an account has no code, so {@code NOT <cash selector>} is unknown for it and
+     * the join to the cash totals leaves it out: the cash it faced is attributed to no line, and the
+     * statement no longer adds up to the change in cash (dirigible #9870). The author is told where the
+     * account may be left empty. The join an account relation is crossed with mirrors the nullability
+     * of its foreign key ({@link #joinType}); an account field on the line itself says so directly.
+     */
+    private static void warnOnOptionalAccount(IntentGenerationContext context, ReportIntent report, ColumnRef account) {
+        boolean optional = account.join == null ? account.nullable : OPTIONAL_JOIN_TYPE.equals(account.join.type);
+        if (optional) {
+            context.addIssue("report [" + report.getName() + "] reads the account of a line by [" + report.getAccount()
+                    + "], which may be empty - cash facing a line without an account is attributed to no line of the cash-flow"
+                    + " statement, so it no longer adds up to the change in cash; declare the account required: true");
+        }
     }
 
     /**
@@ -4505,6 +4522,10 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
             return;
         }
         Set<RestrictedField> read = new LinkedHashSet<>(restrictedFields(model, source, readExpressions(report)));
+        List<String> shown = new ArrayList<>(report.getDimensions());
+        shown.addAll(report.getColumns());
+        shown.add(report.getCorrespondence());
+        read.addAll(restrictedLabels(model, source, shown));
         read.addAll(restrictedFields(model, source, notExistsSourcePaths(report)));
         for (ReportUnionMemberIntent member : report.getUnion()) {
             EntityIntent entity = member.getModel() == null ? entityByName(model, member.getSource()) : null;
@@ -4619,6 +4640,42 @@ public class ReportIntentGenerator implements IntentTargetGenerator {
                         && mentions(expressions, relation.getName() + "." + field.getName())) {
                     restricted.add(new RestrictedField(target, field));
                 }
+            }
+        }
+        return restricted;
+    }
+
+    /**
+     * The {@code visibleTo:} labels a report shows (dirigible #9870): a bare to-one among its
+     * dimensions, columns or correspondence, and the to-one a {@code relation.relation} dimension ends
+     * in (#9321), are shown by their target's label field - the column the report selects for them. One
+     * compared by its key - in a filter, a parameter or a {@code notExists:} - reads no label, so only
+     * the shown references are passed.
+     *
+     * @param model the intent
+     * @param source the entity the references are rooted at
+     * @param shown the references the report shows; null entries are skipped
+     * @return the restricted labels shown, in the order of the references
+     */
+    public static List<RestrictedField> restrictedLabels(IntentModel model, EntityIntent source, List<String> shown) {
+        List<RestrictedField> restricted = new ArrayList<>();
+        for (String authored : shown) {
+            String reference = authored == null ? null : authored.trim();
+            if (reference != null && relationPathLeaf(model, source, reference) != null) {
+                int dot = reference.indexOf('.');
+                restricted.addAll(restrictedLabels(model, entityByName(model, relationByName(source, reference.substring(0, dot)).getTo()),
+                        List.of(reference.substring(dot + 1))));
+                continue;
+            }
+            RelationIntent relation = reference == null ? null : relationByName(source, reference);
+            if (relation == null || relation.isCrossModel() || !isToOne(relation)) {
+                continue;
+            }
+            EntityIntent target = entityByName(model, relation.getTo());
+            FieldIntent label = target == null ? null : fieldByName(target, labelFieldName(target));
+            if (label != null && !label.getVisibleTo()
+                                       .isEmpty()) {
+                restricted.add(new RestrictedField(target, label));
             }
         }
         return restricted;

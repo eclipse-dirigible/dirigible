@@ -908,9 +908,10 @@ public final class ExportSupport {
 
     /**
      * The guards a field's value is written behind: one per {@code visibleTo:} field its {@code from:}
-     * reads - off the entity source, one hop from it, or behind a report column - registered in
-     * {@code withheld} once per export. A caller the property is withheld from (the entity's
-     * {@code isWithheldFromCaller}, the rule its controller applies) gets the field written empty.
+     * reads - off the entity source, one hop from it, or behind a report column, the label a bare
+     * to-one column shows included - registered in {@code withheld} once per export. A caller the
+     * property is withheld from (the entity's {@code isWithheldFromCaller}, the rule its controller
+     * applies) gets the field written empty.
      */
     private static List<String> withheldGuards(IntentModel model, String from, Source source, Map<String, EntityIntent> byName,
             Map<String, Map<String, Object>> withheld) {
@@ -920,8 +921,14 @@ public final class ExportSupport {
         if (from == null || root == null) {
             return List.of();
         }
+        List<ReportIntentGenerator.RestrictedField> read =
+                new ArrayList<>(ReportIntentGenerator.restrictedFields(model, root, List.of(from)));
+        if (source.isReport()) {
+            // a report column of a bare to-one is its target's label (dirigible #9870)
+            read.addAll(ReportIntentGenerator.restrictedLabels(model, root, List.of(from)));
+        }
         List<String> guards = new ArrayList<>();
-        for (ReportIntentGenerator.RestrictedField restricted : ReportIntentGenerator.restrictedFields(model, root, List.of(from))) {
+        for (ReportIntentGenerator.RestrictedField restricted : read) {
             String entity = restricted.entity()
                                       .getName();
             String property = IntentNaming.pascalCase(restricted.field()

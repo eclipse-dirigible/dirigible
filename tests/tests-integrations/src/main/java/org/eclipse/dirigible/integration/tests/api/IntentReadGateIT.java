@@ -53,6 +53,8 @@ class IntentReadGateIT extends IntegrationTest {
     private static final String CLAIMS = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api/claim/ClaimController";
     private static final String EXPORT = "/services/java/" + PROJECT + "/gen/events/" + PROJECT + "/ClaimNotesExport/download";
     private static final String REPORT_EXPORT = "/services/java/" + PROJECT + "/gen/events/" + PROJECT + "/ClaimBonusTotalsExport/download";
+    private static final String PAYEES = "/services/java/" + PROJECT + "/gen/" + PROJECT + "/api/payee/PayeeController";
+    private static final String LABEL_EXPORT = "/services/java/" + PROJECT + "/gen/events/" + PROJECT + "/ClaimPayeesExport/download";
     private static final long TIMEOUT_SECONDS = 90;
 
     private static final String PASSWORD = "read-gate-it-password";
@@ -74,22 +76,28 @@ class IntentReadGateIT extends IntegrationTest {
             description: a generated surface hands out only what the caller may read
 
             entities:
+              - name: Payee
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: iban, type: string, length: 34, visibleTo: [ReadGatePayroll] }
               - name: Claim
                 fields:
                   - { name: id,    type: integer, primaryKey: true, generated: true }
                   - { name: note,  type: string, length: 40 }
                   - { name: bonus, type: decimal, precision: 18, scale: 2, visibleTo: [ReadGatePayroll] }
+                relations:
+                  - { name: payee, kind: manyToOne, to: Payee }
               - name: ExportRun
 
             reports:
               - name: ClaimBonuses
                 source: Claim
-                dimensions: [note]
+                dimensions: [note, payee]
                 measures: [sum(bonus)]
 
             permissions:
               - { role: ReadGateClerk, can: [Claim:write, ClaimBonuses:read] }
-              - { role: ReadGatePayroll, can: [Claim:write, ClaimBonuses:read] }
+              - { role: ReadGatePayroll, can: [Claim:write, ClaimBonuses:read, Payee:write] }
 
             exports:
               - name: ClaimNotes
@@ -110,6 +118,15 @@ class IntentReadGateIT extends IntegrationTest {
                 records:
                   - type: line
                     fields: [{ from: note }, { from: sum(bonus) }]
+              - name: ClaimPayees
+                source: ClaimBonuses
+                format: delimited
+                delimiter: ';'
+                lineEnding: lf
+                ledger: ExportRun
+                records:
+                  - type: line
+                    fields: [{ from: note }, { from: payee }]
             """;
 
     @Autowired
@@ -206,6 +223,12 @@ class IntentReadGateIT extends IntegrationTest {
         // ...and with its value for the caller who may.
         download(PAYROLL_FILER, EXPORT, "n-withheld;1234.56\n");
         download(PAYROLL_FILER, REPORT_EXPORT, "n-withheld;1234.56\n");
+
+        // A report column of a bare to-one shows its target's label, here the payee's IBAN (#9870).
+        int payee = create(PAYROLL_FILER, PAYEES, "{\"Iban\":\"BG80BNBG96611020345678\"}");
+        create(PAYROLL_FILER, "{\"Note\":\"n-payee\",\"Payee\":" + payee + "}");
+        download(FILER, LABEL_EXPORT, "n-payee;\n");
+        download(PAYROLL_FILER, LABEL_EXPORT, "n-payee;BG80BNBG96611020345678\n");
     }
 
     private void download(String user, String export, String line) {
@@ -240,11 +263,15 @@ class IntentReadGateIT extends IntegrationTest {
     }
 
     private int create(String user, String body) {
+        return create(user, CLAIMS, body);
+    }
+
+    private int create(String user, String controller, String body) {
         AtomicInteger id = new AtomicInteger();
         restAssuredExecutor.execute(() -> id.set(given().contentType("application/json")
                                                         .body(body)
                                                         .when()
-                                                        .post(CLAIMS)
+                                                        .post(controller)
                                                         .then()
                                                         .statusCode(200)
                                                         .extract()
