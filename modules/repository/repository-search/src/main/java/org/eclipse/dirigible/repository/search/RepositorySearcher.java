@@ -83,6 +83,9 @@ public class RepositorySearcher {
     /** The count updated. */
     private volatile int countUpdated = 0;
 
+    /** Set by {@link #close()}: a running pass stops at its next resource and no new pass starts. */
+    private volatile boolean closed;
+
     /**
      * Instantiates a new repository searcher.
      *
@@ -118,10 +121,16 @@ public class RepositorySearcher {
 
     /**
      * Stops the periodic reindexing. Its timer thread outlives the repository otherwise and keeps
-     * reindexing the folder.
+     * reindexing the folder. Returns once a pass that is running has stopped: {@link Timer#cancel()}
+     * does not wait for it, and it would go on reading files the shutdown deletes (#9872).
      */
     public void close() {
+        closed = true;
         timer.cancel();
+        // the pass's lock, taken only to wait for a pass that is running
+        synchronized (RepositorySearcher.class) {
+            logger.debug("Reindexing of [{}] stopped", root);
+        }
     }
 
     /**
@@ -135,6 +144,9 @@ public class RepositorySearcher {
         @Override
         public void run() {
             synchronized (RepositorySearcher.class) {
+                if (closed) {
+                    return;
+                }
                 if (countUpdated > 30) {
                     countUpdated = 0;
                     lastUpdated = new Date(0);
@@ -215,16 +227,30 @@ public class RepositorySearcher {
             long start = System.currentTimeMillis();
             List<String> paths = repository.getAllResourcePaths();
             for (String path : paths) {
-                IResource resource = repository.getResource(path);
-                if ((resource != null) && (resource.getInformation() != null) && (resource.getInformation()
-                                                                                          .getModifiedAt() != null)) {
-                    if (lastUpdated.before(resource.getInformation()
-                                                   .getModifiedAt())) {
-                        add(path, resource.getContent(), resource.getInformation()
-                                                                 .getModifiedAt()
-                                                                 .getTime(),
-                                null);
+                if (closed) {
+                    return;
+                }
+                try {
+                    IResource resource = repository.getResource(path);
+                    if ((resource != null) && (resource.getInformation() != null) && (resource.getInformation()
+                                                                                              .getModifiedAt() != null)) {
+                        if (lastUpdated.before(resource.getInformation()
+                                                       .getModifiedAt())) {
+                            byte[] content = resource.getContent();
+                            // null: the file was deleted after it was listed
+                            if (content != null) {
+                                add(path, content, resource.getInformation()
+                                                           .getModifiedAt()
+                                                           .getTime(),
+                                        null);
+                            }
+                        }
                     }
+                } catch (RepositoryReadException e) {
+                    if (repository.hasResource(path)) {
+                        throw e;
+                    }
+                    // deleted after it was listed - nothing left to index
                 }
             }
             long end = System.currentTimeMillis();
