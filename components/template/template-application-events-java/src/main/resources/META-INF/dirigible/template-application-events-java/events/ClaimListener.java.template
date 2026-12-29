@@ -38,21 +38,27 @@ public class ${className} implements TaskListener {
         boolean claimed = task.getAssignee() != null;
         int from = claimed ? ${unclaimValue} : ${claimValue};
         int to = claimed ? ${claimValue} : ${unclaimValue};
-        ${entity}Entity current = repository.findOne(((Number) key).${keyAccessor}())
-                                            .orElse(null);
-        if (current == null) {
-            return;
-        }
-        Object status = current.${field};
-        if (status instanceof Number number && number.longValue() == to) {
-            return; // already there - the task passed from one claimant to another
-        }
-        if (!(status instanceof Number number) || number.longValue() != from) {
-            LOG.warn("Process [{}] task [{}]: ${entity} [{}] has ${field} [{}], not [{}] - left as it is", "${process}",
-                    task.getTaskDefinitionKey(), key, status, from);
-            return;
-        }
-        int updated = repository.updateAuthored(((Number) key).${keyAccessor}(), java.util.Map.of("${field}", to));
+        // The status the move starts from is read under the row's lock, in one unit with the write
+        // (#9963): a writer moving the ${entity} meanwhile - a roll-up settling it, a transition voiding
+        // it - is seen here and the row is left alone, or waits for this move. Read apart from the
+        // write, the claim wrote over a status committed between the two. Safe to repeat: it decides
+        // from what the block reads.
+        int updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+            ${entity}Entity current = repository.lockAndFind(((Number) key).${keyAccessor}());
+            if (current == null) {
+                return 0;
+            }
+            Object status = current.${field};
+            if (status instanceof Number number && number.longValue() == to) {
+                return 0; // already there - the task passed from one claimant to another
+            }
+            if (!(status instanceof Number number) || number.longValue() != from) {
+                LOG.warn("Process [{}] task [{}]: ${entity} [{}] has ${field} [{}], not [{}] - left as it is", "${process}",
+                        task.getTaskDefinitionKey(), key, status, from);
+                return 0;
+            }
+            return repository.updateAuthored(((Number) key).${keyAccessor}(), java.util.Map.of("${field}", to));
+        });
         if (updated == 0) {
             return;
         }

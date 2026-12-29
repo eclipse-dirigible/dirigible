@@ -103,44 +103,53 @@ public class ${className} implements JavaDelegate {
 #set($writtenEntity = $entity)
 #set($writtenPerspective = $perspective)
 #end
-#if($rollupDisplacedStatus && $rollupDisplacedStatus != "")
-#set($heldByRollup = true)
+#if($assignments && $readsErrorMessage)
+        // The {error} value: the failure message the resilience conversion published just before it
+        // raised the caught BPMN error that routed the flow here (empty when nothing published it).
+        Object errorMessage = execution.getVariable("__errorMessage");
+#end
+#if($rollupDisplacedStatus && $rollupDisplacedStatus != "" && ($assignments || $relation == "true"))
         // ${rollupStatus} is the roll-up's while the row is settled (#7869): its sum moved it to one of
         // [${rollupOwnedStatuses}] and keeps the status it displaced in ${rollupDisplacedStatus}, to restore
         // once the sum is back at zero. This step's status is the one the row would hold if it were not
         // settled, so it goes there. Written over ${rollupStatus}, it took the status from the roll-up for
         // good: a paid document read unpaid again, and only a later change of the sum could put it back.
-        ${writtenEntity}Entity current = ${writeRepository}.findOne(${writeKey})
-                                           .orElse(null);
-        String statusColumn = current != null && java.util.Arrays.asList(${rollupOwnedStatuses})
-                                                                  .contains(current.${rollupStatus})
-                ? "${rollupDisplacedStatus}"
-                : "${rollupStatus}";
-#else
-#set($heldByRollup = false)
-#end
+        // The read that picks the column and the write are one unit, under the row's lock taken before
+        // the read (#9963), as the roll-up reads and writes the row (#9893): a roll-up settling the row
+        // meanwhile is seen here, or waits for this write and recomputes from it. Read apart from the
+        // write, the step picked ${rollupStatus} on the unsettled row and wrote over the status the roll-up
+        // committed in between. Safe to repeat: the column comes from what the block reads. Inside a task
+        // completion it joins the completion's unit, and the lock lasts until the completion commits.
+        int updated = org.eclipse.dirigible.components.data.store.java.repository.UnitOfWork.callRetryingDeadlock(() -> {
+            ${writtenEntity}Entity current = ${writeRepository}.lockAndFind(${writeKey});
+            String statusColumn = current != null && java.util.Arrays.asList(${rollupOwnedStatuses})
+                                                                      .contains(current.${rollupStatus})
+                    ? "${rollupDisplacedStatus}"
+                    : "${rollupStatus}";
 #if($assignments)
-#if($readsErrorMessage)
-        // The {error} value: the failure message the resilience conversion published just before it
-        // raised the caught BPMN error that routed the flow here (empty when nothing published it).
-        Object errorMessage = execution.getVariable("__errorMessage");
+            // One change, one statement: every member below is written by the same updateProperties.
+            java.util.Map<String, Object> values = new java.util.LinkedHashMap<>();
+#foreach($assignment in $assignments)
+#if($assignment.field == $rollupStatus)
+            values.put(statusColumn, ${assignment.expression});
+#else
+            values.put("${assignment.field}", ${assignment.expression});
 #end
+#end
+            return ${writeRepository}.updateAuthored(${writeKey}, values);
+#else
+            return ${writeRepository}.updateAuthored(${writeKey}, java.util.Collections.singletonMap(statusColumn, ${value}));
+#end
+        });
+#elseif($assignments)
         // One change, one statement: every member below is written by the same updateProperties.
         java.util.Map<String, Object> values = new java.util.LinkedHashMap<>();
 #foreach($assignment in $assignments)
-#if($heldByRollup && $assignment.field == $rollupStatus)
-        values.put(statusColumn, ${assignment.expression});
-#else
         values.put("${assignment.field}", ${assignment.expression});
-#end
 #end
         int updated = ${writeRepository}.updateAuthored(${writeKey}, values);
 #elseif($relation == "true")
-#if($heldByRollup)
-        int updated = ${writeRepository}.updateAuthored(${writeKey}, java.util.Collections.singletonMap(statusColumn, ${value}));
-#else
         int updated = ${writeRepository}.updateAuthored(${writeKey}, java.util.Collections.singletonMap("${field}", ${value}));
-#end
 #elseif($clear == "true")
         // clearField: the erasure twin of setField - the column goes back to empty, so a re-driven
         // instance that now succeeds does not leave the previous failure's explanation standing.
