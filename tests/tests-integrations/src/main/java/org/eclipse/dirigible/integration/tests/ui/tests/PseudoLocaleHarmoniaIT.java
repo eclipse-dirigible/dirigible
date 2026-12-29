@@ -12,17 +12,20 @@ package org.eclipse.dirigible.integration.tests.ui.tests;
 import static io.restassured.RestAssured.given;
 import static java.util.Map.entry;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.notNullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -42,6 +45,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import com.codeborne.selenide.Selenide;
+
+import io.restassured.http.ContentType;
 
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
@@ -73,28 +78,103 @@ class PseudoLocaleHarmoniaIT extends UserInterfaceIntegrationTest {
     private static final String GENERATE_URL =
             "/services/ide/intent/generate?workspace=" + WORKSPACE + "&project=" + PROJECT + "&path=app.intent";
     private static final String APP = "/services/web/" + PROJECT + "/gen/pseudo/index.html#";
-    private static final String REPORT = "/services/web/" + PROJECT + "/gen/pseudo/reports/InvoicesByNumber/index.html";
+    private static final String REPORT = "/services/web/" + PROJECT + "/gen/invoicesbynumber/reports/InvoicesByNumber/index.html";
     private static final String HOME = "/services/web/home/index.html";
+    private static final String INVOICES = "/services/java/" + PROJECT + "/gen/pseudo/api/invoice/InvoiceController";
+    private static final String TASKS = "/services/inbox/tasks";
+    private static final String TASK_FORM = "/services/web/" + PROJECT + "/gen/ApproveInvoice/forms/ApproveInvoice/index.html?taskId=";
     private static final String NUMBER = "INV-0001";
+    private static final String APPROVED_NUMBER = "INV-0002";
+    private static final Duration TASK_TIMEOUT = Duration.ofSeconds(60);
 
+    /**
+     * One flat entity and a report, and every other kind of generated page (#10001): a to-one relation
+     * (a picker on the form, the related label in the list), a composition detail on its master's page,
+     * a multilingual entity, a hierarchy, a dashboard tile, a slot page and a process whose user task a
+     * record starts.
+     */
     private static final String INTENT_YAML = """
             name: pseudo
+            languages: [en, bg]
             entities:
+              - name: Customer
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, required: true, length: 40 }
               - name: Invoice
                 fields:
                   - { name: id,     type: integer, primaryKey: true, generated: true }
                   - { name: number, type: string, required: true, unique: true, length: 20 }
                   - { name: amount, type: decimal, precision: 12, scale: 2 }
+                relations:
+                  - { name: customer, kind: manyToOne, to: Customer }
+              - name: InvoiceLine
+                fields:
+                  - { name: id,       type: integer, primaryKey: true, generated: true }
+                  - { name: quantity, type: integer }
+                relations:
+                  - { name: invoice, kind: manyToOne, to: Invoice, composition: true, required: true }
+              - name: Unit
+                multilingual: true
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, length: 40 }
+              - name: Category
+                hierarchy: parent
+                fields:
+                  - { name: id,   type: integer, primaryKey: true, generated: true }
+                  - { name: name, type: string, required: true, length: 40 }
+                relations:
+                  - { name: parent, kind: manyToOne, to: Category }
+              - name: Visit
+                view: slots
+                slots: { start: startsAt, open: "09:00", close: "12:00", step: 60, title: customer }
+                fields:
+                  - { name: id,       type: integer, primaryKey: true, generated: true }
+                  - { name: startsAt, type: timestamp, required: true }
+                relations:
+                  - { name: customer, kind: manyToOne, to: Customer }
+            processes:
+              - name: InvoiceApproval
+                trigger: { onCreate: Invoice }
+                steps:
+                  - { name: approve, kind: userTask, args: { assignee: manager, form: ApproveInvoice } }
+                  - { name: end,     kind: end }
+            forms:
+              - { name: ApproveInvoice, forEntity: Invoice, fields: [number, amount, customer], actions: [confirm] }
             reports:
               - name: InvoicesByNumber
                 source: Invoice
                 dimensions: [number]
                 measures: ["count(*)"]
+                widget: { kind: count, section: Sales }
             seeds:
+              - name: customers
+                entity: Customer
+                rows:
+                  - { id: 1, name: Acme }
               - name: invoices
                 entity: Invoice
                 rows:
-                  - { id: 1, number: %s, amount: 10 }
+                  - { id: 1, number: %s, amount: 10, customer: 1 }
+              - name: invoice-lines
+                entity: InvoiceLine
+                rows:
+                  - { id: 1, quantity: 3, invoice: 1 }
+              - name: units
+                entity: Unit
+                rows:
+                  - { id: 1, name: Kilogram }
+              - name: units-bg
+                entity: Unit
+                language: bg
+                rows:
+                  - { id: 1, name: "Килограм" }
+              - name: categories
+                entity: Category
+                rows:
+                  - { id: 1, name: Root }
+                  - { id: 2, name: Branch, parent: 1 }
             """.formatted(NUMBER);
 
     /** A run of plain Latin letters: English, once a pseudo translation has accented every letter. */
@@ -107,14 +187,24 @@ class PseudoLocaleHarmoniaIT extends UserInterfaceIntegrationTest {
     private static final Map<Pattern, String> DATA = Map.ofEntries( //
             entry(Pattern.compile("\\bdefault-tenant\\b"), "the tenant's name"), //
             entry(Pattern.compile("\\badmin\\b"), "the signed-in user's name"), //
-            entry(Pattern.compile("\\b" + NUMBER + "\\b"), "the fixture's invoice number"), //
+            entry(Pattern.compile("\\bINV-\\d{4}\\b"), "the fixture's invoice numbers"), //
+            entry(Pattern.compile("\\b(Acme|Kilogram|Root|Branch)\\b"),
+                    "the fixture's records - a multilingual one reads its base value, since the pseudo-locale is no data language"), //
             entry(Pattern.compile("\\bPseudo\\b"), "the fixture application's name, as its intent writes it"), //
             entry(Pattern.compile("\\b(DefaultDB|SystemDB)\\b"), "the data sources' names"), //
             entry(Pattern.compile("\\b(PUBLIC|INFORMATION_SCHEMA)\\b"), "the database schemas' names"), //
             entry(Pattern.compile("\\b(Eclipse )?Dirigible\\b"), "the product's name"), //
             entry(Pattern.compile("\\b\\d+\\.\\d+\\.\\d+(-SNAPSHOT)?\\b"), "the product's version"), //
             entry(Pattern.compile("\\b(MB|ms)\\b"), "a unit's symbol"), //
-            entry(Pattern.compile("Qps \\(Ploc\\)"), "the pseudo-locale's own name, which Intl does not know"));
+            entry(Pattern.compile("(?i)qps \\(Ploc\\)"),
+                    "the pseudo-locale's own name, which Intl does not know - lower-cased mid-sentence by the translation coverage"), //
+            entry(Pattern.compile("\\b" + PROJECT + "\\b"), "the fixture project's name, as the translation coverage names the module"), //
+            entry(Pattern.compile("\\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Mon|Tue|Wed|Thu|Fri|Sat|Sun"
+                    + "|January|February|March|April|May|June|July|August|September|October|November|December"
+                    + "|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\b"),
+                    "a weekday's or a month's name written by Intl, as the slots page's calendar has it: Harmonia formats in the"
+                            + " page's language only when Intl knows it, which it does for every shipped language and not for the"
+                            + " pseudo-locale, so here the browser's English stands in"));
 
     /**
      * Places whose whole text is data or a term kept by decision, each with its reason: the page, the
@@ -141,7 +231,9 @@ class PseudoLocaleHarmoniaIT extends UserInterfaceIntegrationTest {
                     "the broker's name and destinations"));
 
     /**
-     * Whether the page, and each same-origin frame in it, has started Alpine and loaded its catalogs.
+     * Whether the page, and each same-origin frame in it, has started Alpine and loaded its catalogs. A
+     * frame that holds no page yet ({@code about:blank}, as the Documents preview waits) never starts
+     * Alpine, so it is not waited for: it kept every Documents page from settling (#10001).
      */
     private static final String SETTLED = """
             function settled(win) {
@@ -151,7 +243,8 @@ class PseudoLocaleHarmoniaIT extends UserInterfaceIntegrationTest {
                 if (i18n && !i18n.ready) return false;
                 var frames = win.document.querySelectorAll('iframe');
                 for (var i = 0; i < frames.length; i++) {
-                  if (frames[i].contentWindow && frames[i].getAttribute('src') && !settled(frames[i].contentWindow)) return false;
+                  var src = frames[i].getAttribute('src');
+                  if (frames[i].contentWindow && src && src !== 'about:blank' && !settled(frames[i].contentWindow)) return false;
                 }
                 return true;
               } catch (e) { return true; }
@@ -226,9 +319,13 @@ class PseudoLocaleHarmoniaIT extends UserInterfaceIntegrationTest {
         generateAndPublish();
         speakThePseudoLocale();
 
+        int invoice = createInvoice();
         Set<String> english = new LinkedHashSet<>();
-        for (String page : pages()) {
-            english.addAll(english(open(page), page));
+        for (String page : pages(invoice, taskFor(invoice))) {
+            List<String> texts = open(page);
+            // A page that shows nothing has no English either: a wrong path passed this way (#10001).
+            assertFalse(texts.isEmpty(), page + " shows no text - a wrong path, or a page that did not render");
+            english.addAll(english(texts, page));
         }
         english.addAll(englishOfARefusedSave());
         assertEquals("", String.join("\n", english), "English left on the screens in the pseudo-locale " + PseudoLocale.CODE);
@@ -249,7 +346,11 @@ class PseudoLocaleHarmoniaIT extends UserInterfaceIntegrationTest {
                 + "/template-application-ui-harmonia-java/ui/perspective/manage/list-view.html.template",
                 "<div class=\"hbox flex-wrap items-center gap-2\">",
                 "<p>Planted template text</p><div class=\"hbox flex-wrap items-center gap-2\">", "the list template");
+        plant(IRepositoryStructure.PATH_REGISTRY_PUBLIC + "/template-form-builder-harmonia/ui/index.html.template",
+                "<body class=\"p-4\" x-data=\"harmoniaForm\" x-cloak>",
+                "<body class=\"p-4\" x-data=\"harmoniaForm\" x-cloak><p>Planted task form text</p>", "the task form template");
         generateAndPublish();
+        String taskForm = TASK_FORM + taskFor(createInvoice());
         speakThePseudoLocale();
         withoutPseudoRefusals();
 
@@ -258,12 +359,18 @@ class PseudoLocaleHarmoniaIT extends UserInterfaceIntegrationTest {
         assertTrue(home.contains("Planted store text"), "a literal in a shell's script: " + home);
         String list = String.join("\n", english(open(APP + "/Invoice"), APP + "/Invoice"));
         assertTrue(list.contains("Planted template text"), "a literal in a generated application's template: " + list);
+        String form = String.join("\n", english(open(taskForm), taskForm));
+        assertTrue(form.contains("Planted task form text"), "a literal in a task form's template: " + form);
         List<String> refused = englishOfARefusedSave();
         assertFalse(refused.isEmpty(), "a refusal the server answers in English: " + refusal);
     }
 
-    /** Home, every page of every shell, and the fixture application's list, form, record and report. */
-    private static List<String> pages() {
+    /**
+     * Home, every page of every shell, and every kind of page of the fixture application: the lists,
+     * forms and records, the tree, the slots, the dashboard, the report, and the task form of the given
+     * invoice's process, with its record.
+     */
+    private static List<String> pages(int invoice, String task) {
         List<String> pages = new ArrayList<>();
         pages.add(HOME);
         for (String route : List.of("/", "/dashboard", "/inbox", "/issues", "/documents", "/reports", "/settings/region-language",
@@ -283,10 +390,12 @@ class PseudoLocaleHarmoniaIT extends UserInterfaceIntegrationTest {
         for (String route : List.of("/overview", "/processes", "/jobs", "/logs", "/issues", "/messaging", "/system")) {
             pages.add("/services/web/monitoring/index.html#" + route);
         }
-        for (String route : List.of("/Invoice", "/Invoice/create", "/Invoice/1/preview", "/Invoice/1/edit")) {
+        for (String route : List.of("/", "/Invoice", "/Invoice/create", "/Invoice/1/preview", "/Invoice/1/edit",
+                "/Invoice/" + invoice + "/preview", "/Unit", "/Unit/1/edit", "/Category", "/Visit")) {
             pages.add(APP + route);
         }
         pages.add(REPORT);
+        pages.add(TASK_FORM + task);
         return pages;
     }
 
@@ -315,6 +424,35 @@ class PseudoLocaleHarmoniaIT extends UserInterfaceIntegrationTest {
         assertFalse(added.isEmpty(), "the refused save showed nothing");
         refusal = added;
         return english(added, page + " (refused save)");
+    }
+
+    /** A second invoice, created as a person does: its approval process starts. */
+    private int createInvoice() {
+        AtomicInteger id = new AtomicInteger();
+        restAssuredExecutor.execute(() -> id.set(given().contentType(ContentType.JSON)
+                                                        .body(Map.of("Number", APPROVED_NUMBER, "Amount", 20, "Customer", 1))
+                                                        .when()
+                                                        .post(INVOICES)
+                                                        .then()
+                                                        .statusCode(200)
+                                                        .extract()
+                                                        .path("Id")));
+        return id.get();
+    }
+
+    /** The approval task of this invoice's process, found by the business key the trigger stamped. */
+    private String taskFor(int invoice) {
+        String match = "find { it.processInstanceBusinessKey == '" + invoice + "' }.id";
+        AtomicReference<String> task = new AtomicReference<>();
+        restAssuredExecutor.execute(() -> task.set(given().when()
+                                                          .get(TASKS + "?type=groups")
+                                                          .then()
+                                                          .statusCode(200)
+                                                          .body(match, notNullValue())
+                                                          .extract()
+                                                          .path(match)),
+                TASK_TIMEOUT.toSeconds());
+        return task.get();
     }
 
     /** The page's texts once it has settled. */
