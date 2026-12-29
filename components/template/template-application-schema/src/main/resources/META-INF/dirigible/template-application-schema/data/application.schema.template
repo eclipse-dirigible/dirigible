@@ -1,4 +1,18 @@
 #set ($foreignKeysCount = 0)
+## The tables still to be written below: an entity without a table of its own (a report, a filter, a
+## projection) writes none, wherever the model lists it, so the separator after a table is decided by
+## this count, never by the position in $models (#10009).
+#set ($tablesCount = 0)
+## name -> model lookup, built once. Each entity is added the first time it is seen and skipped if
+## already present, so a foreign key resolves its referenced table/PK by lookup - including a
+## self-reference (the owning model is in the map), which the previous per-FK scan (which excluded the
+## owning model) missed and left with a dangling comma.
+#set ($modelsByName = {})
+#foreach ($relationModel in $models)
+#if($relationModel.type != "REPORT" && $relationModel.type != "FILTER" && !$modelsByName.containsKey($relationModel.name))
+#set ($discard = $modelsByName.put($relationModel.name, $relationModel))
+#end
+#end
 ## The type of the column a sibling table (<TABLE>_HISTORY, <TABLE>_LANG) points back at the base row
 ## with: the base key's own type when it is BIGINT, so a long key past the INTEGER range has its
 ## history and its translations (#9280), INTEGER otherwise, as it always was.
@@ -12,8 +26,11 @@
 #end
 #foreach ($model in $models)
 #if($model.type != "REPORT" && $model.type != "FILTER" && $model.type != "PROJECTION")
+#set ($tablesCount = $tablesCount + 1)
 #foreach ($property in $model.properties)
-#if($property.relationshipEntityName)
+## A relation whose target is not in the lookup (a report, a filter, an entity of no model here) has
+## no table to reference, so it writes no foreign key - and is not counted as one (#10009).
+#if($property.relationshipEntityName && $modelsByName.containsKey($property.relationshipEntityName))
 #set ($foreignKeysCount = $foreignKeysCount + 1)
 #end
 #end
@@ -380,7 +397,8 @@
 #end
 #end
 #end
-#if($foreach.hasNext)
+#set ($tablesCount = $tablesCount - 1)
+#if($tablesCount > 0)
             },
 #else
 #if($foreignKeysCount > 0)
@@ -391,20 +409,11 @@
 #end
 #end
 #end
-## name -> model lookup, built once. Each entity is added the first time it is seen and skipped if
-## already present, so a foreign key resolves its referenced table/PK by lookup - including a
-## self-reference (the owning model is in the map), which the previous per-FK scan (which excluded the
-## owning model) missed and left with a dangling comma.
-#set ($modelsByName = {})
-#foreach ($relationModel in $models)
-#if($relationModel.type != "REPORT" && $relationModel.type != "FILTER" && !$modelsByName.containsKey($relationModel.name))
-#set ($discard = $modelsByName.put($relationModel.name, $relationModel))
-#end
-#end
 #foreach ($model in $models)
-#if($model.type != "REPORT" && $model.type != "FILTER")
+## The same entities the count above takes: one without a table owns no foreign key.
+#if($model.type != "REPORT" && $model.type != "FILTER" && $model.type != "PROJECTION")
 #foreach ($property in $model.properties)
-#if($property.relationshipEntityName)
+#if($property.relationshipEntityName && $modelsByName.containsKey($property.relationshipEntityName))
 #set ($foreignKeysCount = $foreignKeysCount - 1)
             {
                 "name": "${property.relationshipName}",
@@ -413,10 +422,8 @@
                 "constraintName": "${property.relationshipName}",
                 "columns": "${property.dataName}",
 #set ($referencedModel = $modelsByName.get($property.relationshipEntityName))
-#if($referencedModel)
                 "referencedTable": "${tablePrefix}${referencedModel.dataName}",
                 "referencedColumns": "#foreach ($relationIdProperty in $referencedModel.properties)#if ($relationIdProperty.dataPrimaryKey || $relationIdProperty.dataPrimaryKey == "true")${relationIdProperty.dataName}#end#end"
-#end
 #if($foreignKeysCount >= 1)
             },
 #else
