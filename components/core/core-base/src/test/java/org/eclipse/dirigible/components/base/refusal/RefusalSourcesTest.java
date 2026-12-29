@@ -183,6 +183,19 @@ class RefusalSourcesTest {
 
     private static final String PREFIX = "application-core:refusals.";
 
+    /**
+     * A refusal key in a string literal, with the namespace or without - group 1, up to the closing
+     * quote, or up to a {@code ${} that builds the rest, or a {@code " +} that appends it.
+     */
+    private static final Pattern ASKED_REFUSAL_KEY =
+            Pattern.compile("[\"'`](?:application-core:)?(refusals\\.[A-Za-z0-9_.]*)(?:[\"'`]|\\$\\{)");
+
+    /** An i18next plural form's suffix. */
+    private static final Pattern PLURAL_FORM = Pattern.compile("_(?:zero|one|two|few|many|other)$");
+
+    /** A source file that may name a catalog key. */
+    private static final Pattern KEY_SOURCE = Pattern.compile("\\.(?:java|js|mjs|ts|html|template)$");
+
     /** The language the code's default texts are written in. */
     private static final String DEFAULT_LOCALE = "en-US";
 
@@ -325,6 +338,107 @@ class RefusalSourcesTest {
         assertEquals("Keep one owner.", used.get("application-core:refusals.tenantUsers.lastOwner"));
         assertEquals(List.of("application-core:refusals.cms.nameTaken is passed as [The name is taken.] and as [That name is taken.]"),
                 problems);
+    }
+
+    /**
+     * #10004: the platform refusals carry no dead entry, as the shells' catalogs do not (#9458). Every
+     * key of the default language's {@code refusals.json} is asked for by a main source - literally,
+     * through the key its plural form is asked for by, or under a prefix a source builds keys from
+     * ({@code "application-core:refusals.tenantUsers.outcome." + code}). Otherwise a renamed or removed
+     * refusal stays translated in every language and nothing reads it.
+     */
+    @Test
+    void everyPlatformRefusalKeyIsAskedFor() {
+        Path root = repositoryRoot();
+        Set<String> asked = new TreeSet<>();
+        int scanned = 0;
+        for (String tree : List.of("components", "modules")) {
+            for (Path source : keySources(root.resolve(tree))) {
+                asked.addAll(askedRefusalKeys(read(source)));
+                scanned++;
+            }
+        }
+        assertTrue(scanned > 1000, "only " + scanned + " sources scanned - the source walk stopped matching");
+        assertTrue(asked.size() > 100, "only " + asked.size() + " refusal keys found asked for - the key pattern stopped matching");
+        assertEquals(List.of(), unaskedRefusalKeys(catalog(root, DEFAULT_LOCALE).keySet(), asked),
+                "refusal keys nothing asks for, literally or under a built prefix - remove them from every language's refusals.json");
+    }
+
+    /**
+     * The check itself: a key asked for literally, with the namespace or without, through its plural
+     * forms or under a built prefix is left alone, and a key nothing asks for is reported. A bare
+     * {@code refusals.} is no prefix: it would ask for every key.
+     */
+    @Test
+    void theUnaskedRefusalCheckCatchesAKeyNothingAsksFor() {
+        Set<String> asked = askedRefusalKeys("""
+                throw Refusal.conflict("application-core:refusals.cms.nameTaken", "The name is taken.");
+                T('application-core:refusals.cms.count', 'Deleted {{count}}');
+                messages.message("refusals.mcp.started", language);
+                String key = "application-core:refusals.tenantUsers.outcome." + code;
+                const PREFIX = 'application-core:refusals.';
+                const reason = `application-core:refusals.bpm.reason.${code}`;
+                """);
+        assertEquals(Set.of("refusals.cms.nameTaken", "refusals.cms.count", "refusals.mcp.started", "refusals.tenantUsers.outcome.",
+                "refusals.", "refusals.bpm.reason."), asked);
+        Set<String> catalog = Set.of("cms.nameTaken", "cms.count_one", "cms.count_other", "mcp.started", "tenantUsers.outcome.LAST_OWNER",
+                "bpm.reason.TIMEOUT", "cms.renamed");
+        assertEquals(List.of("refusals.cms.renamed"), unaskedRefusalKeys(catalog, asked));
+    }
+
+    /**
+     * The refusal keys a source asks for, each with the {@code refusals.} section and without the
+     * namespace; a key a source builds is the prefix it builds it under, ending with a dot.
+     */
+    static Set<String> askedRefusalKeys(String content) {
+        Set<String> asked = new TreeSet<>();
+        Matcher matcher = ASKED_REFUSAL_KEY.matcher(content);
+        while (matcher.find()) {
+            asked.add(matcher.group(1));
+        }
+        return asked;
+    }
+
+    /**
+     * The keys of the {@code refusals} section nothing asks for.
+     *
+     * @param catalog the section's keys, without the {@code refusals.} prefix
+     * @param asked the keys and built prefixes the sources ask for, with it
+     * @return each unasked key, with the prefix
+     */
+    static List<String> unaskedRefusalKeys(Set<String> catalog, Set<String> asked) {
+        List<String> prefixes = asked.stream()
+                                     .filter(key -> key.endsWith(".") && key.indexOf('.') < key.length() - 1)
+                                     .toList();
+        return catalog.stream()
+                      .map(key -> "refusals." + key)
+                      .filter(key -> !asked.contains(key) && !asked.contains(PLURAL_FORM.matcher(key)
+                                                                                        .replaceFirst("")))
+                      .filter(key -> prefixes.stream()
+                                             .noneMatch(key::startsWith))
+                      .sorted()
+                      .toList();
+    }
+
+    /** The main sources that may name a catalog key: Java, the shells' scripts and pages, templates. */
+    private static List<Path> keySources(Path tree) {
+        if (!Files.isDirectory(tree)) {
+            return List.of();
+        }
+        try (Stream<Path> files = Files.walk(tree)) {
+            return files.filter(Files::isRegularFile)
+                        .filter(path -> {
+                            String normalized = path.toString()
+                                                    .replace('\\', '/');
+                            return normalized.contains("/src/main/") && !normalized.contains("/target/")
+                                    && !normalized.contains("/node_modules/") && !normalized.contains("/i18n/")
+                                    && KEY_SOURCE.matcher(normalized)
+                                                 .find();
+                        })
+                        .toList();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     private static void assertCaught(String code) {
