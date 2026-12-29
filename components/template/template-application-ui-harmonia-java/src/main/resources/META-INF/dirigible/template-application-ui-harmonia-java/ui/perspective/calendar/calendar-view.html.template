@@ -78,7 +78,7 @@
        handed to it translated. -->
   <div x-show="state === 'default'" class="flex-1 min-h-0">
     <div x-h-calendar="calCfg" class="h-full" style="min-height: 560px;"
-         :aria-label="T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}')"
+         :aria-label="T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabelJs}')"
          :data-today-label="T('$projectName:${tprefix}.defaults.today', 'Today')"
          :data-day-label="T('$projectName:${tprefix}.defaults.day', 'Day')"
          :data-week-label="T('$projectName:${tprefix}.defaults.week', 'Week')"

@@ -96,7 +96,7 @@
       <!-- At most one filled button, chosen by the component (primaryAction), never by competing
            x-shows here. Order: dirty marker, dismiss, overflow, primary. On a phone the same
            cluster pins to the bottom of the screen, where a thumb reaches. -->
-      <div role="toolbar" :aria-label="T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}')"
+      <div role="toolbar" :aria-label="T('$projectName:${tprefix}.t.${dataName}', '${entityLabelJs}')"
            class="hbox items-center gap-2"
            :class="isNarrow ? 'fixed bottom-0 left-0 right-0 z-20 w-full justify-end border-t bg-background px-4 py-3' : 'shrink-0'">
 
@@ -527,9 +527,9 @@
   <div x-h-dialog-overlay :data-open="deleteOpen">
     <div x-h-dialog>
       <div x-h-dialog-header>
-        <span x-h-dialog-title x-text="T('$projectName:${tprefix}.defaults.deleteTitle', 'Delete {{name}}?', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}') })"></span>
+        <span x-h-dialog-title x-text="T('$projectName:${tprefix}.defaults.deleteTitle', 'Delete {{name}}?', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabelJs}') })"></span>
       </div>
-      <div x-h-dialog-content><p x-h-text.muted x-text="T('$projectName:${tprefix}.messages.deleteConfirm', 'Are you sure you want to delete {{name}}? This action cannot be undone.', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}') })"></p></div>
+      <div x-h-dialog-content><p x-h-text.muted x-text="T('$projectName:${tprefix}.messages.deleteConfirm', 'Are you sure you want to delete {{name}}? This action cannot be undone.', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabelJs}') })"></p></div>
       <div x-h-dialog-footer>
         <button x-h-button data-variant="transparent" @click="deleteOpen = false" :disabled="deleteBusy"
                 x-text="T('$projectName:${tprefix}.defaults.cancel', 'Cancel')"></button>

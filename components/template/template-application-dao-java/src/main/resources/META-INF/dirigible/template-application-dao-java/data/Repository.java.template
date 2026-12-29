@@ -4156,7 +4156,7 @@ public class ${name}Repository extends JavaRepository<${name}Entity>#if($hasTarg
 #end
     @Override
     public String referencingLabel() {
-        return "${entityLabel}";
+        return "${entityLabelJavaLiteral}";
     }
 
     @Override

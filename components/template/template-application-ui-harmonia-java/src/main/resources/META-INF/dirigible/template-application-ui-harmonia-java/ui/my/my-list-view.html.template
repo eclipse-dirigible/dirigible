@@ -9,7 +9,7 @@
        page's own gutter frames it. Unlike the manage list it leads with the page's title: in the
        Personal shell, where this page mostly runs, no breadcrumb names it. -->
   <div class="hbox flex-wrap items-center gap-2">
-    <h1 class="truncate text-xl font-semibold tracking-tight" x-text="T('$projectName:${tprefix}.defaults.myEntity', 'My {{name}}', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"></h1>
+    <h1 class="truncate text-xl font-semibold tracking-tight" x-text="T('$projectName:${tprefix}.defaults.myEntity', 'My {{name}}', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabelJs}') })"></h1>
     <div class="flex-1"></div>
 
     <!-- The Inbox's Refresh (#8130): re-reads the rows, and the stamp says how old the ones on screen are. -->
@@ -78,14 +78,14 @@
   <div x-show="state === 'empty'" x-h-info-page>
     <div x-h-info-page-header>
       <div x-h-info-page-media.icon><svg role="presentation" x-h-lucide data-lucide="inbox"></svg></div>
-      <div x-h-info-page-title x-text="T('$projectName:${tprefix}.messages.noDataYet', 'No ${menuLabel} yet', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"></div>
+      <div x-h-info-page-title x-text="T('$projectName:${tprefix}.messages.noDataYet', 'No {{name}} yet', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabelJs}') })"></div>
 #if(!$personalReadOnly && !$systemWritten)
       <div x-h-info-page-description x-text="T('$projectName:${tprefix}.messages.getStarted', 'Get started by creating the first record.')"></div>
 #end
     </div>
 #if(!$personalReadOnly && !$systemWritten)
     <div x-h-info-page-content>
-      <button x-h-button data-variant="primary" @click="newEntity()" x-text="T('$projectName:${tprefix}.defaults.newEntity', 'New {{name}}', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}') })"></button>
+      <button x-h-button data-variant="primary" @click="newEntity()" x-text="T('$projectName:${tprefix}.defaults.newEntity', 'New {{name}}', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabelJs}') })"></button>
     </div>
 #end
   </div>

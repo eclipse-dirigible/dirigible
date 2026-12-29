@@ -72,7 +72,7 @@
 #macro(defaultMeta $property)#if($property.dataDefaultNowShape), defNow: '${property.dataDefaultNowShape}'#elseif($property.dataDefaultValueJsLiteral), def: ${property.dataDefaultValueJsLiteral}#end#end
 App.registerDetail('${masterEntity}', {
   entity: '${name}',
-  label: '${menuLabel}',
+  label: '${menuLabelJs}',
   // The label is the pluralized humanized name ("Loans"), so its key is the _plural variant.
   tkey: '$projectName:${tprefix}.t.${dataName}_plural',
   apiPath: '/${javaPerspectiveName}/${name}Controller',

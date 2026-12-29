@@ -19,10 +19,10 @@
 <div x-data="${name}ListPage" class="vbox size-full" @keydown.escape.window="if (selected) closeDetails()">
 
   <div x-h-toolbar data-variant="transparent">
-    <span x-h-toolbar-title class="shrink-0 text-2xl font-semibold tracking-tight" x-text="T('$projectName:${tprefix}.t.${dataName}', '${name}')"></span>
+    <span x-h-toolbar-title class="shrink-0 text-2xl font-semibold tracking-tight" x-text="T('$projectName:${tprefix}.t.${dataName}', '${entityLabelJs}')"></span>
     <div x-h-toolbar-spacer></div>
     <div x-h-input-group data-size="sm">
-      <input autocomplete="off" role="presentation" x-h-input.group type="text" :placeholder="T('$projectName:${tprefix}.messages.inputSearch', 'Search ${menuLabel}...', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"
+      <input autocomplete="off" role="presentation" x-h-input.group type="text" :placeholder="T('$projectName:${tprefix}.messages.inputSearch', 'Search {{name}}...', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabelJs}') })"
              x-model="searchTerm" @input.debounce.300ms="onSearchChange()" />
       <div x-h-input-group-addon data-align="inline-start">
         <svg x-h-icon data-icon="search" class="size-4" role="presentation" aria-hidden="true"></svg>
@@ -104,7 +104,7 @@
   <div x-show="displayState === 'empty'" x-h-info-page class="p-4">
     <div x-h-info-page-header>
       <div x-h-info-page-media.icon><svg role="presentation" x-h-lucide data-lucide="inbox"></svg></div>
-      <div x-h-info-page-title x-text="T('$projectName:${tprefix}.messages.noDataYet', 'No ${menuLabel} yet', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"></div>
+      <div x-h-info-page-title x-text="T('$projectName:${tprefix}.messages.noDataYet', 'No {{name}} yet', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabelJs}') })"></div>
       <div x-h-info-page-description x-text="T('$projectName:${tprefix}.messages.nothingToShow', 'There is nothing to show here.')"></div>
     </div>
   </div>
@@ -144,7 +144,7 @@
             </thead>
             <tbody x-h-table-body>
               <tr x-show="displayState === 'no-results'" x-h-table-row>
-                <td x-h-table-cell data-col-free x-text="T('$projectName:${tprefix}.messages.noMatch', 'No matching {{name}}', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabel}') })"></td>
+                <td x-h-table-cell data-col-free x-text="T('$projectName:${tprefix}.messages.noMatch', 'No matching {{name}}', { name: T('$projectName:${tprefix}.t.${dataName}_plural', '${menuLabelJs}') })"></td>
               </tr>
               <template x-for="row in paginatedItems" :key="row.${primaryKeysString}">
                 <tr x-h-table-row data-hoverable="true" :data-state="isSelected(row) ? 'selected' : ''" @click="rowClicked($event, row)" style="cursor:pointer;">
@@ -213,14 +213,14 @@
       <div x-show="!selected" x-h-info-page class="p-4">
         <div x-h-info-page-header>
           <div x-h-info-page-media.icon><svg x-h-icon data-icon="circle-info" role="presentation" aria-hidden="true"></svg></div>
-          <div x-h-info-page-title x-text="T('$projectName:${tprefix}.defaults.selectTitle', 'Select a ${name}', { name: T('$projectName:${tprefix}.t.${dataName}', '${name}') })"></div>
+          <div x-h-info-page-title x-text="T('$projectName:${tprefix}.defaults.selectTitle', 'Select a {{name}}', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabelJs}') })"></div>
           <div x-h-info-page-description x-text="#if($hasProcess)T('$projectName:${tprefix}.messages.detailSelectRecordTasks', 'Choose a row to see all its details and pending tasks.')#{else}T('$projectName:${tprefix}.messages.detailSelectRecord', 'Choose a row to see all its details.')#end"></div>
         </div>
       </div>
 
       <div x-show="selected" class="vbox size-full overflow-auto">
         <div x-h-toolbar data-variant="transparent" data-size="sm">
-          <span x-h-toolbar-title class="shrink-0" x-text="T('$projectName:${tprefix}.defaults.entityRecord', '{{entity}} {{record}}', { entity: T('$projectName:${tprefix}.t.${dataName}', '${name}'), record: recordLabel(selected) }).trim()"></span>
+          <span x-h-toolbar-title class="shrink-0" x-text="T('$projectName:${tprefix}.defaults.entityRecord', '{{entity}} {{record}}', { entity: T('$projectName:${tprefix}.t.${dataName}', '${entityLabelJs}'), record: recordLabel(selected) }).trim()"></span>
           <div x-h-toolbar-spacer></div>
           <!-- Close the detail panel: returns to the full-width list and clears the selection (Esc
                does the same). Without it the panel could not be dismissed once opened (issue #7463). -->

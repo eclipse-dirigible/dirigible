@@ -145,7 +145,21 @@ final class ModelParameterProcessor {
         // a page names the entity by it inside a single-quoted JavaScript string (a report's no-rows
         // sentence, dirigible #8784).
         entity.put("menuLabelJson", JsonLiterals.escape(menuLabel));
-        entity.put("menuLabelJs", JsLiterals.escape(menuLabel));
+        // The plural (menuLabelJs) and the singular label (entityLabelJs) a page names the entity by sit
+        // inside JavaScript strings, in a page script and in a double-quoted attribute of the markup alike;
+        // the repository names it in Java. Written raw, an apostrophe ("Currency's code") ended the string
+        // and the page's script did not parse; a double quote ended the attribute (#10007). The labels as
+        // authored stay untouched.
+        entity.put("menuLabelJs", JsLiterals.attributeSafe(menuLabel));
+        String entityLabel = ModelTranslations.entityLabel(entity);
+        entity.put("entityLabelJs", JsLiterals.attributeSafe(entityLabel));
+        entity.put("entityLabelJavaLiteral", JavaLiterals.escape(entityLabel));
+        // The other authored labels a page writes into the same JavaScript strings, escaped alike.
+        putLabelJs(entity, "documentLabel");
+        putLabelJs(entity, "documentItemsLabel");
+        for (Map<String, Object> scopedCalendar : asMaps(entity.get("scopedCalendars"))) {
+            putLabelJs(scopedCalendar, "label");
+        }
         String tablePrefix = resolveTablePrefix(parameters);
         if (entity.get("dataCount") != null) {
             entity.put("dataCount", str(entity, "dataCount").replace("${tablePrefix}", tablePrefix));
@@ -2541,6 +2555,7 @@ final class ModelParameterProcessor {
             Map<String, Object> panel = new LinkedHashMap<>();
             panel.put("name", child.get("name"));
             panel.put("label", strOr(child, "menuLabel", str(child, "name")));
+            putLabelJs(panel, "label");
             // One row's label (t.<DATA_NAME>'s text): what a confirmation names the row by.
             panel.put("rowLabel", ModelTranslations.entityLabel(child));
             // The catalog keys the panel's title (t.<DATA_NAME>_plural) and its columns are minted from.
@@ -2624,6 +2639,7 @@ final class ModelParameterProcessor {
             Map<String, Object> column = new LinkedHashMap<>();
             column.put("name", name);
             column.put("label", strOr(property, "widgetLabel", name));
+            putLabelJs(column, "label");
             column.put("dataName", property.get("dataName"));
             column.put("number", Boolean.TRUE.equals(property.get("isNumberType")));
             column.put("date", Boolean.TRUE.equals(property.get("isDateType")));
@@ -2656,7 +2672,23 @@ final class ModelParameterProcessor {
             List<Map<String, Object>> registers = asMaps(entity.get("relatedEntities"));
             for (Map<String, Object> register : registers) {
                 resolveRelatedRegister(register, entities, parameters);
+                // the heading the intent's related: { label } authors freely ("Owner's orders", #10007)
+                putLabelJs(register, "label");
             }
+        }
+    }
+
+    /**
+     * Puts {@code <key>Js}: the authored text of {@code key}, escaped for a single-quoted JavaScript
+     * string that may sit in a double-quoted HTML attribute (#10007). Nothing when there is no text.
+     *
+     * @param holder the map carrying the text
+     * @param key the text's key
+     */
+    private static void putLabelJs(Map<String, Object> holder, String key) {
+        String text = str(holder, key);
+        if (text != null) {
+            holder.put(key + "Js", JsLiterals.attributeSafe(text));
         }
     }
 
@@ -3225,6 +3257,7 @@ final class ModelParameterProcessor {
         Map<String, Object> column = new LinkedHashMap<>();
         column.put("name", name);
         column.put("label", strOr(property, "widgetLabel", NamingHelper.humanizeIdentifier(name)));
+        putLabelJs(column, "label");
         if (property.get("dataName") != null) {
             column.put("dataName", property.get("dataName"));
         }

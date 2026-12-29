@@ -106,7 +106,7 @@
            screen, where a thumb reaches. The content above gets matching bottom padding so the last
            section is not hidden behind it. The overflow menu needs no bottom-sheet variant: its
            popover flips upward on its own when there is no room below. -->
-      <div role="toolbar" :aria-label="T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}')"
+      <div role="toolbar" :aria-label="T('$projectName:${tprefix}.t.${dataName}', '${entityLabelJs}')"
            class="hbox items-center gap-2"
            :class="isNarrow ? 'fixed bottom-0 left-0 right-0 z-20 w-full justify-end border-t bg-background px-4 py-3' : 'shrink-0'">
 
@@ -164,7 +164,7 @@
 ## URL is knowledge the user has to type. Leaving the form is guarded like any other exit.
 #foreach($scopedCalendar in $scopedCalendars)
           <li x-h-menu-item @click="guardExit(() => openScopedCalendar('${scopedCalendar.entity}', '${scopedCalendar.scopeProperty}', id))">
-            <svg role="presentation" x-h-lucide data-lucide="calendar-days"></svg><span x-text="T('$projectName:${tprefix}.t.${scopedCalendar.dataName}_plural', '${scopedCalendar.label}')"></span>
+            <svg role="presentation" x-h-lucide data-lucide="calendar-days"></svg><span x-text="T('$projectName:${tprefix}.t.${scopedCalendar.dataName}_plural', '${scopedCalendar.labelJs}')"></span>
           </li>
 #end
 #end
@@ -293,7 +293,7 @@
   <div x-show="state === 'cannot-create'" x-h-info-page class="p-4">
     <div x-h-info-page-header>
       <div x-h-info-page-media.icon><svg role="presentation" x-h-lucide data-lucide="lock"></svg></div>
-      <div x-h-info-page-title x-text="T('$projectName:${tprefix}.defaults.cannotCreate', 'You can view ${entityLabel} records but not create them.', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}') })"></div>
+      <div x-h-info-page-title x-text="T('$projectName:${tprefix}.defaults.cannotCreate', 'You can view {{name}} records but not create them.', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabelJs}') })"></div>
     </div>
     <div x-h-info-page-content>
       <button x-h-button data-variant="outline" @click="cancel()" x-text="T('$projectName:${tprefix}.defaults.back', 'Back')"></button>
@@ -1083,10 +1083,10 @@
   <div x-h-dialog-overlay :data-open="deleteOpen">
     <div x-h-dialog>
       <div x-h-dialog-header>
-        <h2 x-h-dialog-title x-text="T('$projectName:${tprefix}.defaults.deleteTitle', 'Delete {{name}}?', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}') })"></h2>
+        <h2 x-h-dialog-title x-text="T('$projectName:${tprefix}.defaults.deleteTitle', 'Delete {{name}}?', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabelJs}') })"></h2>
       </div>
       <div x-h-dialog-content>
-        <p x-text="T('$projectName:${tprefix}.messages.deleteConfirm', 'Are you sure you want to delete {{name}}? This action cannot be undone.', { name: T('$projectName:${tprefix}.defaults.entityRecord', '{{entity}} {{record}}', { entity: T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}'), record: recordLabel() }).trim() })"></p>
+        <p x-text="T('$projectName:${tprefix}.messages.deleteConfirm', 'Are you sure you want to delete {{name}}? This action cannot be undone.', { name: T('$projectName:${tprefix}.defaults.entityRecord', '{{entity}} {{record}}', { entity: T('$projectName:${tprefix}.t.${dataName}', '${entityLabelJs}'), record: recordLabel() }).trim() })"></p>
         <div x-show="deleteError" x-h-alert data-variant="negative" role="alert" class="mt-2">
           <div x-h-alert-description class="whitespace-pre-line" x-text="deleteError"></div>
         </div>

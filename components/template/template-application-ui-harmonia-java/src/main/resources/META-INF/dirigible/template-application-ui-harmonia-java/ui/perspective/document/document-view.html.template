@@ -79,7 +79,7 @@
 #if($docNumberProp != "")
           <!-- Document title: the document label + its number, e.g. "Sales Invoice SI-0000001". -->
           <h1 x-h-text.h3 class="truncate">
-            <span x-text="T('$projectName:${tprefix}.t.${dataName}', '${documentLabel}')"></span>
+            <span x-text="T('$projectName:${tprefix}.t.${dataName}', '${documentLabelJs}')"></span>
             <span class="font-bold" x-show="(isEdit || isPreview) &amp;&amp; window.HarmoniaFormat.documentNumber(form.${docNumberProp})" x-text="window.HarmoniaFormat.documentNumber(form.${docNumberProp})"></span>
           </h1>
 #else
@@ -107,7 +107,7 @@
            x-shows here. Order: status text, dismiss, overflow, secondary, primary. On a phone this
            same cluster pins to the bottom of the screen, where a thumb reaches; the content gets
            matching bottom padding so its last section is not hidden behind it. -->
-      <div role="toolbar" :aria-label="T('$projectName:${tprefix}.t.${dataName}', '${documentLabel}')"
+      <div role="toolbar" :aria-label="T('$projectName:${tprefix}.t.${dataName}', '${documentLabelJs}')"
            class="hbox items-center gap-2"
            :class="isNarrow ? 'fixed bottom-0 left-0 right-0 z-20 w-full justify-end border-t bg-background px-4 py-3' : 'shrink-0'">
 
@@ -154,7 +154,7 @@
 ## URL is knowledge the user has to type. Leaving the document is guarded like any other exit.
 #foreach($scopedCalendar in $scopedCalendars)
           <li x-h-menu-item @click="guardExit(() => openScopedCalendar('${scopedCalendar.entity}', '${scopedCalendar.scopeProperty}', id))">
-            <svg role="presentation" x-h-lucide data-lucide="calendar-days"></svg><span x-text="T('$projectName:${tprefix}.t.${scopedCalendar.dataName}_plural', '${scopedCalendar.label}')"></span>
+            <svg role="presentation" x-h-lucide data-lucide="calendar-days"></svg><span x-text="T('$projectName:${tprefix}.t.${scopedCalendar.dataName}_plural', '${scopedCalendar.labelJs}')"></span>
           </li>
 #end
 #end
@@ -535,7 +535,7 @@
     <div class="vbox gap-4 w-full" x-show="itemsEnabled">
       <div x-h-separator data-orientation="horizontal"></div>
       <div class="hbox items-center gap-2">
-        <h3 x-h-text.h4 x-text="itemsDef ? T(itemsDef.tkey, '${documentItemsLabel}') : '${documentItemsLabel}'"></h3>
+        <h3 x-h-text.h4 x-text="itemsDef ? T(itemsDef.tkey, '${documentItemsLabelJs}') : '${documentItemsLabelJs}'"></h3>
       </div>
       <div x-show="itemsError" x-h-alert data-variant="negative" role="alert"><div x-h-alert-description x-text="itemsError"></div></div>
 
@@ -588,7 +588,7 @@
     <div class="vbox gap-4 w-full" x-show="itemsEnabled">
       <div x-h-separator data-orientation="horizontal"></div>
       <div class="hbox items-center gap-2">
-        <h3 x-h-text.h4 x-text="itemsDef ? T(itemsDef.tkey, '${documentItemsLabel}') : '${documentItemsLabel}'"></h3>
+        <h3 x-h-text.h4 x-text="itemsDef ? T(itemsDef.tkey, '${documentItemsLabelJs}') : '${documentItemsLabelJs}'"></h3>
         <div class="flex-1"></div>
         <button type="button" x-h-button data-variant="primary" data-size="sm" x-show="!isPreview" @click="openRowDialog(null)"><svg role="presentation" x-h-lucide data-lucide="plus"></svg><span x-text="T('$projectName:${tprefix}.defaults.add', 'Add')"></span></button>
         <!-- Fill Month: one dialog fill -> a line per working day. Offered only when the line item
@@ -620,7 +620,7 @@
     <div class="vbox gap-4 w-full" x-show="itemsEnabled">
       <div x-h-separator data-orientation="horizontal"></div>
       <div class="hbox items-center gap-2">
-        <h3 x-h-text.h4 x-text="itemsDef ? T(itemsDef.tkey, '${documentItemsLabel}') : '${documentItemsLabel}'"></h3>
+        <h3 x-h-text.h4 x-text="itemsDef ? T(itemsDef.tkey, '${documentItemsLabelJs}') : '${documentItemsLabelJs}'"></h3>
         <div class="flex-1"></div>
         <button type="button" x-h-button data-variant="primary" data-size="sm" x-show="!isPreview" @click="openRowDialog(null)"><svg role="presentation" x-h-lucide data-lucide="plus"></svg><span x-text="T('$projectName:${tprefix}.defaults.add', 'Add')"></span></button>
         <!-- Fill Month: one dialog fill -> a line per working day. Offered only when the line item

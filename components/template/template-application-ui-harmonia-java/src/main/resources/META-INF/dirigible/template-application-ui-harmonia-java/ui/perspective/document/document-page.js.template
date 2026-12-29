@@ -1445,7 +1445,7 @@ document.addEventListener('alpine:init', () => {
       if (!cal) return [];
       return window.HarmoniaCalendar.events(this.items, cal, {
         primaryKey: this.itemsDef.primaryKey,
-        untitled: (id) => T('$projectName:${tprefix}.defaults.recordWithId', '{{name}} #{{id}}', { name: T(this.itemsDef.tkey, '${documentItemsLabel}'), id }),
+        untitled: (id) => T('$projectName:${tprefix}.defaults.recordWithId', '{{name}} #{{id}}', { name: T(this.itemsDef.tkey, '${documentItemsLabelJs}'), id }),
         title: cal.title ? (row => this.itemEventTitle(cal, row)) : null,
       });
     },
@@ -2248,7 +2248,7 @@ document.addEventListener('alpine:init', () => {
     // The title of a document without a number field: the entity name in preview, else what the
     // page is doing to it.
     headerTitle() {
-      const name = T('$projectName:${tprefix}.t.${dataName}', '${documentLabel}');
+      const name = T('$projectName:${tprefix}.t.${dataName}', '${documentLabelJs}');
       if (this.isPreview) return name;
       return this.isEdit
         ? T('$projectName:${tprefix}.defaults.editTitle', 'Edit {{name}}', { name: name })

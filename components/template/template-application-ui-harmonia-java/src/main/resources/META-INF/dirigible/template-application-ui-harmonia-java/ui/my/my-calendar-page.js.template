@@ -98,7 +98,7 @@ document.addEventListener('alpine:init', () => {
         range: #if($calendarRange)true#{else}false#end
       }, {
         primaryKey: '${primaryKeysString}',
-        untitled: (id) => T('$projectName:${tprefix}.defaults.recordWithId', '{{name}} #{{id}}', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabel}'), id }),
+        untitled: (id) => T('$projectName:${tprefix}.defaults.recordWithId', '{{name}} #{{id}}', { name: T('$projectName:${tprefix}.t.${dataName}', '${entityLabelJs}'), id }),
         title: (row) => this.titleFor(row)
       });
     },

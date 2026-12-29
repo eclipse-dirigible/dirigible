@@ -114,7 +114,11 @@ public class ConsumedAttributesAudit {
             "widgetPatternMessage", "widgetLabelTrue", "widgetLabelFalse", "roundToExpression",
             // Read by the DAO stage, which turns it into numberPartitionColumnsJava for the repository's
             // next<Field>Number draw; the UI template never names it (#9322, #9477).
-            "numberPartitionColumns");
+            "numberPartitionColumns",
+            // Written into the pages' JavaScript strings escaped, as menuLabelJs / entityLabelJs /
+            // documentLabelJs / documentItemsLabelJs, and into the repository as entityLabelJavaLiteral
+            // (#10007); the catalog stage writes the labels themselves.
+            "menuLabel", "entityLabel", "documentLabel", "documentItemsLabel");
 
     /**
      * Attributes the entity editor owns: it keeps them in the model for its own authoring surface
