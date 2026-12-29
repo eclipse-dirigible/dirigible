@@ -36,8 +36,11 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
  * attributes, written straight into the Harmonia templates, so they never went through {@code T()}.
  * This reads every template of {@code template-application-ui-harmonia-java} and fails on a static
  * {@code aria-label}, {@code title} or {@code placeholder} that starts with a capital letter, and
- * on visible text written between two tags - each must be bound
- * ({@code :aria-label="T('<key>', 'English')"}, {@code x-text="T(...)"}).
+ * on any text of two letters written straight into the markup (#9925) - each must be bound
+ * ({@code :aria-label="T('<key>', 'English')"}, {@code x-text="T(...)"}). The visible text, the
+ * bound texts and Harmonia's controls are read in the {@code *.html.template} pages; a script
+ * template ({@code *.js.template}) is read only for its static attributes and the script checks
+ * below.
  *
  * <p>
  * The shells a generated application runs in carry the same words, so their pages are read too
@@ -51,8 +54,9 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
  * A screen reader reads what nobody sees, so three shapes are refused too (#9149): a static
  * {@code aria-label} in lower case (an icon announced "image, error" before a Bulgarian message - a
  * decorative icon is {@code role="presentation" aria-hidden="true"}), a select's search input
- * without a name of its own (Harmonia then names it "Search"), and an English literal beside the
- * translator in a bound label ({@code $store.currentUser.name || 'Account'}).
+ * without a name of its own (Harmonia then names it "Search"), and an English literal outside the
+ * translator in a bound label ({@code $store.currentUser.name || 'Account'}) - or in a bound
+ * visible text, {@code x-text}, {@code x-html} or {@code :alt} (#10003).
  *
  * <p>
  * Harmonia words more of its controls itself, in English, unless the page hands it the words: a
@@ -63,9 +67,9 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
  */
 class HarmoniaTemplateLiteralsIT {
 
-    private static final List<String> TEMPLATES =
-            List.of("classpath*:META-INF/dirigible/template-application-ui-harmonia-java/**/*.template",
-                    "classpath*:META-INF/dirigible/template-form-builder-harmonia/**/*.template");
+    /** The templates of a generated application's pages and of its forms. */
+    static final List<String> TEMPLATES = List.of("classpath*:META-INF/dirigible/template-application-ui-harmonia-java/**/*.template",
+            "classpath*:META-INF/dirigible/template-form-builder-harmonia/**/*.template");
 
     /**
      * The shells' pages: the shared views, every Harmonia platform shell, Home, the tenant picker and
@@ -81,8 +85,24 @@ class HarmoniaTemplateLiteralsIT {
     /** A static attribute a screen reader speaks or a tooltip shows; a bound one is preceded by ':'. */
     static final Pattern STATIC_ATTRIBUTE = Pattern.compile("(?<![:\\w.-])(aria-label|title|placeholder)=\"([A-Z][^\"]*)\"");
 
-    /** English words written between two tags of a page. */
-    static final Pattern VISIBLE_TEXT = Pattern.compile(">\\s*([A-Z][A-Za-z]*(?:[ ',.:!?-]+[A-Za-z]+)*[.!?]?)\\s*</");
+    /**
+     * Two letters in a text written straight into a page's markup, whatever their case and whatever
+     * follows them: every visible text is bound through {@code x-text} (#9925).
+     */
+    static final Pattern TWO_LETTERS = Pattern.compile("\\p{L}[^\\p{L}]*\\p{L}");
+
+    /** A character reference - {@code &nbsp;}, {@code &#215;} - which is not text. */
+    private static final Pattern CHARACTER_REFERENCE = Pattern.compile("&(?:[A-Za-z]+|#\\d+|#x[0-9A-Fa-f]+);");
+
+    /** A Velocity comment, line or block, which is no part of the generated page. */
+    private static final Pattern VELOCITY_COMMENT = Pattern.compile("(?s)##[^\\n]*|#\\*.*?\\*#");
+
+    /**
+     * The start of a Velocity directive ({@code #if(}, {@code #{else}}, {@code #end}, a macro's call)
+     * or reference ({@code ${name}}, {@code $!{name}}, {@code $property.name}), whose arguments, if
+     * any, run to the matching bracket.
+     */
+    private static final Pattern VELOCITY_START = Pattern.compile("#\\{?[A-Za-z]\\w*\\}?|\\$!?\\{|\\$!?[A-Za-z]\\w*(?:\\.[A-Za-z]\\w*)*");
 
     /** A static {@code aria-label} in lower case, which a screen reader speaks as written (#9149). */
     static final Pattern STATIC_LOWERCASE_LABEL = Pattern.compile("(?<![:\\w.-])aria-label=\"([a-z][^\"]*)\"");
@@ -130,7 +150,7 @@ class HarmoniaTemplateLiteralsIT {
      * What a page holds besides its markup - comments and script bodies - which may name a control
      * without being one.
      */
-    private static final Pattern NOT_MARKUP = Pattern.compile("(?s)<!--.*?-->|<script\\b.*?</script>");
+    private static final Pattern NOT_MARKUP = Pattern.compile("(?s)<!--.*?-->|<script\\b.*?</script>|<style\\b.*?</style>");
 
     /**
      * An attribute's value, dropped where a control is looked for so that only attribute names are
@@ -154,36 +174,46 @@ class HarmoniaTemplateLiteralsIT {
     }
 
     /**
-     * A bound label, title or placeholder, whose expression may hold a literal only inside the
-     * translator.
+     * A bound label, title, placeholder or alternative text, or a bound visible text ({@code x-text},
+     * {@code x-html}), whose expression may hold a literal only inside the translator (#10003).
      */
-    static final Pattern BOUND_ATTRIBUTE = Pattern.compile("(?<![\\w.-]):(?:aria-label|title|placeholder)=\"([^\"]*)\"");
+    static final Pattern BOUND_ATTRIBUTE =
+            Pattern.compile("(?<![\\w.:-])(?::(?:aria-label|title|placeholder|alt)|x-text|x-html)=\"([^\"]*)\"");
 
     /**
-     * A translator call's key and English fallback - the one place a literal belongs in a bound label.
+     * The start of a translator call, which runs to its matching parenthesis - the one place a literal
+     * belongs in a bound text, its fallback chosen in place included
+     * ({@code T('k', n === 1 ? 'One' : 'Many')}).
      */
-    static final Pattern TRANSLATOR_CALL =
-            Pattern.compile("\\b(?:T|t|shellT)\\(\\s*'(?:[^'\\\\]|\\\\.)*'\\s*(?:,\\s*'(?:[^'\\\\]|\\\\.)*')?");
-
-    /** An English word in quotes. */
-    static final Pattern QUOTED_WORDS = Pattern.compile("'([A-Z][a-z][^']*)'");
+    static final Pattern TRANSLATOR_CALL = Pattern.compile("\\b(?:T|t|shellT)\\(");
 
     /**
-     * A word written after a reference in a generated page's own title - {@code <title>${appTitle} -
-     * Administration</title>} - which {@link #VISIBLE_TEXT} misses, the text not starting with a
-     * capital (#9495).
+     * A literal compared with a value ({@code mode === 'fill'}, {@code 'fill' !== mode}): a value, not
+     * a text.
      */
-    static final Pattern TITLE_WORD_AFTER_REFERENCE = Pattern.compile("<title>[^<]*\\}[^<A-Za-z]*([A-Za-z]{2,}[^<]*)</title>");
+    static final Pattern COMPARED_LITERAL = Pattern.compile("[!=]==?\\s*'(?:[^'\\\\]|\\\\.)*'|'(?:[^'\\\\]|\\\\.)*'\\s*[!=]==?");
+
+    /** A literal in quotes. */
+    static final Pattern QUOTED = Pattern.compile("'((?:[^'\\\\]|\\\\.)*)'");
+
+    /** English words, once a literal's markup is dropped. */
+    static final Pattern ENGLISH_WORDS = Pattern.compile("^\\s*[A-Z][a-z]");
+
+    /** A tag inside a literal ({@code x-html="'<b>Done</b>'"}). */
+    private static final Pattern TAG = Pattern.compile("<[^>]*>");
 
     /** A page's own title element, which no one reads in a shell (see the class comment). */
     private static final Pattern PAGE_TITLE = Pattern.compile("<title>[^<]*</title>");
 
-    /** The shells' scripts: the stores and pages that build text in JavaScript. */
-    private static final List<String> SHELL_SCRIPTS =
-            List.of("classpath*:META-INF/dirigible/application-core/shell/js/**/*.js", "classpath*:META-INF/dirigible/application/**/*.js",
-                    "classpath*:META-INF/dirigible/admin/**/*.js", "classpath*:META-INF/dirigible/partner/**/*.js",
-                    "classpath*:META-INF/dirigible/personal/**/*.js", "classpath*:META-INF/dirigible/builder/**/*.js",
-                    "classpath*:META-INF/dirigible/database/**/*.js", "classpath*:META-INF/dirigible/monitoring/**/*.js");
+    /**
+     * The shells' scripts: the stores and pages that build text in JavaScript, Home's included (#9925).
+     * The static pages' inline scripts are read with the pages ({@link #SHELL_PAGES}).
+     */
+    static final List<String> SHELL_SCRIPTS = List.of("classpath*:META-INF/dirigible/application-core/shell/js/**/*.js",
+            "classpath*:META-INF/dirigible/application/**/*.js", "classpath*:META-INF/dirigible/admin/**/*.js",
+            "classpath*:META-INF/dirigible/partner/**/*.js", "classpath*:META-INF/dirigible/personal/**/*.js",
+            "classpath*:META-INF/dirigible/builder/**/*.js", "classpath*:META-INF/dirigible/database/**/*.js",
+            "classpath*:META-INF/dirigible/monitoring/**/*.js", "classpath*:META-INF/dirigible/home/**/*.js");
 
     /**
      * The About store's clipboard report: "Label: value" lines, each a label and its value rather than
@@ -238,8 +268,7 @@ class HarmoniaTemplateLiteralsIT {
                 collect(problems, path, content, STATIC_ATTRIBUTE, 2);
                 collect(problems, path, content, STATIC_LOWERCASE_LABEL, 1);
                 if (path != null && path.endsWith(".html.template")) {
-                    collect(problems, path, content, VISIBLE_TEXT, 1);
-                    collect(problems, path, content, TITLE_WORD_AFTER_REFERENCE, 1);
+                    collectVisibleText(problems, path, content);
                     collectScreenReaderShapes(problems, path, content);
                 }
             }
@@ -261,7 +290,7 @@ class HarmoniaTemplateLiteralsIT {
                 String content = PAGE_TITLE.matcher(read(page))
                                            .replaceAll("");
                 collect(problems, path, content, STATIC_ATTRIBUTE, 2);
-                collect(problems, path, content, VISIBLE_TEXT, 1);
+                collectVisibleText(problems, path, content);
                 collect(problems, path, content, STATIC_LOWERCASE_LABEL, 1);
                 collectScreenReaderShapes(problems, path, content);
             }
@@ -380,11 +409,42 @@ class HarmoniaTemplateLiteralsIT {
                 <span x-text="T('app:defaults.new', 'New')"></span>
                 <input x-h-select-input placeholder="Language" />
                 """, STATIC_ATTRIBUTE, 2);
-        collect(problems, "sample", "<button type=\"button\">Cancel</button>\n<span x-text=\"T('k', 'Fine')\"></span>", VISIBLE_TEXT, 1);
-        collect(problems, "sample", "<title>${appTitle} - Administration</title>\n<title>${appTitle}</title>", TITLE_WORD_AFTER_REFERENCE,
-                1);
-        assertEquals(List.of("sample:1 Choose date", "sample:2 Report preview", "sample:6 Language", "sample:1 Cancel",
-                "sample:1 Administration"), problems);
+        assertEquals(List.of("sample:1 Choose date", "sample:2 Report preview", "sample:6 Language"), problems);
+    }
+
+    /**
+     * Text written into the markup is caught whatever its case and whatever follows it (#9925); a
+     * template's Velocity, a character reference, a comment, a script and a bound expression's
+     * {@code >} are not text.
+     */
+    @Test
+    void visibleTextOfAnyShapeIsCaught() {
+        List<String> problems = new ArrayList<>();
+        collectVisibleText(problems, "sample", """
+                <button type="button">Cancel</button>
+                <span>save</span>
+                <button>Save <i class="icon"></i></button>
+                <p>Total: <b x-text="sum"></b></p>
+                <title>${appTitle} - Administration</title>
+                <span x-text="T('k', 'Fine')"></span>
+                <title>${appTitle}</title>
+                <span x-show="page >= totalPages ? -1 : 0">&nbsp;&times;</span>
+                #if($property.widgetLabel)${property.widgetLabelJs}#{else}$!{property.name}#end
+                ## a Velocity comment
+                <!-- an HTML comment -->
+                <script>const label = 'Script text';</script>
+                <span>x</span> · <span>#</span>
+                <!DOCTYPE html>
+                <button
+                #if($share)
+                    >
+                #else
+                    :style="isPreview ? '' : 'opacity: .7'">
+                #end
+                <button #if($a) data-a="1">#else data-b="2">#end Print</button>
+                """);
+        assertEquals(List.of("sample:1 Cancel", "sample:2 save", "sample:3 Save", "sample:4 Total:", "sample:5 - Administration",
+                "sample:21 Print"), problems);
     }
 
     /**
@@ -403,11 +463,19 @@ class HarmoniaTemplateLiteralsIT {
                 <button :aria-label="on ? 'Pause auto-refresh' : 'Resume auto-refresh'"></button>
                 <button :aria-label="on ? T('app:pause', 'Pause') : T('app:resume', 'Resume')"></button>
                 <button :title="$store.currentUser.name || T('application-core:shell.user.menu', 'User menu')"></button>
+                <span x-text="ok ? 'Yes' : 'No'"></span>
+                <span x-html="'<b>Done</b>'"></span>
+                <img :alt="'Logo'" />
+                <span x-text="T('k', n === 1 ? 'One {{count}}' : 'Many {{count}}', { count: n })"></span>
+                <span x-text="mode === 'fill' ? T('a', 'A') : T('b', 'B')"></span>
+                <span x-text="'Fill' !== mode ? T('a', 'A (\\'quoted\\')') : '${entityLabel}'"></span>
                 """;
         collect(problems, "sample", sample, STATIC_LOWERCASE_LABEL, 1);
         collectScreenReaderShapes(problems, "sample", sample);
-        assertEquals(List.of("sample:1 error", "sample:3 x-h-select-search aria-label", "sample:6 Account", "sample:7 Pause auto-refresh",
-                "sample:7 Resume auto-refresh"), problems);
+        assertEquals(
+                List.of("sample:1 error", "sample:3 x-h-select-search aria-label", "sample:6 Account", "sample:7 Pause auto-refresh",
+                        "sample:7 Resume auto-refresh", "sample:10 Yes", "sample:10 No", "sample:11 <b>Done</b>", "sample:12 Logo"),
+                problems);
     }
 
     /** A control left with Harmonia's English words is named, with each label its tag lacks. */
@@ -449,12 +517,125 @@ class HarmoniaTemplateLiteralsIT {
         collectUnlabelledControls(problems, path, content);
         Matcher bound = BOUND_ATTRIBUTE.matcher(content);
         while (bound.find()) {
-            Matcher literal = QUOTED_WORDS.matcher(TRANSLATOR_CALL.matcher(bound.group(1))
-                                                                  .replaceAll(""));
+            String outsideTheTranslator = COMPARED_LITERAL.matcher(withoutTranslatorCalls(bound.group(1)))
+                                                          .replaceAll("");
+            Matcher literal = QUOTED.matcher(outsideTheTranslator);
             while (literal.find()) {
-                problems.add(path + ":" + lineOf(content, bound.start()) + " " + literal.group(1));
+                if (ENGLISH_WORDS.matcher(TAG.matcher(literal.group(1))
+                                             .replaceAll(""))
+                                 .find()) {
+                    problems.add(path + ":" + lineOf(content, bound.start()) + " " + literal.group(1));
+                }
             }
         }
+    }
+
+    /** The expression without its translator calls, each dropped to its matching parenthesis. */
+    private static String withoutTranslatorCalls(String expression) {
+        StringBuilder result = new StringBuilder();
+        Matcher call = TRANSLATOR_CALL.matcher(expression);
+        int kept = 0;
+        while (call.find(kept)) {
+            result.append(expression, kept, call.start());
+            kept = closingBracket(expression, call.end() - 1);
+        }
+        return result.append(expression.substring(kept))
+                     .toString();
+    }
+
+    /**
+     * The offset just past the bracket that closes the one at {@code open}, read outside quoted
+     * literals; the end of the text when none closes it.
+     */
+    private static int closingBracket(String text, int open) {
+        int depth = 0;
+        char quote = 0;
+        for (int index = open; index < text.length(); index++) {
+            char character = text.charAt(index);
+            if (quote != 0) {
+                if (character == '\\') {
+                    index++;
+                } else if (character == quote) {
+                    quote = 0;
+                }
+            } else if (character == '\'' || character == '"') {
+                quote = character;
+            } else if (character == '(' || character == '{') {
+                depth++;
+            } else if ((character == ')' || character == '}') && --depth == 0) {
+                return index + 1;
+            }
+        }
+        return text.length();
+    }
+
+    /**
+     * Every text written straight into the markup - between two tags, a tag read to its first {@code >}
+     * outside a quoted value - that holds two letters, once comments, scripts, styles, Velocity and
+     * character references are dropped. A shell page's own {@code <title>} is dropped by its caller. A
+     * stretch holding an attribute ({@code ="}) starts with the rest of a tag - a template's
+     * {@code #if} / {@code #else} whose branches each close the tag, or a macro's body that writes
+     * attributes - so it is read after that tag's {@code >}.
+     */
+    private static void collectVisibleText(List<String> problems, String path, String content) {
+        String markup = blanked(withoutVelocity(blanked(content, NOT_MARKUP)), CHARACTER_REFERENCE);
+        int text = 0;
+        for (int start = markup.indexOf('<'); start >= 0; start = markup.indexOf('<', start + 1)) {
+            if (start + 1 == markup.length() || !(Character.isLetter(markup.charAt(start + 1)) || markup.charAt(start + 1) == '/'
+                    || markup.charAt(start + 1) == '!')) {
+                continue;
+            }
+            collectText(problems, path, markup, text, start);
+            start = tagEnd(markup, start) - 1;
+            text = start + 1;
+        }
+        collectText(problems, path, markup, text, markup.length());
+    }
+
+    private static void collectText(List<String> problems, String path, String markup, int from, int to) {
+        String text = markup.substring(from, to);
+        if (text.contains("=\"")) {
+            // the rest of a tag: the text, if any, follows its first > outside a quoted value
+            int rest = tagEnd(markup, from - 1);
+            if (rest <= to) {
+                collectText(problems, path, markup, rest, to);
+            }
+            return;
+        }
+        if (TWO_LETTERS.matcher(text)
+                       .find()) {
+            int offset = from;
+            while (Character.isWhitespace(markup.charAt(offset))) {
+                offset++;
+            }
+            problems.add(path + ":" + lineOf(markup, offset) + " " + text.trim()
+                                                                         .replaceAll("\\s+", " "));
+        }
+    }
+
+    /**
+     * The content with a template's Velocity turned into blanks - its comments, and each directive and
+     * reference with its arguments - keeping offsets and lines.
+     */
+    private static String withoutVelocity(String content) {
+        StringBuilder result = new StringBuilder(blanked(content, VELOCITY_COMMENT));
+        Matcher start = VELOCITY_START.matcher(result);
+        int from = 0;
+        while (start.find(from)) {
+            int end = start.end();
+            if (result.charAt(end - 1) == '{') {
+                end = closingBracket(result.toString(), end - 1);
+            } else if (end < result.length() && result.charAt(end) == '(') {
+                end = closingBracket(result.toString(), end);
+            }
+            for (int index = start.start(); index < end; index++) {
+                if (result.charAt(index) != '\n') {
+                    result.setCharAt(index, ' ');
+                }
+            }
+            from = end;
+        }
+        return result.toString();
     }
 
     /**

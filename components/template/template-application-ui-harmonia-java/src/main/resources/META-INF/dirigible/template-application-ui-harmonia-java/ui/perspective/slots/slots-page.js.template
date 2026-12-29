@@ -215,7 +215,7 @@ document.addEventListener('alpine:init', () => {
           const slot = { date: date, start: start, end: hhmm(Math.min(sh * 60 + sm + step, 24 * 60 - 1)) };
           if (start in day) {
             const booking = day[start];
-            const label = booking.title || (entity + ' #' + booking.id);
+            const label = booking.title || T('$projectName:${tprefix}.defaults.recordWithId', '{{name}} #{{id}}', { name: entity, id: booking.id });
             Object.assign(slot, { available: false, clickable: true, color: 'blue', description: label, tooltip: label, bookingId: booking.id,
               data: { booking: String(booking.id) } });
           }

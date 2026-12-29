@@ -63,9 +63,13 @@
     },
 
     /**
-     * The rows as calendar events. `opts`: { primaryKey, label?, title? } - `title(row)` resolves the
-     * event's own title (so a caller can run a FK through its own lookup map) and falls back to
-     * "<label> #<id>". A row with no start value carries no position on a timeline and is skipped.
+     * The rows as calendar events. `opts`: { primaryKey, title?, untitled? } - `title(row)` resolves the
+     * event's own title (so a caller can run a FK through its own lookup map), and `untitled(id)` names
+     * an event without one ("<label> #<id>" in the user's language - this file has no translator). A
+     * row with no start value carries no position on a timeline and is skipped.
+     *
+     * The title is a getter, so the calendar, which reads it inside its own effect, draws it again when
+     * the translations arrive after the rows (#9925).
      */
     events(rows, cal, opts) {
       if (!cal || !cal.start) return [];
@@ -74,14 +78,19 @@
         const start = this.toISO(row[cal.start]);
         if (!start) return null;
         const id = row[o.primaryKey];
-        const title = o.title ? o.title(row) : null;
         const event = {
           id: String(id),
-          title: (title === undefined || title === null || String(title) === '')
-            ? ((o.label || 'Record') + ' #' + id) : String(title),
           start: start,
           allDay: cal.range ? true : this.isDateOnly(row[cal.start]),
         };
+        Object.defineProperty(event, 'title', {
+          enumerable: true,
+          get: () => {
+            const title = o.title ? o.title(row) : null;
+            if (title !== undefined && title !== null && String(title) !== '') return String(title);
+            return o.untitled ? o.untitled(id) : '#' + id;
+          },
+        });
         if (cal.end) {
           const end = this.toISO(row[cal.end]);
           if (end) event.end = end;

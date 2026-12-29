@@ -609,7 +609,8 @@
                     if (!this.entity) return '';
                     return this.mode === 'create'
                         ? T('application-core:generated.defaults.newEntity', 'New {{name}}', { name: this.entity.name })
-                        : this.entity.name + (this.recordId == null ? '' : ' #' + this.recordId);
+                        : (this.recordId == null ? this.entity.name
+                            : T('application-core:generated.defaults.recordWithId', '{{name}} #{{id}}', { name: this.entity.name, id: this.recordId }));
                 },
 
                 /** Whether a column holds another value than the editor opened with. Empty is one value
@@ -679,7 +680,11 @@
                 },
 
                 /** The record a delete names: its entity's name and its key, as the editor names it. */
-                deleteName() { return this.entity && this.deleteTarget ? this.entity.name + ' #' + this.deleteTarget[this.entity.pk] : ''; },
+                deleteName() {
+                    return this.entity && this.deleteTarget
+                        ? T('application-core:generated.defaults.recordWithId', '{{name}} #{{id}}', { name: this.entity.name, id: this.deleteTarget[this.entity.pk] })
+                        : '';
+                },
 
                 async confirmDelete() {
                     const row = this.deleteTarget;

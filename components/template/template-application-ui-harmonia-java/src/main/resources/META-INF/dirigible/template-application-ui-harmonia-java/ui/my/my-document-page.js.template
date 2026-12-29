@@ -615,7 +615,7 @@ document.addEventListener('alpine:init', () => {
         view: (cal && cal.view) || 'month',
         events: cal ? window.HarmoniaCalendar.events(this.items, cal, {
           primaryKey: d.primaryKey,
-          label: '${documentItemsLabel}',
+          untitled: (id) => T('$projectName:${tprefix}.defaults.recordWithId', '{{name}} #{{id}}', { name: T(d.tkey, '${documentItemsLabel}'), id }),
           title: cal.title ? (row => this.itemEventTitle(cal, row)) : null,
         }) : [],
       };
@@ -1078,7 +1078,9 @@ document.addEventListener('alpine:init', () => {
       return (child.rows || []).map(row => {
         const start = this.childToISO(row[child.calendar.start]);
         if (!start) return null;
-        const ev = { id: row.Id, title: this.childEventTitle(child, row), start: start, allDay: true };
+        const ev = { id: row.Id, start: start, allDay: true };
+        // A getter: the calendar reads it in its own effect, so it follows translations that arrive after the rows (#9925).
+        Object.defineProperty(ev, 'title', { enumerable: true, get: () => this.childEventTitle(child, row) });
         if (child.calendar.end) {
           const end = this.childToISO(row[child.calendar.end]);
           if (end) ev.end = end;
@@ -1094,7 +1096,7 @@ document.addEventListener('alpine:init', () => {
         if (resolved !== undefined && resolved !== null && String(resolved) !== '') return String(resolved);
         if (v !== undefined && v !== null && String(v) !== '') return String(v);
       }
-      return T(child.tkey, child.label) + ' #' + row.Id;
+      return T('$projectName:${tprefix}.defaults.recordWithId', '{{name}} #{{id}}', { name: T(child.tkey, child.label), id: row.Id });
     },
     childToISO(v) {
       if (v === undefined || v === null || v === '') return '';

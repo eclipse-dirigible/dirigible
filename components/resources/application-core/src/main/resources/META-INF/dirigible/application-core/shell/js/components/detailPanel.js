@@ -326,7 +326,6 @@ function detailPanel(def, masterId, master) {
           if (!start) return null;
           const ev = {
             id: String(row[this.def.primaryKey]),
-            title: this.eventTitle(row),
             start: start,
             allDay: cal.range ? true : this.isDateOnly(row[cal.start]),
           };
@@ -335,6 +334,9 @@ function detailPanel(def, masterId, master) {
             if (end) ev.end = end;
           }
           if (cal.color) ev.color = this.colorFor(row[cal.color]);
+          // A getter: the calendar reads it in its own effect, so it follows translations that arrive
+          // after the rows (#9925).
+          Object.defineProperty(ev, "title", { enumerable: true, get: () => this.eventTitle(row) });
           return ev;
         })
         .filter(Boolean);
@@ -354,7 +356,7 @@ function detailPanel(def, masterId, master) {
         }
         if (v !== undefined && v !== null && String(v) !== "") return String(v);
       }
-      return this.def.label + " #" + row[this.def.primaryKey];
+      return T('application-core:generated.defaults.recordWithId', '{{name}} #{{id}}', { name: T(this.def.tkey, this.def.label), id: row[this.def.primaryKey] });
     },
     toISO(v) {
       if (v === undefined || v === null || v === "") return "";

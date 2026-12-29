@@ -196,6 +196,7 @@
       "chartCategory": "Категория",
       "chartSegment": "Сегмент",
       "chartValue": "Стойност",
+      "recordWithId": "{{name}} #{{id}}",
       "create": "Създай",
       "edit": "Редактирай",
       "editLine": "Редакция на ред",
