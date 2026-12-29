@@ -36,6 +36,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.ArrayList;
 import java.util.Set;
@@ -76,6 +77,9 @@ public class DefaultSqlDialect<SELECT extends SelectBuilder, INSERT extends Inse
             "null", "like", "rlike", "xor")));
 
     private static final Logger logger = LoggerFactory.getLogger(DefaultSqlDialect.class);
+
+    /** What the catalog lists under a name that holds no table. */
+    private static final Set<String> NOT_TABLES = Set.of(METADATA_VIEW, METADATA_ALIAS, METADATA_SYNONYM);
 
     /**
      * Select.
@@ -249,7 +253,8 @@ public class DefaultSqlDialect<SELECT extends SelectBuilder, INSERT extends Inse
     }
 
     /**
-     * Exists.
+     * Whether the connection's schema holds a table of this name. A view, an alias or a synonym of the
+     * name is no table (#9874): it is not altered as one.
      *
      * @param connection the connection
      * @param table the table
@@ -258,7 +263,8 @@ public class DefaultSqlDialect<SELECT extends SelectBuilder, INSERT extends Inse
      */
     @Override
     public boolean existsTable(Connection connection, String table) throws SQLException {
-        return exists(connection, table, DatabaseArtifactTypes.TABLE);
+        String type = objectType(connection, connection.getSchema(), table);
+        return type != null && !NOT_TABLES.contains(type);
     }
 
     /**
@@ -287,18 +293,51 @@ public class DefaultSqlDialect<SELECT extends SelectBuilder, INSERT extends Inse
      */
     @Override
     public boolean exists(Connection connection, String schema, String table, int type) throws SQLException {
-        boolean exists = false;
-        String normalizeTableName = normalizeTableName(table);
+        return objectType(connection, schema, table) != null;
+    }
+
+    /**
+     * The type the catalog lists the object of this name under in the schema - TABLE (BASE TABLE on
+     * H2), VIEW, SYNONYM, ... - or null when there is none. The name is looked up as it is, then as the
+     * database folds an unquoted one. {@code getTables} reads the name as a pattern, in which an
+     * underscore matches any one character, so what it returns is compared with the name (#9874) -
+     * rather than escaped, which a driver may not support (MongoDB's has no escape and lists every
+     * collection).
+     *
+     * @param connection the connection
+     * @param schema the schema, null for any
+     * @param table the name, quoted or not
+     * @return the type, or null
+     * @throws SQLException the SQL exception
+     */
+    public static String objectType(Connection connection, String schema, String table) throws SQLException {
+        String name = normalizeTableName(table);
         DatabaseMetaData metadata = connection.getMetaData();
-        ResultSet resultSet =
-                metadata.getTables(null, schema, normalizeTableName, ISqlKeywords.METADATA_TABLE_TYPES.toArray(new String[] {}));
-        exists = resultSet != null && resultSet.next();
-        if (!exists) {
-            resultSet = metadata.getTables(null, schema, normalizeTableName.toUpperCase(),
-                    ISqlKeywords.METADATA_TABLE_TYPES.toArray(new String[] {}));
-            exists = resultSet != null && resultSet.next();
+        String type = objectType(metadata, schema, name);
+        String folded = metadata.storesLowerCaseIdentifiers() ? name.toLowerCase(Locale.ROOT) : name.toUpperCase(Locale.ROOT);
+        return type != null || folded.equals(name) ? type : objectType(metadata, schema, folded);
+    }
+
+    /**
+     * A table of the name wins over a synonym or a view of it, which a lookup in several schemas may
+     * list first.
+     */
+    private static String objectType(DatabaseMetaData metadata, String schema, String name) throws SQLException {
+        boolean caseSensitive = metadata.supportsMixedCaseQuotedIdentifiers();
+        String type = null;
+        try (ResultSet found = metadata.getTables(null, schema, name, ISqlKeywords.METADATA_TABLE_TYPES.toArray(new String[] {}))) {
+            while (found.next()) {
+                String foundName = found.getString("TABLE_NAME");
+                if (caseSensitive ? name.equals(foundName) : name.equalsIgnoreCase(foundName)) {
+                    String foundType = found.getString("TABLE_TYPE");
+                    if (!NOT_TABLES.contains(foundType)) {
+                        return foundType;
+                    }
+                    type = type != null ? type : foundType;
+                }
+            }
         }
-        return exists;
+        return type;
     }
 
     /**

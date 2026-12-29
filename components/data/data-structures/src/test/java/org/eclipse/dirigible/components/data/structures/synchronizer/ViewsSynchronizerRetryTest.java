@@ -21,7 +21,7 @@ import org.eclipse.dirigible.components.data.structures.service.ViewService;
 import org.eclipse.dirigible.components.database.DatabaseSystem;
 import org.eclipse.dirigible.components.database.DirigibleConnection;
 import org.eclipse.dirigible.components.database.DirigibleDataSource;
-import org.eclipse.dirigible.database.sql.SqlFactory;
+import org.eclipse.dirigible.database.sql.dialects.DefaultSqlDialect;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -282,8 +282,7 @@ class ViewsSynchronizerRetryTest {
      */
     private boolean viewExists() throws SQLException {
         try (Connection connection = DriverManager.getConnection(JDBC_URL, "sa", "")) {
-            return SqlFactory.getNative(connection)
-                             .existsTable(connection, VIEW_NAME);
+            return "VIEW".equals(DefaultSqlDialect.objectType(connection, connection.getSchema(), VIEW_NAME));
         }
     }
 
