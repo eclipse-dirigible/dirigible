@@ -10,15 +10,10 @@
 package org.eclipse.dirigible.database.sql.dialects.mysql;
 
 import org.eclipse.dirigible.database.sql.DataType;
-import org.eclipse.dirigible.database.sql.ISqlKeywords;
 import org.eclipse.dirigible.database.sql.builders.AlterBranchingBuilder;
 import org.eclipse.dirigible.database.sql.builders.records.InsertBuilder;
 import org.eclipse.dirigible.database.sql.dialects.DefaultSqlDialect;
 
-import java.sql.Connection;
-import java.sql.DatabaseMetaData;
-import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
@@ -111,23 +106,6 @@ public class MySQLSqlDialect extends
     @Override
     public boolean isSequenceSupported() {
         return false;
-    }
-
-    /**
-     * Exists.
-     *
-     * @param connection the connection
-     * @param table the table
-     * @return true, if successful
-     * @throws SQLException the SQL exception
-     */
-    @Override
-    public boolean existsTable(Connection connection, String table) throws SQLException {
-        table = normalizeTableName(table);
-        DatabaseMetaData metadata = connection.getMetaData();
-        ResultSet resultSet = metadata.getTables(null, null, DefaultSqlDialect.normalizeTableName(table.toUpperCase()),
-                ISqlKeywords.METADATA_TABLE_TYPES.toArray(new String[] {}));
-        return resultSet.next();
     }
 
     /**

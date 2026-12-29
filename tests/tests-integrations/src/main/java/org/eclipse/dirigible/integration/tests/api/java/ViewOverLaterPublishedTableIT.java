@@ -15,7 +15,7 @@ import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.data.structures.domain.View;
 import org.eclipse.dirigible.components.data.structures.service.ViewService;
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
-import org.eclipse.dirigible.database.sql.SqlFactory;
+import org.eclipse.dirigible.database.sql.dialects.DefaultSqlDialect;
 import org.eclipse.dirigible.repository.api.IRepository;
 import org.eclipse.dirigible.repository.api.IRepositoryStructure;
 import org.eclipse.dirigible.tests.base.IntegrationTest;
@@ -177,8 +177,7 @@ class ViewOverLaterPublishedTableIT extends IntegrationTest {
     private boolean viewExists() throws Exception {
         try (Connection connection = dataSourceManager.getDefaultDataSource()
                                                       .getConnection()) {
-            return SqlFactory.getNative(connection)
-                             .existsTable(connection, VIEW_NAME);
+            return "VIEW".equals(DefaultSqlDialect.objectType(connection, connection.getSchema(), VIEW_NAME));
         }
     }
 

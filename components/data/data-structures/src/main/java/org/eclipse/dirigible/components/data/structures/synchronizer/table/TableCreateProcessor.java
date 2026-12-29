@@ -30,6 +30,7 @@ import org.eclipse.dirigible.database.sql.DataType;
 import org.eclipse.dirigible.database.sql.ISqlKeywords;
 import org.eclipse.dirigible.database.sql.SqlFactory;
 import org.eclipse.dirigible.database.sql.builders.table.CreateTableBuilder;
+import org.eclipse.dirigible.database.sql.dialects.DefaultSqlDialect;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -64,6 +65,14 @@ public class TableCreateProcessor {
         String tableName = "\"" + tableModel.getName() + "\"";
 
         logger.debug("Processing Create Table: [{}]", tableName);
+        // what holds the name is said here: a view of it is no table to alter, and the database's own
+        // refusal does not name the view (#9874)
+        String holder = DefaultSqlDialect.objectType(connection,
+                tableModel.getSchema() != null ? tableModel.getSchema() : connection.getSchema(), tableModel.getName());
+        if (holder != null) {
+            throw new SQLException(
+                    "Table [" + tableModel.getName() + "] cannot be created: the schema already holds a " + holder + " of that name");
+        }
         CreateTableBuilder createTableBuilder = SqlFactory.getNative(connection)
                                                           .create()
                                                           .table(tableName);

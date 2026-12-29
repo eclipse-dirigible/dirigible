@@ -26,6 +26,7 @@ import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.database.TenantSchemaTable;
 import org.eclipse.dirigible.database.sql.DataType;
 import org.eclipse.dirigible.database.sql.SqlFactory;
+import org.eclipse.dirigible.database.sql.dialects.DefaultSqlDialect;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -286,8 +287,8 @@ class DocumentNumberStore implements TenantSchemaTable {
         String[] components = partition.split(Pattern.quote(DocumentNumberService.PARTITION_SEPARATOR), -1);
         if (components.length != rows.partitionColumns()
                                      .size()
-                || !SqlFactory.getNative(connection)
-                              .existsTable(connection, rows.table())) {
+                // a view of the rows is read as well (#9874)
+                || DefaultSqlDialect.objectType(connection, connection.getSchema(), rows.table()) == null) {
             return OptionalLong.empty();
         }
         StringBuilder where = new StringBuilder();
@@ -394,8 +395,8 @@ class DocumentNumberStore implements TenantSchemaTable {
     List<PartitionValue> readPartitionSource(String table, String key, String label) throws SQLException {
         try (Connection connection = dataSourcesManager.getDefaultDataSource()
                                                        .getConnection()) {
-            if (!SqlFactory.getNative(connection)
-                           .existsTable(connection, table)) {
+            // a view is read as well (#9874)
+            if (DefaultSqlDialect.objectType(connection, connection.getSchema(), table) == null) {
                 return List.of();
             }
             String sql = SqlFactory.getNative(connection)

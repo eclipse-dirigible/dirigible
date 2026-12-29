@@ -10,7 +10,6 @@
 package org.eclipse.dirigible.database.sql.dialects.postgres;
 
 import java.sql.Connection;
-import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -20,7 +19,6 @@ import java.util.HashSet;
 import java.util.Set;
 
 import org.eclipse.dirigible.database.sql.DataType;
-import org.eclipse.dirigible.database.sql.ISqlKeywords;
 import org.eclipse.dirigible.database.sql.builders.AlterBranchingBuilder;
 import org.eclipse.dirigible.database.sql.builders.DropBranchingBuilder;
 import org.eclipse.dirigible.database.sql.builders.records.DeleteBuilder;
@@ -182,33 +180,6 @@ public class PostgresSqlDialect extends
             case BLOB, BINARY_LARGE_OBJECT, BYTEA, VARBINARY, BINARY_VARYING, BINARY -> true;
             default -> false;
         };
-    }
-
-    /**
-     * Exists.
-     *
-     * @param connection the connection
-     * @param table the table
-     * @return true, if successful
-     * @throws SQLException the SQL exception
-     */
-    @Override
-    public boolean existsTable(Connection connection, String table) throws SQLException {
-        boolean exists = false;
-        ResultSet resultSet = null;
-
-        String normalizeTableName = normalizeTableName(table);
-        DatabaseMetaData metadata = connection.getMetaData();
-
-        String schema = connection.getSchema();
-        resultSet = metadata.getTables(null, schema, normalizeTableName, ISqlKeywords.METADATA_TABLE_TYPES.toArray(new String[] {}));
-        exists = resultSet != null && resultSet.next();
-        if (!exists) {
-            resultSet = metadata.getTables(null, schema, DefaultSqlDialect.normalizeTableName(normalizeTableName.toLowerCase()),
-                    ISqlKeywords.METADATA_TABLE_TYPES.toArray(new String[] {}));
-            exists = resultSet != null && resultSet.next();
-        }
-        return exists;
     }
 
     /**

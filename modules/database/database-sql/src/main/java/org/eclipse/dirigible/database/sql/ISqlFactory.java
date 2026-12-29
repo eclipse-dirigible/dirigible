@@ -98,7 +98,9 @@ public interface ISqlFactory<SELECT extends SelectBuilder, INSERT extends Insert
     public DROP drop();
 
     /**
-     * Exists.
+     * Whether the connection's schema holds a table of exactly this name - not one whose name matches
+     * it as a pattern, and not a view, alias or synonym of the name (#9874; HANA's probe counts a view
+     * too).
      *
      * @param connection the connection
      * @param table the table

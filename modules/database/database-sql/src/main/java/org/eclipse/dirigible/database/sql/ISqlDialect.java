@@ -129,7 +129,8 @@ public interface ISqlDialect<SELECT extends SelectBuilder, INSERT extends Insert
     String getUniqueArgument();
 
     /**
-     * Check existence of a table.
+     * Check existence of a table of exactly this name; a view, alias or synonym of the name is no table
+     * (#9874; HANA's probe counts a view too).
      *
      * @param connection the current connection
      * @param table the table name
