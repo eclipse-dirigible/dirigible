@@ -17,6 +17,7 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 
 import org.graalvm.polyglot.Context;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -37,6 +38,59 @@ import org.junit.jupiter.params.provider.ValueSource;
  * to load the projections.
  */
 class ShellProjectionTranslationIT {
+
+    @Test
+    void aFreshApplicationSessionUsesTheDeclaredAllApplicationsView() {
+        try (Context context = load("application")) {
+            context.eval("js",
+                    "__projections.push({ id: 'suite', label: 'All applications', all: true }); var shell = __factory(); shell.loadProjections();");
+            assertEquals("suite", eval(context, "shell.projectionId"));
+            assertEquals("null", eval(context, "shell.activeProjection()"), "the default view must not hide deployed applications");
+        }
+    }
+
+    @Test
+    void anApplicationSessionKeepsItsValidSavedView() {
+        try (Context context = load("application")) {
+            context.eval("js",
+                    "__projections.push({ id: 'suite', label: 'All applications', all: true }); localStorage.getItem = function () { return 'legacy'; }; var shell = __factory(); shell.loadProjections();");
+            assertEquals("legacy", eval(context, "shell.projectionId"), "a saved choice must not be reset to the full suite");
+        }
+    }
+
+    @Test
+    void aRemovedSavedApplicationViewFallsBackToAllApplications() {
+        try (Context context = load("application")) {
+            context.eval("js",
+                    "__projections.push({ id: 'suite', label: 'All applications', all: true }); localStorage.getItem = function () { return 'removed'; }; var shell = __factory(); shell.loadProjections();");
+            assertEquals("suite", eval(context, "shell.projectionId"));
+        }
+    }
+
+    @Test
+    void anApplicationSessionWithoutBrowserStorageStillUsesAllApplications() {
+        try (Context context = load("application")) {
+            context.eval("js",
+                    "__projections.push({ id: 'suite', label: 'All applications', all: true }); localStorage.getItem = function () { throw new Error('Storage unavailable'); }; var shell = __factory(); shell.loadProjections();");
+            assertEquals("suite", eval(context, "shell.projectionId"));
+        }
+    }
+
+    @Test
+    void aDeploymentWithoutAnAllApplicationsViewKeepsItsFirstOfferedView() {
+        try (Context context = load("application")) {
+            context.eval("js", "var shell = __factory(); shell.loadProjections();");
+            assertEquals("store", eval(context, "shell.projectionId"));
+        }
+    }
+
+    @Test
+    void aDeploymentWithoutOfferedViewsHasNoInventedSelection() {
+        try (Context context = load("application")) {
+            context.eval("js", "__projections = []; var shell = __factory(); shell.loadProjections();");
+            assertEquals("", eval(context, "shell.projectionId"));
+        }
+    }
 
     @ParameterizedTest
     @ValueSource(strings = {"application", "admin", "partner", "personal"})

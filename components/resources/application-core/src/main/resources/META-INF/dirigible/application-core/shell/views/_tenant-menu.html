@@ -25,7 +25,8 @@
   renders in place, so the bindings on it stay live.
 -->
 <template x-if="$store.tenant.visible && !$store.tenant.hasMenu">
-  <div id="tenant-menu-trigger" x-h-badge data-variant="outline" class="hbox items-center gap-1" :title="$store.tenant.hint">
+  <div id="tenant-menu-trigger" x-h-badge data-variant="outline" class="hbox items-center gap-1" role="group"
+       :aria-label="$store.tenant.accessibleLabel" :title="$store.tenant.hint">
     <svg x-h-lucide role="presentation" data-lucide="building-2"></svg>
     <span class="truncate max-w-xs" x-text="$store.tenant.label"></span>
   </div>
@@ -33,6 +34,7 @@
 <template x-if="$store.tenant.visible && $store.tenant.hasMenu">
   <div class="hbox items-center gap-2">
     <button id="tenant-menu-trigger" type="button" x-h-button x-h-menu-trigger.dropdown.chevron data-variant="outline" data-size="sm"
+            :aria-label="$store.tenant.accessibleLabel"
             :title="$store.tenant.t('shell.tenant.switch', 'Switch tenant')">
       <svg x-h-lucide role="presentation" data-lucide="building-2"></svg>
       <span class="truncate max-w-xs" x-text="$store.tenant.label"></span>
