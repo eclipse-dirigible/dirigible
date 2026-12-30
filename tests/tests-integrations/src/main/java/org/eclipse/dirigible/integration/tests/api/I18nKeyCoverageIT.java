@@ -71,6 +71,8 @@ import tools.jackson.databind.node.ObjectNode;
 class I18nKeyCoverageIT {
 
     private static final String DIRIGIBLE = "META-INF/dirigible/";
+    private static final String REPORT_PAGE_TEMPLATE =
+            DIRIGIBLE + "template-application-ui-harmonia-java/ui/perspective/report-file/index.html.template";
 
     private static final String CORE_I18N = DIRIGIBLE + "application-core/i18n/";
 
@@ -603,27 +605,9 @@ class I18nKeyCoverageIT {
      */
     @Test
     void aReportWordHasOneHome() {
-        Map<String, String> english = coreCatalog("en-US");
-        Map<String, String> bulgarian = coreCatalog("bg-BG");
-        Map<String, String> generatedKeyOf = new TreeMap<>();
-        english.forEach((key, value) -> {
-            if (key.startsWith("generated.")) {
-                generatedKeyOf.putIfAbsent(value, key);
-            }
-        });
-        Map<String, String> aliases = new TreeMap<>();
-        english.forEach((key, value) -> {
-            if (key.startsWith("shell.report.") && generatedKeyOf.containsKey(value)) {
-                aliases.put(key, generatedKeyOf.get(value));
-            }
-        });
-        List<String> problems = new ArrayList<>();
-        aliases.forEach((alias, generated) -> {
-            if (!Objects.equals(bulgarian.get(alias), bulgarian.get(generated))) {
-                problems.add(alias + " reads \"" + bulgarian.get(alias) + "\" in bg-BG, " + generated + " \"" + bulgarian.get(generated)
-                        + "\" - an alias must read what its generated key reads");
-            }
-        });
+        Map<String, Map<String, String>> catalogs = shippedCoreCatalogs();
+        Map<String, String> aliases = reportAliases(catalogs.get("en-US"));
+        List<String> problems = aliasDisagreements(aliases, catalogs);
         Pattern aliasUse = Pattern.compile("shell\\.report\\.([A-Za-z]+)\\b");
         for (String location : List.of("classpath*:" + DIRIGIBLE + "template-application-ui-harmonia-java/**/*.template",
                 "classpath*:" + DIRIGIBLE + "application-core/shell/**/*.js",
@@ -642,24 +626,136 @@ class I18nKeyCoverageIT {
     }
 
     /**
-     * The report page and a generated list read the same Bulgarian word for the controls they share
-     * (#8783): each page's own {@code T()} call for the word, as its template writes it, resolved over
-     * the shipped Bulgarian catalogs.
+     * An alias that reads otherwise than its generated twin is caught in any language, not only in
+     * Bulgarian (#10017): a third language planted beside the shipped ones, with one alias changed.
+     */
+    @Test
+    void anAliasThatDisagreesInAThirdLanguageIsCaught() {
+        Map<String, Map<String, String>> catalogs = shippedCoreCatalogs();
+        Map<String, String> german = new TreeMap<>(catalogs.get("bg-BG"));
+        german.put("generated.messages.noDataTitle", "Keine Daten");
+        german.put("shell.report.noData", "Nichts gefunden, l'Übersicht");
+        catalogs.put("de-DE", german);
+        assertEquals(
+                List.of("shell.report.noData reads \"Nichts gefunden, l'Übersicht\" in de-DE, generated.messages.noDataTitle"
+                        + " \"Keine Daten\" - an alias must read what its generated key reads"),
+                aliasDisagreements(reportAliases(catalogs.get("en-US")), catalogs));
+    }
+
+    /** Every language's application-core namespace, keyed by its locale, the default one first. */
+    private static Map<String, Map<String, String>> shippedCoreCatalogs() {
+        Map<String, Map<String, String>> catalogs = new LinkedHashMap<>();
+        for (String locale : languages()) {
+            catalogs.put(locale, coreCatalog(locale));
+        }
+        return catalogs;
+    }
+
+    /**
+     * The {@code shell.report} words that read in English what a {@code generated} key reads, each with
+     * that generated key.
+     */
+    private static Map<String, String> reportAliases(Map<String, String> english) {
+        Map<String, String> generatedKeyOf = new TreeMap<>();
+        english.forEach((key, value) -> {
+            if (key.startsWith("generated.")) {
+                generatedKeyOf.putIfAbsent(value, key);
+            }
+        });
+        Map<String, String> aliases = new TreeMap<>();
+        english.forEach((key, value) -> {
+            if (key.startsWith("shell.report.") && generatedKeyOf.containsKey(value)) {
+                aliases.put(key, generatedKeyOf.get(value));
+            }
+        });
+        return aliases;
+    }
+
+    /**
+     * Every alias that reads, in a language other than English - the one the aliases are found in -
+     * otherwise than its generated key.
+     */
+    private static List<String> aliasDisagreements(Map<String, String> aliases, Map<String, Map<String, String>> catalogs) {
+        List<String> problems = new ArrayList<>();
+        catalogs.forEach((locale, catalog) -> {
+            if ("en-US".equals(locale)) {
+                return;
+            }
+            aliases.forEach((alias, generated) -> {
+                if (!Objects.equals(catalog.get(alias), catalog.get(generated))) {
+                    problems.add(alias + " reads \"" + catalog.get(alias) + "\" in " + locale + ", " + generated + " \""
+                            + catalog.get(generated) + "\" - an alias must read what its generated key reads");
+                }
+            });
+        });
+        return problems;
+    }
+
+    /**
+     * The report page and a generated list read the same word for the controls they share (#8783), in
+     * every language other than English, whose pages render the baked literals (#10017): each page's
+     * own {@code T()} call for the word, as its template writes it, resolved over the shipped catalogs.
+     * The rule is that the two agree, not which word they read; the shipped Bulgarian catalog is the
+     * example that they read the expected words.
      */
     @Test
     void theReportPageAndAGeneratedListReadTheSameWords() {
-        String reportPage = read(DIRIGIBLE + "template-application-ui-harmonia-java/ui/perspective/report-file/index.html.template");
-        String list = read(DIRIGIBLE + "template-application-ui-harmonia-java/ui/perspective/manage/list-view.html.template");
+        ObjectNode translations = shippedTranslations(JSON.createObjectNode());
+        assertNoneMissing("words the report page and a generated list read differently", reportWordDisagreements(translations));
         Map<String, String> words =
                 Map.of("Refresh", "Опресни", "Previous", "Предишна", "Next", "Следваща", "Choose date", "Избор на дата");
         try (Context context = loadI18n("bg", JSON.createObjectNode(), STUB_I18NEXT)) {
-            words.forEach((english, bulgarian) -> {
-                assertEquals(bulgarian, t(context, keyFor(reportPage, english, "orders:SalesByMonth-report."), english),
-                        "the report page's " + english);
-                assertEquals(bulgarian, t(context, keyFor(list, english, "orders:orders-model."), english),
-                        "a generated list's " + english);
-            });
+            words.forEach((english, bulgarian) -> assertEquals(bulgarian,
+                    t(context, keyFor(read(REPORT_PAGE_TEMPLATE), english, "orders:SalesByMonth-report."), english),
+                    "the report page's " + english));
         }
+    }
+
+    /**
+     * A third language planted beside the shipped ones, whose list reads another word for Refresh than
+     * the report page, is caught (#10017).
+     */
+    @Test
+    void aWordTheTwoPagesReadDifferentlyInAThirdLanguageIsCaught() {
+        ObjectNode translations = shippedTranslations(JSON.createObjectNode());
+        ObjectNode german = translations.putObject("de-DE");
+        ObjectNode core = german.putObject("application-core");
+        core.setAll((ObjectNode) translations.get("bg-BG")
+                                             .get("application-core")
+                                             .deepCopy());
+        ((ObjectNode) core.get("generated")
+                          .get("defaults")).put("refresh", "Aktualisieren");
+        ((ObjectNode) core.get("shell")
+                          .get("inbox")).put("refresh", "Neu laden");
+        german.set("orders", JSON.createObjectNode());
+        assertEquals(List.of("de-DE: the report page reads \"Aktualisieren\" for Refresh, a generated list \"Neu laden\""),
+                reportWordDisagreements(translations));
+    }
+
+    /**
+     * Every shared word that the report page and a generated list resolve to different texts, in each
+     * language of the translations other than English.
+     */
+    private static List<String> reportWordDisagreements(ObjectNode translations) {
+        String reportPage = read(REPORT_PAGE_TEMPLATE);
+        String list = read(DIRIGIBLE + "template-application-ui-harmonia-java/ui/perspective/manage/list-view.html.template");
+        List<String> problems = new ArrayList<>();
+        for (String locale : translations.propertyNames()) {
+            if ("en-US".equals(locale)) {
+                continue;
+            }
+            try (Context context = loadI18nOver(locale.split("-")[0], translations, STUB_I18NEXT)) {
+                for (String english : List.of("Refresh", "Previous", "Next", "Choose date")) {
+                    String onReport = t(context, keyFor(reportPage, english, "orders:SalesByMonth-report."), english);
+                    String onList = t(context, keyFor(list, english, "orders:orders-model."), english);
+                    if (!onReport.equals(onList)) {
+                        problems.add(locale + ": the report page reads \"" + onReport + "\" for " + english + ", a generated list \""
+                                + onList + "\"");
+                    }
+                }
+            }
+        }
+        return problems;
     }
 
     /**
@@ -1186,6 +1282,14 @@ class I18nKeyCoverageIT {
      * {@link #STUB_I18NEXT}, or the real build where i18next's own behaviour is under test.
      */
     private static Context loadI18n(String savedLanguage, ObjectNode moduleCatalog, String i18next) {
+        return loadI18nOver(savedLanguage, shippedTranslations(moduleCatalog), i18next);
+    }
+
+    /**
+     * The shipped application-core catalogs plus one module's, keyed by locale and namespace, as the
+     * locales service answers them.
+     */
+    private static ObjectNode shippedTranslations(ObjectNode moduleCatalog) {
         ObjectNode translations = JSON.createObjectNode();
         for (String locale : languages()) {
             ObjectNode namespaces = translations.putObject(locale);
@@ -1195,6 +1299,13 @@ class I18nKeyCoverageIT {
             }
             namespaces.set("orders", moduleCatalog);
         }
+        return translations;
+    }
+
+    /**
+     * As {@link #loadI18n(String, ObjectNode, String)}, over the given translations, keyed by locale.
+     */
+    private static Context loadI18nOver(String savedLanguage, ObjectNode translations, String i18next) {
         Context context = Context.newBuilder("js")
                                  .allowAllAccess(true)
                                  // See HarmoniaDateFormatIT: the interpreter-only notice corrupts the forked JVM's channel.
