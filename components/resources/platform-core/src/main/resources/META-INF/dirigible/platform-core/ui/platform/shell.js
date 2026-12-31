@@ -128,6 +128,9 @@ if (window !== top) {
             );
           };
           scope.exports = [];
+          // The endpoint decides who may export (ADMINISTRATOR and OPERATOR), and its answer to the
+          // first request is what shows the button: nobody else gets a control that cannot work.
+          scope.exportsAvailable = false;
           scope.selectedNotification = "";
           scope.username = undefined;
           User.getName().then((data) => {
@@ -386,6 +389,7 @@ if (window !== top) {
               headers: { "X-Requested-With": "Fetch" },
             }).then(
               (result) => {
+                scope.exportsAvailable = true;
                 scope.exports.length = 0;
                 scope.exports.push(...result.data.reverse());
                 if (open) {
@@ -414,6 +418,9 @@ if (window !== top) {
                 }
               },
               (reject) => {
+                // A missing role is not a failure: there is nothing to list for this user (#8240).
+                scope.exportsAvailable = reject.status !== 403;
+                if (!scope.exportsAvailable) return;
                 dialogHub.showAlert({
                   type: AlertTypes.Error,
                   title: LocaleService.t(

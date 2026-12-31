@@ -92,7 +92,7 @@
         </bk-shellbar-group>
         <div style="flex:2;order:2;" id="spacer"></div>
         <bk-shellbar-group position="right" style="flex:0">
-            <bk-shellbar-action>
+            <bk-shellbar-action ng-show="exportsAvailable">
                 <bk-popover close-innerclick="false">
                     <bk-popover-control>
                         <bk-button id="exports" bk-shellbar-button glyph="sap-icon--download" badge="{{exports.length ? exports.length : ''}}" aria-label="{{'common:aria.exportListButton' | t:'exports list button'}}"
