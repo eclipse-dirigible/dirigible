@@ -17,6 +17,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 
 import org.graalvm.polyglot.Context;
 import org.junit.jupiter.api.Test;
@@ -56,6 +57,10 @@ class ShellLanguageCoverageIT {
               { path: '/services/web/inbox/index.html#/H' }
             ]}]
             """;
+
+    /** How often the scan asked the locales service: once a scan. */
+    private static final String LOCALES_REQUESTS =
+            "__requests.filter(function (u) { return u.indexOf('/services/platform/extensions/locales?') === 0; }).length";
 
     private static final String DECLARE_HINT =
             " does not provide bg data - its lists and documents show the default-language values (for example statuses and types)."
@@ -154,33 +159,62 @@ class ShellLanguageCoverageIT {
     }
 
     @Test
-    void the_scan_waits_for_settings_and_runs_once() {
+    void the_scan_waits_for_region_and_language_and_runs_once() {
         try (Context context = load()) {
-            // The perspectives arrive at boot; the scan is the Settings page's, so boot asks nothing (#8346).
+            // The perspectives arrive at boot; the scan is Region & Language's, so boot asks nothing (#8346,
+            // #10032).
             context.eval("js", "Alpine.store('languageCoverage').remember(" + PERSPECTIVES + ");");
             assertEquals(0, context.eval("js", "__requests.length")
                                    .asInt(),
-                    "the coverage scan must not run before Settings is shown");
+                    "the coverage scan must not run before Region & Language is shown");
 
             context.eval("js", "Alpine.store('languageCoverage').scan(); Alpine.store('languageCoverage').scan();");
             assertEquals(1,
                     context.eval("js",
                             "__requests.filter(function (u) { return u.indexOf('/services/platform/extensions/locales?') === 0; }).length")
                            .asInt(),
-                    "showing Settings again must not repeat the scan");
+                    "showing Region & Language again must not repeat the scan");
         }
     }
 
     /**
-     * Each shell hands the store its perspectives at boot, starts the scan when Settings opens, loads
-     * the store and shows its warnings - and keeps no copy of the check of its own.
+     * #10032: a shell's Settings can be clicked before its perspectives have arrived. The scan Region
+     * &amp; Language asked for then starts when they do, and is not lost.
+     */
+    @Test
+    void a_scan_asked_for_before_the_perspectives_arrive_starts_with_them() {
+        try (Context context = load()) {
+            context.eval("js", "Alpine.store('languageCoverage').scan();");
+            assertEquals(0, context.eval("js", "__requests.length")
+                                   .asInt(),
+                    "there is nothing to scan before the perspectives arrive");
+
+            context.eval("js", "Alpine.store('languageCoverage').remember(" + PERSPECTIVES + ");");
+            assertEquals(1, context.eval("js", LOCALES_REQUESTS)
+                                   .asInt(),
+                    "the scan asked for before the perspectives arrived must run once they are there");
+
+            context.eval("js", "Alpine.store('languageCoverage').scan();");
+            assertEquals(1, context.eval("js", LOCALES_REQUESTS)
+                                   .asInt(),
+                    "showing Region & Language again must not repeat that scan");
+        }
+    }
+
+    /**
+     * Each shell hands the store its perspectives at boot, starts the scan where it selects Region
+     * &amp; Language and nowhere else (#10032; {@code LanguageDataCoverageHarmoniaIT} opens the four in
+     * a browser), loads the store and shows its warnings - and keeps no copy of the check of its own.
      */
     @ParameterizedTest
     @ValueSource(strings = {"application", "admin", "partner", "personal"})
     void every_shell_shows_the_shared_check(String shell) {
         String appShell = read("/META-INF/dirigible/" + shell + "/js/appShell.js");
         assertTrue(appShell.contains("Alpine.store('languageCoverage').remember(all);"), shell + " must hand the store its perspectives");
-        assertTrue(appShell.contains("Alpine.store('languageCoverage').scan();"), shell + " must start the scan when Settings opens");
+        assertTrue(appShell.contains("if (item.id === 'region-language') Alpine.store('languageCoverage').scan();"),
+                shell + " must start the scan when Region & Language is shown");
+        assertEquals(1, appShell.split(Pattern.quote("Alpine.store('languageCoverage').scan()"), -1).length - 1,
+                shell + " must start the scan nowhere else");
         assertFalse(appShell.contains("translatableData"), shell + " must not judge the apps' configs itself");
         assertTrue(read("/META-INF/dirigible/" + shell + "/index.html").contains(
                 "/services/web/application-core/shell/js/stores/languageCoverage.js"), shell + " must load the store");

@@ -22,7 +22,8 @@
  *   declares (the intent's `languages:`), as a hint. An entity the user may not read (403) is not
  *   theirs to report.
  * The configs are JS files, so they are read with targeted matches rather than executed. The scan
- * waits for Settings to open and runs once (#8346).
+ * waits for Region & Language to be shown and runs once (#8346, #10032): it is one request for every
+ * app and one for every multilingual entity, which no other setting has a use for.
  */
 document.addEventListener('alpine:init', () => {
   const LOCALES_URL = '/services/platform/extensions/locales';
@@ -31,16 +32,21 @@ document.addEventListener('alpine:init', () => {
   Alpine.store('languageCoverage', {
     /** One entry per scanned app: { app, provided, translatableData, entities, labelled }. */
     apps: [],
-    // The perspectives the scan reads, kept until Settings first opens; null once scanned.
+    // The perspectives the scan reads, kept until Region & Language is first shown; null once scanned.
     pending: null,
+    // Region & Language was shown. A shell's Settings can be clicked while its perspectives are still
+    // on their way, so the scan asked for before they arrive starts when they do.
+    asked: false,
 
-    /** Keep the shell's perspectives for the scan Settings starts. */
+    /** Keep the shell's perspectives for the scan Region & Language starts. */
     remember(perspectives) {
       this.pending = perspectives;
+      if (this.asked) this.scan();
     },
 
-    /** Scan the embedded apps once, the first time Settings is shown. */
+    /** Scan the embedded apps once, the first time Region & Language is shown. */
     scan() {
+      this.asked = true;
       const perspectives = this.pending;
       if (!perspectives) return;
       this.pending = null;

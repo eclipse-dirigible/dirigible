@@ -15,14 +15,20 @@ import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.awaitility.Awaitility;
+import org.awaitility.core.ConditionTimeoutException;
 import org.eclipse.dirigible.commons.config.Configuration;
 import org.eclipse.dirigible.commons.config.DirigibleConfig;
 import org.eclipse.dirigible.components.initializers.synchronizer.SynchronizationProcessor;
@@ -32,10 +38,14 @@ import org.eclipse.dirigible.tests.base.UserInterfaceIntegrationTest;
 import org.eclipse.dirigible.tests.framework.restassured.RestAssuredExecutor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openqa.selenium.By;
 import org.springframework.beans.factory.annotation.Autowired;
 
+import com.codeborne.selenide.Condition;
 import com.codeborne.selenide.Selenide;
+import com.codeborne.selenide.SelenideElement;
 
 import io.restassured.http.ContentType;
 
@@ -49,6 +59,10 @@ import io.restassured.http.ContentType;
  * <p>
  * This needs a real browser: the warning is composed by the shell from the coverage each entity's
  * controller answers, in the language the user picked.
+ *
+ * <p>
+ * #10032: the counting is Region and Language's alone. Another setting asks no application for its
+ * config and no entity for its coverage, in any of the four shells.
  */
 class LanguageDataCoverageHarmoniaIT extends UserInterfaceIntegrationTest {
 
@@ -62,6 +76,15 @@ class LanguageDataCoverageHarmoniaIT extends UserInterfaceIntegrationTest {
     private static final String GENERATE_URL =
             "/services/ide/intent/generate?workspace=" + WORKSPACE + "&project=" + PROJECT + "&path=app.intent";
     private static final String SETTINGS = "/services/web/application/index.html#/settings";
+
+    /** The list icons of two built-in settings. */
+    private static final String REGION_AND_LANGUAGE = "globe";
+    private static final String TENANT_CONFIGURATION = "sliders-horizontal";
+
+    private static final String UNITS_WITHOUT_BULGARIAN = "Мерни единици: 2 от 2 записа нямат превод на български.";
+
+    /** How long a setting that must ask for nothing is watched. */
+    private static final Duration QUIET = Duration.ofSeconds(3);
 
     private static final String INTENT_YAML = """
             name: lingocov
@@ -118,6 +141,29 @@ class LanguageDataCoverageHarmoniaIT extends UserInterfaceIntegrationTest {
                              .find(a => a.innerText.indexOf(arguments[0]) >= 0);
             return alert ? Array.from(alert.querySelectorAll('[x-h-alert-description] p')).map(p => p.innerText.trim()).join('\\n')
                          : 'pending';
+            """;
+
+    /**
+     * How far the shell's scan is: the store keeps the perspectives it was handed until it scans, and
+     * notes that Region and Language asked for it.
+     */
+    private static final String SCAN = """
+            var store = window.Alpine && Alpine.store('languageCoverage');
+            return !store ? 'loading' : store.pending ? 'waiting' : store.asked ? 'started' : 'booting';
+            """;
+
+    /**
+     * What this document asked the scan's sources: the config of the application named by the first
+     * argument, and any entity's coverage. The browser lists a document's first 250 requests, so a full
+     * list is said and never read as "nothing asked".
+     */
+    private static final String SCAN_REQUESTS = """
+            var app = '/services/web/' + arguments[0] + '/';
+            var entries = performance.getEntriesByType('resource');
+            if (entries.length >= 250) return 'the list of requests is full';
+            return entries.map(entry => entry.name.split('?')[0])
+                              .filter(url => url.endsWith('/translations') || (url.indexOf(app) >= 0 && url.endsWith('/js/config.js')))
+                              .join('\\n');
             """;
 
     /** One multilingual entity of the generated config: its coverage URL. */
@@ -186,6 +232,59 @@ class LanguageDataCoverageHarmoniaIT extends UserInterfaceIntegrationTest {
                 "bg-BG is the bg the server counts");
     }
 
+    /**
+     * #10032: a setting other than Region and Language, opened by its address, asks the application for
+     * nothing of the scan; Region and Language then counts, once, by a click and by its address.
+     */
+    @Test
+    void only_region_and_language_counts() {
+        Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "en,bg");
+        String units = coverageUrl(deploy(), "Unit");
+
+        ide.openHomePage();
+        Selenide.executeJavaScript("localStorage.setItem('codbex.harmonia.language', 'bg');");
+        ide.openPath(SETTINGS);
+        Selenide.refresh();
+        awaitJs("waiting"::equals, SCAN, "the shell must have its perspectives, and the list of settings must not start the scan");
+        assertQuiet("the list of settings");
+
+        openSetting("application", "tenant-configuration", TENANT_CONFIGURATION);
+        assertQuiet("Tenant Configuration");
+        assertEquals("waiting", Selenide.executeJavaScript(SCAN), "Tenant Configuration must not start the scan");
+
+        pick(REGION_AND_LANGUAGE);
+        awaitJs(UNITS_WITHOUT_BULGARIAN::equals, WARNING, "picking Region and Language counts", PROJECT);
+        pick(TENANT_CONFIGURATION);
+        selected(TENANT_CONFIGURATION);
+        pick(REGION_AND_LANGUAGE);
+        selected(REGION_AND_LANGUAGE);
+        holds(() -> scanRequests().lines()
+                                  .filter(url -> url.endsWith(units))
+                                  .count() == 1,
+                "the units are counted once in a document");
+
+        openSetting("application", "region-language", REGION_AND_LANGUAGE);
+        awaitJs(UNITS_WITHOUT_BULGARIAN::equals, WARNING, "Region and Language opened by its address counts", PROJECT);
+    }
+
+    /**
+     * #10032: the four shells start the scan the same way - not for another setting, and for this one.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"application", "admin", "partner", "personal"})
+    void every_shell_starts_the_scan_at_region_and_language(String shell) {
+        ide.openHomePage();
+        openSetting(shell, "tenant-configuration", TENANT_CONFIGURATION);
+        assertEquals("waiting", Selenide.executeJavaScript(SCAN),
+                "Tenant Configuration of the " + shell + " shell must not start the scan");
+
+        pick(REGION_AND_LANGUAGE);
+        awaitJs("started"::equals, SCAN, "Region and Language of the " + shell + " shell must start the scan");
+
+        openSetting(shell, "region-language", REGION_AND_LANGUAGE);
+        awaitJs("started"::equals, SCAN, "Region and Language of the " + shell + " shell, opened by its address, must start the scan");
+    }
+
     /** Generates and publishes the application with its Bulgarian labels; answers its config.js. */
     private String deploy() {
         generate();
@@ -223,8 +322,76 @@ class LanguageDataCoverageHarmoniaIT extends UserInterfaceIntegrationTest {
     private String settingsWarning() {
         ide.openPath(SETTINGS);
         Selenide.refresh();
-        Selenide.$(By.xpath("//div[@id='app']//button[.//*[@data-lucide='globe']]"))
-                .click();
+        pick(REGION_AND_LANGUAGE);
+        return warning();
+    }
+
+    /**
+     * Opens a shell at one setting, as a new document, and waits until that setting is the selected
+     * one.
+     */
+    private void openSetting(String shell, String id, String icon) {
+        ide.openPath("/services/web/" + shell + "/index.html#/settings/" + id);
+        Selenide.refresh();
+        selected(icon);
+    }
+
+    /** Waits until the shell has made that built-in setting the selected one. */
+    private static void selected(String icon) {
+        setting(icon).shouldHave(Condition.attribute("aria-current", "true"), Duration.ofMillis(POLL_TIMEOUT_MILLIS));
+    }
+
+    /** Picks a built-in setting in the list, by its icon. */
+    private void pick(String icon) {
+        setting(icon).click();
+    }
+
+    private static SelenideElement setting(String icon) {
+        return Selenide.$(By.xpath("//div[@id='app']//button[.//*[@data-lucide='" + icon + "']]"));
+    }
+
+    /** What this document asked the scan's sources, one address a line. */
+    private static String scanRequests() {
+        return Selenide.executeJavaScript(SCAN_REQUESTS, PROJECT);
+    }
+
+    /** Fails when the document asks a source of the scan while it is watched. */
+    private static void assertQuiet(String shown) {
+        holds(() -> scanRequests().isEmpty(), shown + " must ask no application for its config and no entity for its coverage");
+    }
+
+    /** Fails unless the condition holds, and goes on holding, while the document is watched. */
+    private static void holds(BooleanSupplier condition, String message) {
+        try {
+            Awaitility.await()
+                      .pollInSameThread() // Selenide binds the WebDriver to the test thread
+                      .pollInterval(Duration.ofMillis(POLL_INTERVAL_MILLIS))
+                      .during(QUIET)
+                      .atMost(QUIET.multipliedBy(3))
+                      .until(condition::getAsBoolean);
+        } catch (ConditionTimeoutException e) {
+            fail(message + " (asked: " + scanRequests() + ")", e);
+        }
+    }
+
+    private static void awaitJs(Predicate<String> expected, String script, String message, Object... args) {
+        AtomicReference<String> last = new AtomicReference<>();
+        try {
+            Awaitility.await()
+                      .pollInSameThread() // Selenide binds the WebDriver to the test thread
+                      .pollInterval(Duration.ofMillis(POLL_INTERVAL_MILLIS))
+                      .atMost(Duration.ofMillis(POLL_TIMEOUT_MILLIS))
+                      .until(() -> {
+                          last.set(String.valueOf((Object) Selenide.executeJavaScript(script, args)));
+                          return expected.test(last.get());
+                      });
+        } catch (ConditionTimeoutException e) {
+            fail(message + " (last seen: " + last.get() + ")", e);
+        }
+    }
+
+    /** The application's warning in the Region and Language section, once it is there. */
+    private String warning() {
         long deadline = System.currentTimeMillis() + POLL_TIMEOUT_MILLIS;
         String value;
         do {

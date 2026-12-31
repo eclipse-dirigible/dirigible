@@ -279,7 +279,7 @@ document.addEventListener('alpine:init', () => {
             AppI18nAddNamespaces(namespaces);
           }
           // What each embedded app leaves untranslated drives only the missing-translations
-          // warnings in Settings, so the scan waits for Settings to open (#8346).
+          // warnings of Region & Language, so the scan waits for that setting to be shown (#8346, #10032).
           Alpine.store('languageCoverage').remember(all);
         }
       } catch (e) {
@@ -321,7 +321,6 @@ document.addEventListener('alpine:init', () => {
           // Settings master-detail: /settings (list only) or /settings/<perspective-id>[/<inner-route>] (one
           // selected; the inner route is the embedded app's own, like /app/<id>/<inner-route>).
           this.settingsMode = true;
-          Alpine.store('languageCoverage').scan();
           this.hostedId = '';
           this.hostedUrl = '';
           const settings = p.match(/^\/settings(?:\/([^/]+)(?:\/(.*))?)?$/);
@@ -576,6 +575,8 @@ document.addEventListener('alpine:init', () => {
       this.settingsInner = inner;
       this.settingsUrl = item.path ? this.appUrl(item, inner) : '';
       this.pointFrame(this.settingsFrame(), this.settingsUrl);
+      // The one setting that shows what the apps leave untranslated: no other one asks for it (#10032).
+      if (item.id === 'region-language') Alpine.store('languageCoverage').scan();
       if (item.id === 'tenant-configuration') this.loadTenantConfig();
       if (item.id === 'print-templates') this.loadPrintTemplates();
       if (item.id === 'assistants') this.loadAssistants();
