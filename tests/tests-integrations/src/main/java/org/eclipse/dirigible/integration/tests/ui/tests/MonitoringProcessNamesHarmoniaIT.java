@@ -169,7 +169,7 @@ class MonitoringProcessNamesHarmoniaIT extends UserInterfaceIntegrationTest {
         ElementsCollection failed = Selenide.$$("#monitoring-processes-page [data-incident]");
         failed.shouldHave(size(2), RENDER_TIMEOUT);
         Selenide.$$("#monitoring-processes-page button")
-                .findBy(exactText("Повторен опит за всички"))
+                .findBy(exactText("Опитай отново за всички"))
                 .shouldBe(visible);
 
         skip(failed, "Escalate");

@@ -56,7 +56,7 @@ class KeycloakTenantPickerLanguageIT extends KeycloakUserInterfaceIntegrationTes
 
         // a first visit, nothing chosen: the instance's first language
         Selenide.$("h1")
-                .shouldHave(Condition.exactText("Изберете клиент"), WAIT);
+                .shouldHave(Condition.exactText("Изберете наемател"), WAIT);
         assertEquals("bg", Selenide.executeJavaScript("return document.documentElement.lang;"));
         Selenide.$(".tenant-tile[data-tenant='" + UNKNOWN_TENANT + "']")
                 .shouldHave(Condition.text("Не е наличен. Свържете се с администратора."), WAIT);
@@ -65,14 +65,14 @@ class KeycloakTenantPickerLanguageIT extends KeycloakUserInterfaceIntegrationTes
         Selenide.executeJavaScript(
                 "Alpine.$data(document.body).select({ id: 'not-mine-9154', name: 'Other', provisionedHere: true, state: 'READY' });");
         Selenide.$(By.cssSelector("[role='alert']"))
-                .shouldHave(Condition.exactText("Вече не сте член на този клиент."), WAIT);
+                .shouldHave(Condition.exactText("Вече не сте член на този наемател."), WAIT);
 
         // the language the user chose in a shell's Settings wins over the instance's first one
         Configuration.set(DirigibleConfig.APPLICATION_LANGUAGES.getKey(), "en,bg");
         Selenide.executeJavaScript("localStorage.setItem('codbex.harmonia.language', 'bg');");
         Selenide.refresh();
         Selenide.$("h1")
-                .shouldHave(Condition.exactText("Изберете клиент"), WAIT);
+                .shouldHave(Condition.exactText("Изберете наемател"), WAIT);
 
         // and with nothing chosen on that instance, its first language - English - is back
         Selenide.executeJavaScript("localStorage.removeItem('codbex.harmonia.language');");
