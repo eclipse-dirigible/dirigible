@@ -54,6 +54,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import static java.text.MessageFormat.format;
@@ -957,7 +958,7 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
                                 .isEmpty()) {
             return false;
         } else {
-            run(connection, schema, () -> SchemaCreateProcessor.retry(connection, schema, refusedBefore.get()));
+            run(connection, schema, () -> SchemaCreateProcessor.retry(connection, schema, refusedBefore.get(), declaredViews(schema)));
         }
         return true;
     }
@@ -990,7 +991,15 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
      * @throws SQLException the SQL exception
      */
     public void executeSchemaCreate(SchemaPassConnection connection, Schema schemaModel) throws SQLException {
-        SchemaCreateProcessor.execute(connection, schemaModel);
+        SchemaCreateProcessor.execute(connection, schemaModel, declaredViews(schemaModel));
+    }
+
+    /**
+     * The views files declare in the schema's data source, which are dropped and created again around a
+     * change of a column type they read (#9875).
+     */
+    private Predicate<String> declaredViews(Schema schema) {
+        return name -> viewService.isDeclared(name, schema.getDatasource());
     }
 
     /**
@@ -1006,7 +1015,7 @@ public class SchemasSynchronizer extends MultitenantBaseSynchronizer<Schema, Lon
         }
         if (SqlFactory.getNative(connection.get())
                       .existsSchema(connection.get(), schemaModel.getName())) {
-            SchemaUpdateProcessor.execute(connection, schemaModel);
+            SchemaUpdateProcessor.execute(connection, schemaModel, declaredViews(schemaModel));
         } else {
             executeSchemaCreate(connection, schemaModel);
         }

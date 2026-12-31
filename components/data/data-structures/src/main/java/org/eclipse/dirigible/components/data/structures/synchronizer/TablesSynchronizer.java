@@ -22,6 +22,7 @@ import org.eclipse.dirigible.components.base.tenant.TenantContext;
 import org.eclipse.dirigible.components.data.sources.manager.DataSourcesManager;
 import org.eclipse.dirigible.components.data.structures.domain.*;
 import org.eclipse.dirigible.components.data.structures.service.TableService;
+import org.eclipse.dirigible.components.data.structures.service.ViewService;
 import org.eclipse.dirigible.components.data.structures.synchronizer.table.*;
 import org.eclipse.dirigible.database.sql.SqlFactory;
 import org.slf4j.Logger;
@@ -61,6 +62,9 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
     /** The tenant context. */
     private final TenantContext tenantContext;
 
+    /** The views, which a change of a column type they read drops and creates again (#9875). */
+    private final ViewService viewService;
+
     /** What each tenant's database refuses of the failed tables. */
     private final TenantRefusals refusals;
 
@@ -82,12 +86,15 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
      * @param tableService the table service
      * @param datasourcesManager the datasources manager
      * @param tenantContext the tenant context
+     * @param viewService the view service
      */
     @Autowired
-    public TablesSynchronizer(TableService tableService, DataSourcesManager datasourcesManager, TenantContext tenantContext) {
+    public TablesSynchronizer(TableService tableService, DataSourcesManager datasourcesManager, TenantContext tenantContext,
+            ViewService viewService) {
         this.tableService = tableService;
         this.datasourcesManager = datasourcesManager;
         this.tenantContext = tenantContext;
+        this.viewService = viewService;
         this.refusals = new TenantRefusals(tenantContext);
     }
 
@@ -551,7 +558,7 @@ public class TablesSynchronizer extends MultitenantBaseSynchronizer<Table, Long>
      * @throws SQLException the SQL exception
      */
     public void executeTableAlter(Connection connection, Table tableModel) throws SQLException {
-        TableAlterProcessor.execute(connection, tableModel);
+        TableAlterProcessor.execute(connection, tableModel, name -> viewService.isDeclared(name, null));
     }
 
     /**

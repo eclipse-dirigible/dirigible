@@ -323,6 +323,34 @@ class TableAlterProcessorTest {
     }
 
     /**
+     * #9875: H2 widens a column under the views that read it, so a view no file declares neither stops
+     * the change nor is touched, and reads the wider values. PostgreSQL refuses it, see
+     * {@code ColumnViewsPostgreSqlContainerTest}.
+     */
+    @Test
+    void h2WidensAColumnUnderAViewNoFileDeclares() throws SQLException {
+        try (Connection connection = connect("alter_widen_under_view")) {
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("CREATE TABLE \"T_CITIES\" (\"ID\" INTEGER PRIMARY KEY, \"POPULATION\" INTEGER)");
+                statement.execute("CREATE VIEW \"HAND_MADE\" AS SELECT \"POPULATION\" FROM \"T_CITIES\"");
+            }
+            Table tableModel = new Table("T_CITIES");
+            new TableColumn("ID", "INTEGER", null, false, true, tableModel);
+            new TableColumn("POPULATION", "BIGINT", null, tableModel);
+
+            TableAlterProcessor.execute(connection, tableModel);
+
+            assertEquals(Types.BIGINT, columnType(connection, "T_CITIES", "POPULATION"));
+            insert(connection, "INSERT INTO \"T_CITIES\" VALUES (1, 276011000000)");
+            try (Statement statement = connection.createStatement();
+                    ResultSet rs = statement.executeQuery("SELECT \"POPULATION\" FROM \"HAND_MADE\"")) {
+                assertTrue(rs.next());
+                assertEquals(276011000000L, rs.getLong(1));
+            }
+        }
+    }
+
+    /**
      * #9312: an identity widened by a release that left its bounds behind is given the range of its
      * type by the next alter, though that alter widens nothing and the column declares no floor.
      */

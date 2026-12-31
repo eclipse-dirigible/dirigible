@@ -46,6 +46,7 @@ import org.eclipse.dirigible.components.data.structures.domain.Schema;
 import org.eclipse.dirigible.components.data.structures.domain.Table;
 import org.eclipse.dirigible.components.data.structures.domain.TableColumn;
 import org.eclipse.dirigible.components.data.structures.service.TableService;
+import org.eclipse.dirigible.components.data.structures.service.ViewService;
 import org.eclipse.dirigible.components.database.DatabaseSystem;
 import org.eclipse.dirigible.components.database.DirigibleConnection;
 import org.eclipse.dirigible.components.database.DirigibleDataSource;
@@ -91,7 +92,7 @@ class TablesSynchronizerRefusalTest {
         when(tenant.getId()).thenAnswer(invocation -> tenantId.get());
         TenantContext tenantContext = mock(TenantContext.class);
         when(tenantContext.getCurrentTenant()).thenReturn(tenant);
-        synchronizer = new TablesSynchronizer(service, dataSources, tenantContext) {
+        synchronizer = new TablesSynchronizer(service, dataSources, tenantContext, mock(ViewService.class)) {
             @Override
             public boolean multitenantExecution() {
                 return false; // one database, without the application's tenants
