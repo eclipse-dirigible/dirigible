@@ -204,6 +204,49 @@ class I18nKeyCoverageIT {
      */
     private static final Map<String, String> KNOWN_DRIFT = Map.of();
 
+    /** A word that agrees with a feminine noun: a share link ("връзка"). */
+    private static final String FEMININE = "feminine";
+
+    /** A word that agrees with a neuter noun or stands alone as an outcome ("Неуспешно"). */
+    private static final String NEUTER = "neuter";
+
+    /** A word that agrees with a masculine noun: the next number of a sequence ("номер"). */
+    private static final String MASCULINE = "masculine";
+
+    /** A word that names many: a column or a tab over a count of rows. */
+    private static final String MANY = "many";
+
+    /** The name of a page or a dialog, which is a noun, where a button is a verb. */
+    private static final String HEADING = "heading";
+
+    /** A record's state, which is an adjective, where a button is a verb. */
+    private static final String STATE = "state";
+
+    /**
+     * Keys of an English text that read a different word on purpose (#10027), each with what makes it
+     * different. Keys of one English text and one variant read one translation in every language; a key
+     * listed here is compared only with the keys of its own variant.
+     */
+    private static final Map<String, String> INTENDED_VARIANTS = Map.ofEntries(Map.entry("application-core:shell.nav.create", HEADING),
+            Map.entry("application-core:shell.nav.edit", HEADING), Map.entry("application-core:shell.tenantUsers.editTitle", HEADING),
+            Map.entry("application-core:shell.settings.numberingNext", MASCULINE),
+            Map.entry("application-core:shell.shareLinks.active", FEMININE),
+            Map.entry("application-core:shell.shareLinks.expired", FEMININE),
+            Map.entry("application-core:shell.tenantUsers.status.FAILED", NEUTER),
+            Map.entry("application-core:shell.assistants.outcome.ERROR", NEUTER),
+            Map.entry("application-core:shell.assistants.outcome.EXPIRED", NEUTER),
+            Map.entry("application-core:shell.issues.status.OPEN", STATE), Map.entry("monitoring:issues.status.OPEN", STATE),
+            // a service that is up, where the other key of the text is an export in progress
+            Map.entry("monitoring:overview.healthStatus.Running", "a service that is up"),
+            Map.entry("monitoring:messaging.colPending", MANY), Map.entry("monitoring:processes.active", MANY),
+            Map.entry("monitoring:processes.historic", MANY),
+            // closes a notification, where the other key of the text throws a proposal away
+            Map.entry("application-core:generated.defaults.dismiss", "closes a notification"),
+            // removes a failed invitation from the list of users
+            Map.entry("application-core:shell.tenantUsers.dismiss", "removes an invitation"),
+            // kept without a plural form for the pages generated before #9370
+            Map.entry("application-core:generated.checks.deleteReference", "pages generated before #9370"));
+
     /** The i18next build the shells load, from its webjar. */
     private static final String I18NEXT = "classpath*:META-INF/resources/webjars/i18next/*/dist/umd/i18next.min.js";
 
@@ -734,6 +777,87 @@ class I18nKeyCoverageIT {
     }
 
     /**
+     * One concept, one word (#10027): a person who reads two words takes them for two things. Every
+     * English text of the Harmonia catalogs - the shells' {@code application-core} namespace and each
+     * shell's own - reads one translation in every other language, the {@link #INTENDED_VARIANTS}
+     * aside. Bulgarian called a Job and a process Task both "задача", a tenant "Клиент" beside
+     * "Наемател", and one failure four sentences.
+     */
+    @Test
+    void anEnglishTextReadsOneTranslation() {
+        Map<String, String> english = harmoniaCatalog("en-US");
+        List<String> problems = new ArrayList<>();
+        INTENDED_VARIANTS.keySet()
+                         .stream()
+                         .filter(key -> !english.containsKey(key))
+                         .forEach(key -> problems.add(key + " is an intended variant of no en-US text"));
+        List<String> locales = languages();
+        for (String locale : locales.subList(1, locales.size())) {
+            problems.addAll(secondTranslations(locale, english, harmoniaCatalog(locale), INTENDED_VARIANTS));
+        }
+        assertNoneMissing("English text(s) of the Harmonia catalogs with more than one translation", problems);
+    }
+
+    /**
+     * The check names an English text read two ways, and leaves alone a variant listed for its key and
+     * the forms of one plural.
+     */
+    @Test
+    void theOneTranslationCheckCatchesASecondWord() {
+        Map<String, String> english = Map.of("a:refresh", "Refresh", "b:refresh", "Refresh", "a:active", "Active", "b:active", "Active",
+                "a:rows_one", "{{count}} rows", "a:rows_other", "{{count}} rows");
+        Map<String, String> bulgarian = Map.of("a:refresh", "Опресни", "b:refresh", "Обнови", "a:active", "Активен", "b:active", "Активна",
+                "a:rows_one", "{{count}} ред", "a:rows_other", "{{count}} реда");
+        assertEquals(List.of("bg-BG: \"Refresh\" reads \"Обнови\" (b:refresh) and \"Опресни\" (a:refresh)"),
+                secondTranslations("bg-BG", english, bulgarian, Map.of("b:active", FEMININE)));
+    }
+
+    /**
+     * The English texts one language translates more than one way, keys of one variant compared with
+     * each other only. A plural form other than {@code _other} is a variant of its own: the general
+     * form is the one a text without a count shares.
+     */
+    static List<String> secondTranslations(String locale, Map<String, String> english, Map<String, String> translated,
+            Map<String, String> variants) {
+        Map<String, Map<String, Set<String>>> readings = new TreeMap<>();
+        english.forEach((key, text) -> {
+            String translation = translated.get(key);
+            // a key the language lacks is everyShellNamespaceKeyShipsInEveryLanguage's to report
+            if (translation != null) {
+                Matcher plural = PLURAL_FORM.matcher(key);
+                String variant = variants.getOrDefault(key, plural.find() && !"_other".equals(plural.group()) ? plural.group() : "");
+                readings.computeIfAbsent(variant.isEmpty() ? text : text + " [" + variant + "]", k -> new TreeMap<>())
+                        .computeIfAbsent(translation, k -> new TreeSet<>())
+                        .add(key);
+            }
+        });
+        List<String> problems = new ArrayList<>();
+        readings.forEach((text, byTranslation) -> {
+            if (byTranslation.size() > 1) {
+                List<String> ways = new ArrayList<>();
+                byTranslation.forEach((translation, keys) -> ways.add("\"" + translation + "\" (" + String.join(", ", keys) + ")"));
+                problems.add(locale + ": \"" + text + "\" reads " + String.join(" and ", ways));
+            }
+        });
+        return problems;
+    }
+
+    /**
+     * The Harmonia catalogs of one language, each key with its namespace: the shells' shared
+     * {@code application-core} and the Monitoring, Database and Builder shells' own.
+     */
+    private static Map<String, String> harmoniaCatalog(String locale) {
+        Map<String, String> catalog = new TreeMap<>();
+        coreCatalog(locale).forEach((key, text) -> catalog.put(CORE_NAMESPACE + ":" + key, text));
+        for (String namespace : SHELL_NAMESPACES) {
+            Map<String, String> own = namespaceCatalog(namespace, locale);
+            assertFalse(own.isEmpty(), "the " + namespace + " shell ships no " + locale + " catalog");
+            own.forEach((key, text) -> catalog.put(namespace + ":" + key, text));
+        }
+        return catalog;
+    }
+
+    /**
      * One key, one meaning (#8779). The default language renders a {@code T()} call's baked fallback
      * and every other language the catalog's text for the key, so a key used with two fallbacks - the
      * Save button on {@code defaults.update}, whose catalog text is "Update" - reads one thing in
@@ -872,7 +996,7 @@ class I18nKeyCoverageIT {
             assertEquals("Максимум 1 символ",
                     context.eval("js", "T('orders:orders-model.messages.maxLengthReached', 'Maximum {{count}} character', { count: 1 })")
                            .asString());
-            assertEquals("Максимум 5 символа",
+            assertEquals("Максимум 5 знака",
                     context.eval("js", "T('orders:orders-model.messages.maxLengthReached', 'Maximum {{count}} characters', { count: 5 })")
                            .asString());
             assertEquals("Спри да действаш като Иван",
