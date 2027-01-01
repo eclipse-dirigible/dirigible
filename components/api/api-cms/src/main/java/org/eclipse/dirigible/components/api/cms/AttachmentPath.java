@@ -80,7 +80,7 @@ public final class AttachmentPath {
      * never escape its uuid folder. The rest of the name (spaces, dots, unicode) is preserved.
      *
      * @param name the original file name
-     * @return the safe base file name ({@code file} when blank)
+     * @return the safe base file name ({@code file} when blank, {@code .} or {@code ..})
      */
     static String fileName(String name) {
         if (name == null || name.isBlank()) {
@@ -93,6 +93,6 @@ public final class AttachmentPath {
             base = base.substring(slash + 1);
         }
         base = base.strip();
-        return base.isEmpty() ? "file" : base;
+        return base.isEmpty() || base.equals(".") || base.equals("..") ? "file" : base;
     }
 }
